@@ -1,0 +1,18 @@
+# The Studio SwiftFormat standard, applied with --lint to every Apple product.
+--swiftversion 6.0
+
+# SwiftLint's opening_brace requires `{` on the line of the last condition,
+# so the rule that moves it to its own line would fight the linter.
+--disable wrapMultilineStatementBraces
+
+--self init-only
+--patternlet inline
+--stripunusedargs closure-only
+--wraparguments before-first
+--wrapparameters before-first
+--wrapcollections before-first
+--indent 4
+--maxwidth 100
+--commas inline
+
+--exclude DerivedData,build,.build,.swiftpm,node_modules,Pods,Carthage

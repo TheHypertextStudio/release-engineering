@@ -19,6 +19,11 @@ def build(output: pathlib.Path) -> str:
     for directory, prefix in sources:
         for path in sorted(directory.rglob("*.py")):
             files[f"{prefix}/{path.relative_to(directory).as_posix()}"] = path.read_bytes()
+    # The engine reads its toolchain pin, shared lint configs and canonical
+    # product files as package resources, so they ship inside the archive.
+    package = root / "studio"
+    for path in sorted([package / "toolchains.json", *package.glob("lint/*"), *package.glob("templates/*")]):
+        files[f"studio/{path.relative_to(package).as_posix()}"] = path.read_bytes()
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):

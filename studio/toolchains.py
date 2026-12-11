@@ -1,0 +1,315 @@
+"""The single toolchain pin for every Studio product, and the tools it installs."""
+import hashlib
+from importlib import resources
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from urllib.request import urlopen
+import zipfile
+
+APPLE = {'macos', 'swiftpm'}
+WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'}
+NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler')
+
+
+def load():
+    return json.loads(resources.files('studio').joinpath('toolchains.json').read_text())
+
+
+def github_outputs():
+    pins = load()
+    return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],
+            'java': pins['java']['version'], 'java_distribution': pins['java']['distribution'],
+            'xcode': pins['xcode'], 'gradle': pins['gradle'], 'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
+
+
+def cache_root():
+    return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'hypertext-studio' / 'tools'
+
+
+def _download(url):
+    with urlopen(url, timeout=120) as response:
+        return response.read(512 * 1024 * 1024)
+
+
+def fetch_verified(url, digest):
+    data = _download(url)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f'Downloaded tool SHA-256 does not match the standard pin: {url}')
+    return data
+
+
+def _binary_dir(name):
+    return cache_root() / name / load()[name]['version']
+
+
+def _node_tools_dir():
+    pins = load()
+    key = hashlib.sha256(json.dumps(_node_tools_manifest(pins), sort_keys=True).encode()).hexdigest()[:16]
+    return cache_root() / 'node-tools' / key
+
+
+def _node_tools_manifest(pins):
+    return {'name': 'studio-standard-tools', 'private': True, 'type': 'module',
+            'dependencies': {'eslint': pins['eslint'], '@eslint/js': pins['eslint_js'],
+                             'typescript-eslint': pins['typescript_eslint'], 'prettier': pins['prettier'],
+                             'turbo': pins['turbo'], 'wrangler': pins['wrangler']}}
+
+
+def tool_path(name):
+    if name in NODE_TOOLS:
+        path = _node_tools_dir() / 'node_modules/.bin' / name
+    else:
+        path = _binary_dir(name) / load()[name]['binary']
+    if not path.is_file():
+        raise ValueError(f'The standard {name} is not installed; run ./run setup')
+    return str(path)
+
+
+def lint_config(name):
+    """Shared lint configs live in the engine; native tools need them on disk."""
+    data = resources.files('studio').joinpath('lint', name).read_bytes()
+    directory = cache_root() / 'lint' / hashlib.sha256(data).hexdigest()[:16]
+    path = directory / name
+    if not path.is_file():
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary = directory / (name + '.partial')
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    if name == 'eslint.config.mjs':
+        # Flat configs resolve their imports from their own directory.
+        target = _node_tools_dir() / name
+        if target.parent.is_dir() and (not target.is_file() or target.read_bytes() != data):
+            target.write_bytes(data)
+        return str(target)
+    return str(path)
+
+
+def _install_binary(name):
+    pin = load()[name]
+    directory = _binary_dir(name)
+    binary = directory / pin['binary']
+    if binary.is_file() and os.access(binary, os.X_OK):
+        return binary
+    data = fetch_verified(pin['url'], pin['sha256'])
+    directory.mkdir(parents=True, exist_ok=True)
+    if pin['url'].endswith('.zip'):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            matches = [item for item in archive.namelist() if Path(item).name == pin['binary'] and not item.endswith('/')]
+            if len(matches) != 1:
+                raise ValueError(f'The {name} archive does not contain one {pin["binary"]} executable')
+            data = archive.read(matches[0])
+    temporary = directory / (pin['binary'] + '.partial')
+    temporary.write_bytes(data)
+    temporary.chmod(0o755)
+    temporary.replace(binary)
+    return binary
+
+
+def _platform():
+    system = {'Darwin': 'darwin', 'Linux': 'linux'}[platform.system()]
+    machine = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'x64', 'AMD64': 'x64'}[platform.machine()]
+    return system, machine
+
+
+def _install_node():
+    version = load()['node']
+    system, machine = _platform()
+    name = f'node-v{version}-{system}-{machine}'
+    directory = cache_root() / 'node' / version
+    if (directory / name / 'bin/node').is_file():
+        return directory / name / 'bin'
+    sums = _download(f'https://nodejs.org/dist/v{version}/SHASUMS256.txt').decode()
+    digest = next(line.split()[0] for line in sums.splitlines() if line.endswith(f'  {name}.tar.gz'))
+    data = fetch_verified(f'https://nodejs.org/dist/v{version}/{name}.tar.gz', digest)
+    directory.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(directory, filter='data')
+    return directory / name / 'bin'
+
+
+def _install_java():
+    pin = load()['java']
+    system, machine = _platform()
+    system = {'darwin': 'mac', 'linux': 'linux'}[system]
+    machine = {'arm64': 'aarch64', 'x64': 'x64'}[machine]
+    directory = cache_root() / 'java' / pin['version']
+    homes = list(directory.glob('*/Contents/Home')) + list(directory.glob('*/bin/..'))
+    if homes and (homes[0] / 'bin/java').is_file():
+        return homes[0].resolve()
+    release = 'jdk-' + pin['version'].replace('+', '%2B')
+    assets = json.loads(_download(f'https://api.adoptium.net/v3/assets/release_name/eclipse/{release}?architecture={machine}&image_type=jdk&os={system}&vendor=eclipse'))
+    package = next(binary['package'] for binary in assets['binaries'] if binary['package']['link'].endswith('.tar.gz'))
+    data = fetch_verified(package['link'], package['checksum'])
+    directory.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(directory, filter='data')
+    return _install_java()
+
+
+def _select_xcode():
+    version = load()['xcode']
+    for app in sorted(Path('/Applications').glob('Xcode*.app')):
+        developer = app / 'Contents/Developer'
+        result = subprocess.run(['/usr/bin/xcodebuild', '-version'], env={**os.environ, 'DEVELOPER_DIR': str(developer)},
+                                capture_output=True, text=True, check=False)
+        if result.returncode == 0 and result.stdout.splitlines()[:1] == [f'Xcode {version}']:
+            return developer
+    raise RuntimeError(f'Xcode {version} is not installed; install it from developer.apple.com/download')
+
+
+def _probe(command):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment())
+    except OSError:
+        return ''
+    return result.stdout + result.stderr if result.returncode == 0 else ''
+
+
+def _install_node_tools():
+    directory = _node_tools_dir()
+    if all((directory / 'node_modules/.bin' / name).is_file() for name in NODE_TOOLS):
+        return directory
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'package.json').write_text(json.dumps(_node_tools_manifest(load()), indent=2) + '\n')
+    subprocess.run(['npm', 'install', '--no-audit', '--no-fund', '--save-exact', '--prefix', str(directory)],
+                   check=True, env=environment())
+    return directory
+
+
+def _install_pnpm():
+    version = load()['pnpm']
+    prefix = cache_root() / 'pnpm' / version
+    if not (prefix / 'node_modules/.bin/pnpm').is_file():
+        subprocess.run(['npm', 'install', '--no-audit', '--no-fund', '--prefix', str(prefix), f'pnpm@{version}'],
+                       check=True, env=environment())
+    return prefix / 'node_modules/.bin'
+
+
+def required_tools(kinds):
+    tools = set()
+    if kinds & APPLE:
+        tools |= {'xcode', 'swiftformat', 'swiftlint'}
+    if 'gradle' in kinds:
+        tools |= {'java', 'ktlint'}
+    if kinds & WEB:
+        tools |= {'node', 'pnpm', 'node-tools'}
+    return tools
+
+
+def ensure(kinds):
+    """Install or select exactly the pinned tools that these component kinds need."""
+    tools = required_tools(set(kinds))
+    pins = load()
+    selected = {}
+    if 'xcode' in tools:
+        selected['DEVELOPER_DIR'] = str(_select_xcode())
+        os.environ['DEVELOPER_DIR'] = selected['DEVELOPER_DIR']
+    for name in ('swiftformat', 'swiftlint', 'ktlint'):
+        if name in tools:
+            selected[name] = str(_install_binary(name))
+    if 'java' in tools and not _matches(_probe(['java', '-version']), pins['java']['version'].split('+')[0]):
+        selected['JAVA_HOME'] = str(_install_java())
+    if 'node' in tools and not _matches(_probe(['node', '--version']), pins['node']):
+        selected['node'] = str(_install_node())
+    if 'pnpm' in tools and not _matches(_probe(['pnpm', '--version']), pins['pnpm']):
+        selected['pnpm'] = str(_install_pnpm())
+    if 'node-tools' in tools:
+        selected['node-tools'] = str(_install_node_tools())
+    _export(selected)
+    return selected
+
+
+def _export(selected):
+    if not os.environ.get('GITHUB_ENV'):
+        return
+    with open(os.environ['GITHUB_ENV'], 'a') as target:
+        for name in ('DEVELOPER_DIR', 'JAVA_HOME'):
+            if name in selected:
+                target.write(f'{name}={selected[name]}\n')
+    if os.environ.get('GITHUB_PATH'):
+        with open(os.environ['GITHUB_PATH'], 'a') as target:
+            for directory in _bin_directories():
+                target.write(f'{directory}\n')
+
+
+def _bin_directories():
+    pins = load()
+    root = cache_root()
+    system_bins = []
+    try:
+        system, machine = _platform()
+        system_bins.append(root / 'node' / pins['node'] / f'node-v{pins["node"]}-{system}-{machine}' / 'bin')
+    except KeyError:
+        pass
+    system_bins.append(root / 'pnpm' / pins['pnpm'] / 'node_modules/.bin')
+    java = root / 'java' / pins['java']['version']
+    system_bins += [home / 'bin' for home in java.glob('*/Contents/Home')] + [path for path in java.glob('*/bin')]
+    return [str(path) for path in system_bins if path.is_dir()]
+
+
+def environment(base=None):
+    """Subprocess environment with the installed standard tools ahead of anything else."""
+    env = dict(os.environ if base is None else base)
+    directories = _bin_directories()
+    if directories:
+        env['PATH'] = os.pathsep.join([*directories, env.get('PATH', '')])
+    for directory in directories:
+        if directory.endswith('/bin') and '/java/' in directory:
+            env.setdefault('JAVA_HOME', str(Path(directory).parent))
+    return env
+
+
+def _matches(output, expected):
+    return re.search(r'(?<![\d.])' + re.escape(expected) + r'(?![\d.])', output or '') is not None
+
+
+def version_report(tools, probe=_probe):
+    pins = load()
+    expectations = {
+        'python': (None, pins['python']), 'node': (['node', '--version'], pins['node']),
+        'pnpm': (['pnpm', '--version'], pins['pnpm']), 'java': (['java', '-version'], pins['java']['version'].split('+')[0]),
+        'xcode': (['xcodebuild', '-version'], pins['xcode']),
+        'swiftformat': ([_safe_path('swiftformat'), '--version'], pins['swiftformat']['version']),
+        'swiftlint': ([_safe_path('swiftlint'), 'version'], pins['swiftlint']['version']),
+        'ktlint': ([_safe_path('ktlint'), '--version'], pins['ktlint']['version']),
+    }
+    report = {}
+    for name in sorted(tools):
+        if name not in expectations:
+            continue
+        command, expected = expectations[name]
+        output = platform.python_version() if command is None else probe(command)
+        report[f'version:{name}'] = _matches(output, expected)
+    return report
+
+
+def _safe_path(name):
+    try:
+        return tool_path(name)
+    except ValueError:
+        return name
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--github-output', action='store_true')
+    arguments = parser.parse_args(argv)
+    values = github_outputs()
+    if arguments.github_output and os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as target:
+            target.writelines(f'{key}={value}\n' for key, value in values.items())
+    print(json.dumps(values, indent=2))
+
+
+if __name__ == '__main__':
+    main()

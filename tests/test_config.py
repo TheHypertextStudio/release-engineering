@@ -142,7 +142,8 @@ class ConfigTests(unittest.TestCase):
         cases = {'gradle': ('play', 'npm'), 'pnpm': ('npm', 'play'), 'cloudflare-worker': ('workers', 'direct'),
                  'cloud-run': ('cloud-run', 'workers'), 'static-site': ('workers', 'npm')}
         for kind, (valid, invalid) in cases.items():
-            body = CONFIG.replace('kind: swiftpm', f'kind: {kind}').replace('    build:\n      configuration: release\n', '')
+            facts = '    application_id: app.example\n' if kind == 'gradle' else ''
+            body = CONFIG.replace('kind: swiftpm', f'kind: {kind}').replace('    build:\n      configuration: release\n', facts)
             with self.subTest(kind=kind):
                 self.assertEqual(self.load(body.replace('    path: .', f'    path: .\n    distribution: {valid}')).components[0]['distribution'], valid)
                 with self.assertRaisesRegex(ConfigError, 'distribution'):
