@@ -49,16 +49,22 @@ class LifecycleTests(unittest.TestCase):
 
     def test_macos_checks_come_from_the_kind_with_shared_configs(self):
         component = {'id': 'app', 'kind': 'macos', 'project': 'Curfew.xcodeproj', 'scheme': 'Curfew', 'test_plan': 'Curfew'}
-        commands = check_commands(component)
-        self.assertEqual(commands[0], ['/tools/swiftformat', '--lint', '--config', '/standard/swiftformat', '.'])
-        self.assertEqual(commands[1], ['/tools/swiftlint', 'lint', '--strict', '--config', '/standard/swiftlint.yml'])
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'App.swift').write_text('let value = 1\n')
+            commands = check_commands(component, Path(directory))
+        # --config, unlike --base-config, ignores any .swiftformat a product commits.
+        self.assertEqual(commands[0][:4], ['/tools/swiftformat', '--lint', '--config', '/standard/swiftformat'])
+        self.assertEqual(commands[0][-1], '.')
+        self.assertEqual(commands[1][:5], ['/tools/swiftlint', 'lint', '--strict', '--config', '/standard/swiftlint.yml'])
         self.assertEqual(commands[2][:2], ['xcodebuild', 'test'])
         self.assertIn('-testPlan', commands[2])
         self.assertIn('platform=macOS', commands[2])
         self.assertEqual(commands[3][-1], 'build')
 
     def test_swiftpm_gradle_and_web_checks_are_fixed_per_kind(self):
-        swift = check_commands({'id': 'kit', 'kind': 'swiftpm'})
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'Kit.swift').write_text('let value = 1\n')
+            swift = check_commands({'id': 'kit', 'kind': 'swiftpm'}, Path(directory))
         self.assertEqual(swift[2], ['swift', 'test', '--jobs', '2'])
         self.assertEqual(swift[3], ['swift', 'build', '-c', 'release', '--jobs', '2'])
         gradle = check_commands({'id': 'app', 'kind': 'gradle'})
@@ -69,6 +75,34 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(web[0][:3], ['/tools/eslint', '--config', '/standard/eslint.config.mjs'])
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
+
+    def test_lint_skips_generated_directories_at_any_depth(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in ('Sources/App.swift', 'Kit/.build/checkouts/Dep.swift', 'App/build/Generated.swift',
+                             'Tools/DerivedData/Cache.swift', 'web/node_modules/pkg/Vendored.swift', 'build/Top.swift'):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text('let value = 1\n')
+            swift = check_commands({'id': 'app', 'kind': 'macos', 'project': 'App.xcodeproj', 'scheme': 'App'}, root)
+            # SwiftFormat resolves excludes inside a --config file against the config's own
+            # directory, so they must arrive on the command line relative to the product.
+            excluded = swift[0][swift[0].index('--exclude') + 1].split(',')
+            for name in ('build', '.build', 'DerivedData', 'node_modules'):
+                self.assertIn(f'**/{name}', excluded)
+            # SwiftLint has no command-line exclude, so it receives the product's own sources.
+            self.assertEqual(swift[1][swift[1].index('--') + 1:], ['Sources/App.swift'])
+            web = check_commands({'id': 'web', 'kind': 'pnpm'}, root)
+            for name in ('build', '.build', 'DerivedData', 'node_modules'):
+                self.assertIn(f'**/{name}/**', web[0])
+                self.assertIn(f'!**/{name}/**', web[1])
+            kotlin = check_commands({'id': 'android', 'kind': 'gradle'}, root)
+            self.assertIn('!**/node_modules/**', kotlin[0])
+            self.assertIn('!**/build/**', kotlin[0])
+
+    def test_swift_lint_without_sources_skips_swiftlint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            commands = check_commands({'id': 'kit', 'kind': 'swiftpm'}, Path(directory))
+            self.assertNotIn('/tools/swiftlint', [command[0] for command in commands])
 
     def test_connected_tests_run_on_declared_emulators_only(self):
         self.assertEqual(native_command({'kind': 'gradle', 'emulator': {'api_levels': [34]}}, 'connected'), ['./gradlew', 'connectedCheck', '--max-workers=2', '--no-daemon'])

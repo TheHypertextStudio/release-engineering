@@ -1,10 +1,4 @@
 # The Studio SwiftLint standard. Every Apple product runs these rules with
 # --strict, so a warning fails the build exactly like an error.
-excluded:
-  - DerivedData
-  - build
-  - .build
-  - .swiftpm
-  - node_modules
-  - Pods
-  - Carthage
+# Exclusions come from toolchains.GENERATED: the engine passes SwiftLint only the
+# product's own sources, because excludes here resolve against the engine cache.

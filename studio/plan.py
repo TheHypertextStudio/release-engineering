@@ -24,8 +24,8 @@ def plan(config):
         'emulators': emulators,
         'candidate': any(item.get('distribution') in DELIVERED for item in components),
         'apple': any(lane['apple'] for lane in lanes),
-        'node': any(lane['node'] for lane in lanes),
-        'java': any(lane['java'] for lane in lanes),
+        'node_lanes': any(lane['node'] for lane in lanes),
+        'java_lanes': any(lane['java'] for lane in lanes),
         'app_store': any(item.get('distribution') == 'app-store' for item in components),
         'health': any(item.get('health_url') for item in components),
     }
@@ -35,7 +35,6 @@ def outputs(config):
     result = plan(config)
     values = {key: json.dumps(value, separators=(',', ':')) if isinstance(value, list) else str(value).lower()
               for key, value in result.items()}
-    values.update(toolchains.github_outputs())
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as target:
             target.writelines(f'{key}={value}\n' for key, value in values.items())

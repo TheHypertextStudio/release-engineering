@@ -61,7 +61,7 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(library['apple'])
         self.assertEqual(library['emulators'], [])
 
-    def test_github_outputs_are_single_line_json_and_toolchain_versions(self):
+    def test_github_outputs_are_single_line_json_and_keep_lane_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'out'
             with patch.dict(os.environ, {'GITHUB_OUTPUT': str(target)}):
@@ -69,7 +69,11 @@ class PlanTests(unittest.TestCase):
             values = dict(line.split('=', 1) for line in target.read_text().splitlines())
         self.assertEqual(json.loads(values['lanes'])[0]['component'], 'android')
         self.assertEqual(values['candidate'], 'true')
-        self.assertEqual(values['node'], '24.20.0')
+        # product.yml gates setup-node and setup-java on these flags; a toolchain
+        # version under the same key would silently disable both.
+        self.assertEqual((values['node_lanes'], values['java_lanes']), ('true', 'true'))
+        self.assertNotIn('node', values)
+        self.assertNotIn('java', values)
         self.assertEqual(values['emulators'], json.dumps(plan(self.load())['emulators'], separators=(',', ':')))
 
 

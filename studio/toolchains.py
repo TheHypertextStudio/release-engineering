@@ -15,6 +15,9 @@ import zipfile
 APPLE = {'macos', 'swiftpm'}
 WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'}
 NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler')
+# Generated, vendored and cached trees that no lint or format tool may read, at any depth.
+GENERATED = ('build', '.build', 'DerivedData', 'node_modules', '.swiftpm', 'Pods', 'Carthage', 'dist',
+             '.gradle', '.turbo', '.wrangler', '.next', 'coverage')
 
 
 def load():
@@ -69,6 +72,16 @@ def tool_path(name):
     if not path.is_file():
         raise ValueError(f'The standard {name} is not installed; run ./run setup')
     return str(path)
+
+
+def sources(root, suffix):
+    """The product's own files with this suffix, skipping generated trees at any depth."""
+    root = Path(root)
+    found = []
+    for directory, children, files in os.walk(root):
+        children[:] = sorted(child for child in children if child not in GENERATED and not child.startswith('.'))
+        found += [(Path(directory) / name).relative_to(root).as_posix() for name in sorted(files) if name.endswith(suffix)]
+    return found
 
 
 def lint_config(name):
