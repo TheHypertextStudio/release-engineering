@@ -42,6 +42,13 @@ class Repository(unittest.TestCase):
         patcher = patch('studio.formatting.formatter', side_effect=lambda tool: [sys.executable, str(self.fake)])
         self.formatter = patcher.start()
         self.addCleanup(patcher.stop)
+        # The suite itself runs in GitHub Actions, whose pull request event names commits
+        # this scratch repository does not have; each test opts into that event explicitly.
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for key in [key for key in os.environ if key.startswith('GITHUB_')]:
+            del os.environ[key]
 
     def write(self, name, text):
         path = self.root / name

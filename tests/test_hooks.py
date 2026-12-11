@@ -95,11 +95,13 @@ class LauncherTests(unittest.TestCase):
             folder = Path(folder)
             shutil.copyfile(ROOT / 'templates/run', folder / 'run')
             (folder / 'run').chmod(0o755)
-            fake = folder / 'bin/python3'
-            fake.parent.mkdir()
-            # Behaves like macOS /usr/bin/python3 3.9, which cannot run the engine.
-            fake.write_text('#!/bin/sh\nexit 1\n')
-            fake.chmod(0o755)
+            (folder / 'bin').mkdir()
+            # Both names the launcher tries behave like macOS /usr/bin/python3 3.9, which cannot
+            # run the engine. Faking both keeps a real Python in /usr/bin, as on Ubuntu 26.04, out.
+            for name in ('python3', 'python3.14'):
+                fake = folder / 'bin' / name
+                fake.write_text('#!/bin/sh\nexit 1\n')
+                fake.chmod(0o755)
             result = subprocess.run(['/bin/sh', str(folder / 'run'), 'format', '--check'], capture_output=True, text=True,
                                     env={'PATH': f'{fake.parent}:/usr/bin:/bin', 'HOME': str(folder)})
         self.assertNotEqual(result.returncode, 0)
