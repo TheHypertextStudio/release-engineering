@@ -48,13 +48,56 @@ class InstallTests(Checkout):
             self.assertIn(f'exec ./run hook {name} "$@"', text)
             self.assertNotIn('python', text)
 
-    def test_install_is_idempotent_and_refuses_a_foreign_hook(self):
+    def test_install_is_idempotent_and_retires_a_hook_it_replaces(self):
         with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
             hooks.install(self.root)
             hooks.install(self.root)
             (self.hooks_dir() / 'pre-commit').write_text('#!/bin/sh\necho mine\n')
-            with self.assertRaisesRegex(ValueError, 'pre-commit'):
+            hooks.install(self.root)
+        self.assertEqual((self.hooks_dir() / 'pre-commit').read_text(), hooks.content('pre-commit'))
+        self.assertEqual((self.hooks_dir() / 'pre-commit.retired').read_text(), '#!/bin/sh\necho mine\n')
+
+    def test_hooks_that_retired_tooling_installed_are_retired(self):
+        legacy = '#!/bin/sh\npython3 /repo/.hypertext/formatting/commit.py || exit $?\n'
+        self.hooks_dir().mkdir(exist_ok=True)
+        (self.hooks_dir() / 'prepare-commit-msg').write_text(legacy)
+        (self.hooks_dir() / 'post-checkout').write_text('#!/bin/sh\ngit lfs post-checkout "$@"\n')
+        with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
+            hooks.install(self.root)
+        self.assertFalse((self.hooks_dir() / 'prepare-commit-msg').exists())
+        self.assertEqual((self.hooks_dir() / 'prepare-commit-msg.retired').read_text(), legacy)
+        # A hook nothing in the standard or its retired tooling wrote stays where it is.
+        self.assertTrue((self.hooks_dir() / 'post-checkout').is_file())
+
+    def test_a_hooks_path_the_repository_set_is_unhooked(self):
+        for value in ('.husky/_', str(self.root / '.git/hypertext-formatting-hooks')):
+            git(self.root, 'config', '--local', 'core.hooksPath', value)
+            with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
                 hooks.install(self.root)
+            self.assertEqual(git(self.root, 'config', '--get', 'core.hooksPath').stdout, '', value)
+
+    def test_hooks_paths_in_every_linked_worktree_are_unhooked(self):
+        git(self.root, 'commit', '--quiet', '--allow-empty', '-m', 'seed')
+        git(self.root, 'config', '--local', 'extensions.worktreeConfig', 'true')
+        worktrees = [self.root.parent / name for name in ('first', 'second')]
+        for worktree in worktrees:
+            git(self.root, 'worktree', 'add', '--quiet', str(worktree))
+            retired = Path(git(worktree, 'rev-parse', '--absolute-git-dir').stdout.strip()) / 'hypertext-formatting-hooks'
+            git(worktree, 'config', '--worktree', 'core.hooksPath', str(retired))
+        git(self.root, 'config', '--worktree', 'core.hooksPath', str(self.root / '.git/hypertext-formatting-hooks'))
+        with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
+            hooks.install(worktrees[0])
+        for worktree in (self.root, *worktrees):
+            self.assertEqual(git(worktree, 'config', '--get', 'core.hooksPath').stdout, '', worktree)
+            hooks_path = git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks').stdout.strip()
+            self.assertEqual(Path(hooks_path).resolve(), self.hooks_dir().resolve())
+
+    def test_a_hooks_path_outside_the_repository_still_blocks(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, '.gitconfig').write_text('[core]\n\thooksPath = /elsewhere/hooks\n')
+            with patch.dict(os.environ, {'GITHUB_ACTIONS': '', 'HOME': home, 'XDG_CONFIG_HOME': home}):
+                with self.assertRaisesRegex(ValueError, 'core.hooksPath'):
+                    hooks.install(self.root)
 
     def test_the_retired_committed_hooks_directory_is_unhooked(self):
         git(self.root, 'config', '--local', 'core.hooksPath', '.githooks')
