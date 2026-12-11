@@ -11,7 +11,7 @@ import yaml
 
 from . import commits, toolchains
 
-KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak', 'homebrew-tap'}
+KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak', 'homebrew-tap', 'dotnet'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
     'swiftpm': set(),
@@ -23,6 +23,7 @@ DISTRIBUTIONS = {
     'scripts': set(),
     'flatpak': set(),
     'homebrew-tap': set(),
+    'dotnet': set(),
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}

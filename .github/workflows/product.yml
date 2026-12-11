@@ -38,6 +38,7 @@ jobs:
       java: ${{ steps.toolchain.outputs.java }}
       java_distribution: ${{ steps.toolchain.outputs.java_distribution }}
       xcode_runner: ${{ steps.toolchain.outputs.xcode_runner }}
+      dotnet: ${{ steps.toolchain.outputs.dotnet }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -99,6 +100,8 @@ jobs:
     defaults:
       run:
         working-directory: product
+        # Git Bash on Windows, so every lane runs ./run and the engine steps the same way.
+        shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
@@ -137,6 +140,10 @@ jobs:
         with:
           distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        if: matrix.dotnet
+        with:
+          dotnet-version: ${{ needs.plan.outputs.dotnet }}
       - name: Install the Flatpak builder
         if: matrix.flatpak
         working-directory: .

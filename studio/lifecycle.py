@@ -10,6 +10,7 @@ from .config import IMAGE_PINS, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
 WEB = toolchains.WEB
+DOTNET = ['--configuration', 'Release', '-warnaserror', '-maxcpucount:2']
 
 
 def execute(command, cwd):
@@ -112,6 +113,8 @@ def _connected(component, wrapper, target):
 def native_command(component, action, wrapper='./gradlew', root=None, target=None):
     kind = component['kind']
     build = component.get('build', {})
+    if kind == 'dotnet' and action in {'setup', 'build'}:
+        return ['dotnet', 'restore'] if action == 'setup' else ['dotnet', 'build', *DOTNET]
     if kind == 'homebrew-tap' and action in {'setup', 'build'}:
         # Hosted Macs ship Homebrew, and a tap has nothing to build.
         return None
@@ -212,6 +215,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if tests:
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
+    if kind == 'dotnet':
+        # dotnet format reads the .editorconfig beside the project and has no option to name a shared one.
+        return [['dotnet', 'format', '--verify-no-changes'], ['dotnet', 'test', *DOTNET]]
     if kind == 'homebrew-tap':
         from . import homebrew
         return homebrew.check_commands(component, root if root is not None else os.getcwd(), generated)
@@ -251,6 +257,8 @@ def doctor(config, runner=execute):
         tools |= {'flatpak', 'flatpak-builder', 'xvfb-run'}
     if 'homebrew-tap' in kinds:
         tools.add('brew')
+    if 'dotnet' in kinds:
+        tools.add('dotnet')
     report = {f'tool:{tool}': shutil.which(tool, path=toolchains.environment().get('PATH')) is not None for tool in sorted(tools)}
     report.update(toolchains.version_report(toolchains.required_tools(kinds) | {'python'}))
     required = set()

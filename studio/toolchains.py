@@ -103,7 +103,8 @@ def github_outputs():
     pins = load()
     return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],
             'java': pins['java']['version'], 'java_distribution': pins['java']['distribution'],
-            'xcode': pins['xcode'], 'xcode_runner': pins['xcode_runner'], 'gradle': pins['gradle'], 'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
+            'xcode': pins['xcode'], 'xcode_runner': pins['xcode_runner'], 'gradle': pins['gradle'], 'dotnet': pins['dotnet'],
+            'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
 
 
 def cache_root():
@@ -446,6 +447,8 @@ def required_tools(kinds):
         tools |= {'node', 'pnpm', 'node-tools'}
     if 'flatpak' in kinds:
         tools |= {'shellcheck', 'rust'}
+    if 'dotnet' in kinds:
+        tools.add('dotnet')
     return tools
 
 
@@ -533,6 +536,7 @@ def version_report(tools, probe=_probe):
         'swiftlint': ([_safe_path('swiftlint'), 'version'], pins['swiftlint']['version']),
         'ktlint': ([_safe_path('ktlint'), '--version'], pins['ktlint']['version']),
         'shellcheck': ([_safe_path('shellcheck'), '--version'], pins['shellcheck']['version']),
+        'dotnet': (['dotnet', '--version'], pins['dotnet']),
         # rustup's proxies need RUSTUP_HOME, so the probe runs the toolchain's own rustc.
         'rust': ([next((str(path) for path in (rust_home() / 'rustup/toolchains').glob(f'{pins["rust"]["version"]}-*/bin/rustc')),
                        'rustc'), '--version'], pins['rust']['version']),

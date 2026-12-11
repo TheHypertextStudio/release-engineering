@@ -14,9 +14,10 @@ CODEQL = {kind: 'javascript-typescript' for kind in toolchains.WEB}
 DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-run'}
 
 
-# Hosted Linux runner labels. A Flatpak bundle builds natively on each architecture it
-# ships for. Apple lanes run on the Xcode image that studio/toolchains.json pins instead.
+# Hosted Linux and Windows runner labels. A Flatpak bundle builds natively on each architecture
+# it ships for. Apple lanes run on the Xcode image that studio/toolchains.json pins instead.
 LINUX = 'ubuntu-latest'
+WINDOWS = 'windows-latest'
 FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
 
 
@@ -26,9 +27,12 @@ def _lanes(item, root):
             'java': item['kind'] == 'gradle',
             'node': uses_node(item, root / item['path']),
             'flatpak': item['kind'] == 'flatpak',
+            'dotnet': item['kind'] == 'dotnet',
             'services': bool(item.get('services')),
             # A tap needs a Mac but no Xcode project, so it keeps apple off and names the pinned Mac image.
             'runner': toolchains.load()['xcode_runner'] if item['kind'] == 'homebrew-tap' else LINUX}
+    if item['kind'] == 'dotnet':
+        lane['runner'] = WINDOWS
     if item['kind'] == 'flatpak':
         return [{**lane, 'arch': arch, 'runner': runner} for arch, runner in FLATPAK_ARCHITECTURES.items()]
     return [lane]

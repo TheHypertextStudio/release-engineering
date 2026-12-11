@@ -264,3 +264,8 @@ Studio main workflows. Callers retain local-only defaults, conditionally expose 
 use a dedicated exact-repository WIF identity. The action introduces no cache server, static token,
 provider permissions or new release workflow. Local checks establish implementation behavior;
 consumer integration and credentialed cache acceptance remain separate external observations.
+
+- The `homebrew-tap` kind styles and tests a tap's casks and installs each one
+  from the commit on a clean hosted Mac. The `dotnet` kind checks and tests a
+  .NET project on hosted Windows. The launcher now also finds `python`, so
+  every product copies the new `run` once.

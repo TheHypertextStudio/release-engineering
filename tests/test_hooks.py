@@ -133,6 +133,9 @@ class LauncherTests(unittest.TestCase):
         pinned = '.'.join(toolchains.load()['python'].split('.')[:2])
         self.assertIn(f"want='{pinned}'", (ROOT / 'templates/run').read_text())
 
+    def test_launcher_finds_python_under_the_only_name_windows_gives_it(self):
+        self.assertIn('for candidate in "python$want" python3 python; do', (ROOT / 'templates/run').read_text())
+
     def test_launcher_fails_clearly_when_only_an_older_python_exists(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -141,7 +144,7 @@ class LauncherTests(unittest.TestCase):
             (folder / 'bin').mkdir()
             # Both names the launcher tries behave like macOS /usr/bin/python3 3.9, which cannot
             # run the engine. Faking both keeps a real Python in /usr/bin, as on Ubuntu 26.04, out.
-            for name in ('python3', 'python3.14'):
+            for name in ('python', 'python3', 'python3.14'):
                 fake = folder / 'bin' / name
                 fake.write_text('#!/bin/sh\nexit 1\n')
                 fake.chmod(0o755)
