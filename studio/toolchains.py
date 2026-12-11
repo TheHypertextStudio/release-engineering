@@ -103,7 +103,7 @@ def github_outputs():
     pins = load()
     return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],
             'java': pins['java']['version'], 'java_distribution': pins['java']['distribution'],
-            'xcode': pins['xcode'], 'gradle': pins['gradle'], 'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
+            'xcode': pins['xcode'], 'xcode_runner': pins['xcode_runner'], 'gradle': pins['gradle'], 'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
 
 
 def cache_root():

@@ -21,7 +21,10 @@ class EngineVerificationTests(unittest.TestCase):
 
     def test_native_verification_runs_on_macos_only_for_native_changes(self):
         native = self.jobs['native']
-        self.assertEqual(native['runs-on'], 'macos-26')
+        # The engine's own Swift checks run on the same pinned image and Xcode as products.
+        self.assertEqual(native['runs-on'], '${{ needs.scope.outputs.xcode_runner }}')
+        self.assertIn('xcode_runner', self.jobs['scope']['outputs'])
+        self.assertIn('DEVELOPER_DIR', ' '.join(step.get('run', '') for step in native['steps']))
         self.assertIn("needs.scope.outputs.native == 'true'", native['if'])
         commands = ' '.join(step.get('run', '') for step in native['steps'])
         self.assertIn('swift test', commands)

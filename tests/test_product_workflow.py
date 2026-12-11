@@ -77,8 +77,12 @@ class ProductPipelineTests(unittest.TestCase):
         for name, job in self.jobs.items():
             self.assertIn('timeout-minutes', job, name)
         self.assertNotIn('self-hosted', self.text)
-        for label in re.findall(r"'((?:ubuntu|macos)[\w.-]*)'", self.text):
-            self.assertIn(label, {'ubuntu-latest', 'macos-26'})
+        for label in re.findall(r"'((?:ubuntu|macos|xcode)[\w.-]*)'", self.text):
+            self.assertEqual(label, 'ubuntu-latest')
+        # The Apple image is part of the toolchain pin, so only toolchains.json names it.
+        for name in ('lane', 'candidate', 'promote', 'installer'):
+            self.assertIn('needs.plan.outputs.xcode_runner', self.jobs[name]['runs-on'], name)
+        self.assertEqual(self.jobs['plan']['outputs']['xcode_runner'], '${{ steps.toolchain.outputs.xcode_runner }}')
 
     def test_third_party_actions_are_pinned_by_commit(self):
         for action in re.findall(r'uses:\s*([^\s#]+)', self.text):
@@ -102,7 +106,7 @@ class ProductPipelineTests(unittest.TestCase):
     def test_lanes_select_runners_and_toolchains_from_the_plan(self):
         lane = self.jobs['lane']
         self.assertIn('fromJSON(needs.plan.outputs.lanes)', str(lane['strategy']['matrix']))
-        self.assertIn("'macos-26'", lane['runs-on'])
+        self.assertIn('needs.plan.outputs.xcode_runner', lane['runs-on'])
         steps = lane['steps']
         node = next(step for step in steps if 'actions/setup-node@' in step.get('uses', ''))
         self.assertEqual(node['with']['node-version'], '${{ needs.plan.outputs.node }}')
@@ -193,7 +197,7 @@ class AcceptanceLaneTests(unittest.TestCase):
 
     def test_signed_installer_acceptance_runs_on_a_fresh_hosted_mac_after_the_candidate(self):
         job = self.jobs['installer']
-        self.assertEqual(job['runs-on'], 'macos-26')
+        self.assertEqual(job['runs-on'], '${{ needs.plan.outputs.xcode_runner }}')
         self.assertIn('candidate', needs(job))
         self.assertIn('timeout-minutes', job)
         self.assertIn("needs.plan.outputs.direct == 'true'", job['if'])

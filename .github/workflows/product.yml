@@ -35,6 +35,7 @@ jobs:
       node: ${{ steps.toolchain.outputs.node }}
       java: ${{ steps.toolchain.outputs.java }}
       java_distribution: ${{ steps.toolchain.outputs.java_distribution }}
+      xcode_runner: ${{ steps.toolchain.outputs.xcode_runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -83,7 +84,7 @@ jobs:
     name: ${{ matrix.component }} (${{ matrix.kind }})
     needs: plan
     if: github.event_name == 'pull_request' || github.event_name == 'push'
-    runs-on: ${{ matrix.apple && 'macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.apple && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -235,7 +236,7 @@ jobs:
       contains(fromJSON('["success","skipped"]'), needs.emulator.result) &&
       needs.plan.outputs.candidate == 'true' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'repository_dispatch')
-    runs-on: ${{ needs.plan.outputs.apple == 'true' && 'macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.plan.outputs.apple == 'true' && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
     timeout-minutes: 90
     environment: staging
     permissions:
@@ -347,7 +348,7 @@ jobs:
     name: Signed installer on a clean Mac
     needs: [plan, candidate]
     if: always() && needs.candidate.result == 'success' && needs.plan.outputs.direct == 'true'
-    runs-on: macos-26
+    runs-on: ${{ needs.plan.outputs.xcode_runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -386,7 +387,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.event.inputs.promote != '' &&
       contains(fromJSON('["promote","withdraw","reconcile-one"]'), github.event.inputs.action)
-    runs-on: ${{ needs.plan.outputs.apple == 'true' && 'macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.plan.outputs.apple == 'true' && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     environment: production
     concurrency:
