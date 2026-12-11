@@ -97,16 +97,22 @@ def native_command(component, action):
     raise ConfigError(f'Unsupported {action} for {kind}')
 
 
-def check_commands(component, root=None):
-    """The standard checks for a component, decided by its kind alone."""
+def check_commands(component, root=None, generated=()):
+    """The standard checks for a component, decided by its kind alone.
+
+    `generated` lists the product's declared generated paths, relative to the repository.
+    """
     kind = component['kind']
-    generated = toolchains.GENERATED
+    generated = toolchains.component_generated(generated, component.get('path', '.'))
+    skip = toolchains.skip_patterns(generated)
     if kind in {'macos', 'swiftpm'}:
         # Tools resolve excludes written in a shared config against the config's own
         # directory, so the product-relative exclusions travel on the command line.
+        excluded = [*(f'**/{name}' for name in toolchains.GENERATED),
+                    *(f'**/{name}' for name in toolchains.LOCKFILES + toolchains.GENERATED_FILES), *generated]
         commands = [[tool_path('swiftformat'), '--lint', '--config', lint_config('swiftformat'),
-                     '--exclude', ','.join(f'**/{name}' for name in generated), '.']]
-        swift = toolchains.sources(root if root is not None else os.getcwd(), '.swift')
+                     '--exclude', ','.join(excluded), '.']]
+        swift = toolchains.sources(root if root is not None else os.getcwd(), '.swift', generated)
         if swift:
             commands.append([tool_path('swiftlint'), 'lint', '--strict', '--config', lint_config('swiftlint.yml'), '--', *swift])
         if kind == 'swiftpm':
@@ -117,25 +123,25 @@ def check_commands(component, root=None):
         return commands + [test, native_command(component, 'build')]
     if kind == 'gradle':
         return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
-                 *(f'!**/{name}/**' for name in generated)],
+                 *(f'!{pattern}' for pattern in skip)],
                 _gradle('check')]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()
-        commands = _web_lint(generated)
-        tests = toolchains.sources(base, ('.test.mjs', '.test.js', '.test.cjs'))
+        commands = _web_lint(skip)
+        tests = toolchains.sources(base, ('.test.mjs', '.test.js', '.test.cjs'), generated)
         if tests:
             commands.append(['node', '--test', *tests])
-        return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh')]
+        return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind in WEB:
-        return _web_lint(generated) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
+        return _web_lint(skip) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
     raise ConfigError(f'Unsupported kind {kind}')
 
 
-def _web_lint(generated):
+def _web_lint(skip):
     return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored',
-             *(argument for name in generated for argument in ('--ignore-pattern', f'**/{name}/**')), '.'],
+             *(argument for pattern in skip for argument in ('--ignore-pattern', pattern)), '.'],
             [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
-             *(f'!**/{name}/**' for name in generated)]]
+             *(f'!{pattern}' for pattern in skip)]]
 
 
 def doctor(config, runner=execute):
@@ -177,7 +183,8 @@ def _component_commands(config, item, action, cwd, runner):
     if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
         steps = workers.build_steps(config.root, item, 'staging')
     else:
-        commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
+        commands = (check_commands(item, cwd, config.data.get('generated', ())) if action == 'check'
+                    else [native_command(item, action)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
     for command, directory in steps:

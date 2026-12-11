@@ -46,6 +46,13 @@ class ConfigTests(unittest.TestCase):
             path.write_text(content)
             return load_config(path)
 
+    def test_generated_paths_are_repository_relative_facts(self):
+        config = self.load(CONFIG.replace('release:', 'generated: [src/generated, "public/*.js"]\nrelease:'))
+        self.assertEqual(config.data['generated'], ['src/generated', 'public/*.js'])
+        for value in ('[/abs/path]', '[../outside]', '["!negated"]', 'src/generated', '[""]', '[1]'):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigError, 'generated'):
+                self.load(CONFIG.replace('release:', f'generated: {value}\nrelease:'))
+
     def test_loads_native_contract(self):
         config = self.load(CONFIG)
         self.assertEqual(config.product, 'example')

@@ -25,7 +25,7 @@ DISTRIBUTIONS = {
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
-             'commit_scopes', 'commit_identity'}
+             'commit_scopes', 'commit_identity', 'generated'}
 # Commit facts name product domains, which may share a name with a command word.
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
@@ -209,6 +209,14 @@ def _component(root, component):
         raise ConfigError('Website hosting uses native Cloudflare Workers in its frontend repository')
 
 
+def _generated(value):
+    """Repository-relative paths or globs of committed files that a tool or codegen writes."""
+    if not isinstance(value, list) or any(
+            not isinstance(entry, str) or not entry or entry.startswith(('/', '!')) or '..' in Path(entry).parts
+            for entry in value):
+        raise ConfigError('generated must list repository-relative paths or globs')
+
+
 def load_config(path='studio.yaml'):
     path = Path(path).resolve()
     try:
@@ -251,6 +259,8 @@ def load_config(path='studio.yaml'):
             raise ConfigError('development.component must be a component identifier string')
         if selected not in ids:
             raise ConfigError('development.component must name a declared component')
+    if 'generated' in data:
+        _generated(data['generated'])
     release = data['release']
     for key in ('required_checks', 'required_evidence'):
         _names(release.get(key, []), f'release.{key}')
