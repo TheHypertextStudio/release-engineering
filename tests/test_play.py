@@ -16,7 +16,7 @@ class Client:
         if path.endswith('/edits') and method == 'POST':
             return {'id': 'edit-1'}
         if '/bundles' in path:
-            return {'versionCode': 1201}
+            return {'versionCode': getattr(self, 'version_code', 1201)}
         return {}
 
 
@@ -50,6 +50,46 @@ class PlayTests(unittest.TestCase):
         self.assertFalse(any(upload for _, _, _, upload in client.calls))
         track = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/production'))
         self.assertEqual(track['releases'][0], {'versionCodes': ['1201'], 'status': 'completed'})
+
+
+WEAR = {**COMPONENT, 'id': 'wear', 'form_factor': 'wear'}
+
+
+class FormFactorTests(unittest.TestCase):
+    def test_each_form_factor_has_its_own_version_code_and_track(self):
+        self.assertEqual(play.version_code(41_001_003, COMPONENT), 41_001_003)
+        self.assertEqual(play.version_code(41_001_003, WEAR), 41_001_103)
+        self.assertEqual(play.version_code(41_001_003, {**COMPONENT, 'form_factor': 'tv'}), 41_001_203)
+        self.assertEqual(play.track('internal', COMPONENT), 'internal')
+        self.assertEqual(play.track('production', WEAR), 'wear:production')
+
+    def test_form_factor_codes_never_collide_with_another_candidate(self):
+        codes = {}
+        for run in range(1, 30):
+            for attempt in range(1, 100):
+                for component in (COMPONENT, WEAR, {**COMPONENT, 'form_factor': 'tv'}, {**COMPONENT, 'form_factor': 'automotive'}):
+                    code = play.version_code(run * 1000 + attempt, component)
+                    self.assertNotIn(code, codes)
+                    codes[code] = (run, attempt)
+
+    def test_wear_bundles_ship_on_the_wear_tracks(self):
+        client = Client()
+        client.version_code = 1301
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / 'app-release.aab'
+            bundle.write_bytes(b'aab')
+            result = play.upload(WEAR, bundle, 1301, client=client)
+        self.assertEqual(result['track'], 'wear:internal')
+        track = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/wear:internal'))
+        self.assertEqual(track['releases'][0]['versionCodes'], ['1301'])
+        client = Client()
+        play.promote(WEAR, 1301, client=client)
+        self.assertTrue(any(path.endswith('/tracks/wear:production') for _, path, _, _ in client.calls))
+
+    def test_a_project_inside_a_larger_build_uses_the_build_root_wrapper(self):
+        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), wrapper='../../gradlew')
+        self.assertEqual(command[:2], ['../../gradlew', 'bundleRelease'])
+        self.assertEqual(maven.stage_command(Path('/tmp/m2'), wrapper='../gradlew')[0], '../gradlew')
 
 
 class MavenTests(unittest.TestCase):

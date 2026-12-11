@@ -188,6 +188,25 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.load(android.replace('    inputs:\n      DOCKET_API_BASE_URL: https://api.example.com\n      DOCKET_RELEASE_WEBAUTHN_ORIGIN: https://example.com\n', '    inputs: []\n'))
 
+    def test_phone_and_wear_share_one_play_application_by_form_factor(self):
+        phone = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    distribution: play\n    application_id: app.logdate\n')
+        wear = phone.replace('release:\n  required_checks', '  - id: wear\n    kind: gradle\n    path: .\n    distribution: play\n    application_id: app.logdate\n    form_factor: wear\nrelease:\n  required_checks')
+        self.assertEqual(self.load(wear).components[1]['form_factor'], 'wear')
+        with self.assertRaisesRegex(ConfigError, 'form_factor'):
+            self.load(wear.replace('    form_factor: wear\n', ''))
+        with self.assertRaisesRegex(ConfigError, 'form_factor'):
+            self.load(wear.replace('form_factor: wear', 'form_factor: watch'))
+        with self.assertRaises(ConfigError):
+            self.load(CONFIG.replace('    build:\n      configuration: release\n', '    form_factor: wear\n'))
+
+    def test_a_delivered_component_can_be_held(self):
+        play = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    distribution: play\n    application_id: app.logdate\n    hold: true\n')
+        self.assertIs(self.load(play).components[0]['hold'], True)
+        with self.assertRaises(ConfigError):
+            self.load(play.replace('hold: true', 'hold: "yes"'))
+        with self.assertRaisesRegex(ConfigError, 'hold'):
+            self.load(CONFIG.replace('    build:\n      configuration: release\n', '    hold: true\n'))
+
     def test_health_urls_must_be_https(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n')
         self.assertEqual(self.load(site).components[0]['health_url'], 'https://example.com/health')

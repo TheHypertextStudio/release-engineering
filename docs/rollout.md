@@ -71,6 +71,10 @@ These parts are implemented and covered by this repository's tests:
   local probe showed the Android Gradle Plugin 9.5.2 then installing platform
   36, build tools and platform tools into an SDK that held only those licenses.
   Components declare non-secret build values under `inputs`.
+- A `gradle` component may point at one project inside a larger build. Play
+  components ship phone and Wear OS, TV or Automotive bundles under one
+  application id by `form_factor`, and `hold: true` keeps any component's
+  candidate from being delivered.
 
 ### Acceptance
 

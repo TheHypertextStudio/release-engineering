@@ -1,5 +1,5 @@
 import unittest
-from studio.ci import verify_run, promotion_order
+from studio.ci import delivered, verify_run, promotion_order
 from studio.candidate import CandidateError
 
 class CITests(unittest.TestCase):
@@ -14,3 +14,6 @@ class CITests(unittest.TestCase):
     def test_dependencies_promote_before_clients_and_site(self):
         components=[{'id':'site','kind':'static-site'}, {'id':'app','kind':'macos'}, {'id':'api','kind':'cloud-run'}, {'id':'db','kind':'cloudflare-worker'}]
         self.assertEqual([c['id'] for c in promotion_order(components)], ['api','db','app','site'])
+    def test_a_held_component_builds_but_is_never_delivered(self):
+        components=[{'id':'phone','kind':'gradle','distribution':'play','hold':True},{'id':'site','kind':'static-site','distribution':'workers'},{'id':'kit','kind':'swiftpm'}]
+        self.assertEqual([c['id'] for c in delivered(components)], ['site'])

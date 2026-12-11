@@ -3,14 +3,27 @@ import json
 import subprocess
 from urllib.request import Request
 
+from .config import FORM_FACTORS
 from .network import urlopen
 
 API = 'https://androidpublisher.googleapis.com'
 
 
-def bundle_command(version, build_number, keystore):
+def version_code(build_number, component):
+    """Bundles of one application id need distinct version codes. Each form factor takes its own hundred
+    above the candidate attempt, which stays below 100."""
+    return int(build_number) + 100 * FORM_FACTORS.index(component.get('form_factor', 'phone'))
+
+
+def track(name, component):
+    """Play names form-factor tracks with the form factor as a prefix, such as wear:internal."""
+    form_factor = component.get('form_factor', 'phone')
+    return name if form_factor == 'phone' else f'{form_factor}:{name}'
+
+
+def bundle_command(version, build_number, keystore, wrapper='./gradlew'):
     """AGP reads injected signing and version properties, so no product build script holds release policy."""
-    return ['./gradlew', 'bundleRelease', '--max-workers=2', '--no-daemon',
+    return [wrapper, 'bundleRelease', '--max-workers=2', '--no-daemon',
             f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}',
             f'-Pandroid.injected.signing.store.file={keystore}']
 
@@ -50,23 +63,23 @@ def _edit(component, client, change):
     return result
 
 
-def upload(component, bundle, build_number, *, client=None):
+def _release(edit, client, name, code):
+    client.request('PUT', f'{edit}/tracks/{name}', {'track': name, 'releases': [{'versionCodes': [str(code)], 'status': 'completed'}]})
+    return {'state': 'completed', 'track': name, 'version_code': int(code)}
+
+
+def upload(component, bundle, code, *, client=None):
     client = client or Client()
 
     def change(edit):
         uploaded = client.request('POST', f'{edit}/bundles', upload=bundle.read_bytes())
-        if int(uploaded.get('versionCode', -1)) != int(build_number):
-            raise ValueError('Play recorded a different version code than the candidate build number')
-        client.request('PUT', f'{edit}/tracks/internal', {'track': 'internal', 'releases': [{'versionCodes': [str(build_number)], 'status': 'completed'}]})
-        return {'state': 'completed', 'track': 'internal', 'version_code': int(build_number)}
+        if int(uploaded.get('versionCode', -1)) != int(code):
+            raise ValueError('Play recorded a different version code than the candidate bundle carries')
+        return _release(edit, client, track('internal', component), code)
     return _edit(component, client, change)
 
 
-def promote(component, build_number, *, client=None):
+def promote(component, code, *, client=None):
     """Assign the already uploaded, reviewed version code to production. Nothing is rebuilt or uploaded."""
     client = client or Client()
-
-    def change(edit):
-        client.request('PUT', f'{edit}/tracks/production', {'track': 'production', 'releases': [{'versionCodes': [str(build_number)], 'status': 'completed'}]})
-        return {'state': 'completed', 'track': 'production', 'version_code': int(build_number)}
-    return _edit(component, client, change)
+    return _edit(component, client, lambda edit: _release(edit, client, track('production', component), code))

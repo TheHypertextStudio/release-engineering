@@ -6,8 +6,8 @@ from urllib.request import Request
 from .network import urlopen
 
 
-def stage_command(repository):
-    return ['./gradlew', 'publishToMavenLocal', '--max-workers=2', '--no-daemon', f'-Dmaven.repo.local={repository}']
+def stage_command(repository, wrapper='./gradlew'):
+    return [wrapper, 'publishToMavenLocal', '--max-workers=2', '--no-daemon', f'-Dmaven.repo.local={repository}']
 
 
 def _put(url, data):

@@ -25,6 +25,18 @@ release: {}
 '''
 
 
+WEAR_PROJECT_CONFIG = '''schema: 1
+product: example
+repository: studio/example
+owner_repository: studio/release-engineering
+components:
+  - id: wear
+    kind: gradle
+    path: app/wear
+release: {}
+'''
+
+
 def fake_tool(name):
     return f'/tools/{name}'
 
@@ -128,6 +140,20 @@ class LifecycleTests(unittest.TestCase):
             run(config, 'build', runner=lambda argv, cwd: seen.append(os.environ.get('WEB_API_ORIGIN')) or 0)
             self.assertEqual(seen, ['https://api.example.com', None])
             self.assertNotIn('WEB_API_ORIGIN', os.environ)
+
+    def test_a_gradle_project_inside_a_larger_build_runs_through_the_root_wrapper(self):
+        declaration = WEAR_PROJECT_CONFIG
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'app/wear').mkdir(parents=True)
+            (root / 'gradlew').write_text('#!/bin/sh\n')
+            (root / 'studio.yaml').write_text(declaration)
+            calls = []
+            run(load_config(root / 'studio.yaml'), 'build', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
+            self.assertEqual(calls, [(['../../gradlew', 'assemble', '--max-workers=2', '--no-daemon'], (root / 'app/wear').resolve())])
+            calls.clear()
+            run(load_config(root / 'studio.yaml'), 'check', gate=False, runner=lambda argv, cwd: calls.append(argv) or 0)
+            self.assertEqual(calls[-1][:2], ['../../gradlew', 'check'])
 
     def test_check_runs_the_conformance_gate_first(self):
         with tempfile.TemporaryDirectory() as root:
