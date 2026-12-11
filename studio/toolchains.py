@@ -7,8 +7,11 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import ssl
 import subprocess
 import tarfile
+from urllib.error import URLError
 from urllib.request import urlopen
 import zipfile
 
@@ -36,8 +39,19 @@ def cache_root():
 
 
 def _download(url):
-    with urlopen(url, timeout=120) as response:
-        return response.read(512 * 1024 * 1024)
+    try:
+        with urlopen(url, timeout=120) as response:
+            return response.read(512 * 1024 * 1024)
+    except URLError as error:
+        if not isinstance(error.reason, ssl.SSLError):
+            raise
+    # python.org's macOS Python has no CA certificates until its installer script
+    # runs; curl uses the system trust store. The pinned digest still decides.
+    result = subprocess.run(['curl', '--fail', '--location', '--silent', '--show-error', '--max-time', '300', url],
+                            capture_output=True, check=False)
+    if result.returncode:
+        raise ValueError(f'Could not download {url}: {result.stderr.decode(errors="replace").strip()}')
+    return result.stdout
 
 
 def fetch_verified(url, digest):
@@ -103,25 +117,97 @@ def lint_config(name):
     return str(path)
 
 
+def asset(name, platform_key=None):
+    """The pinned download for this machine: a platform build, or the one universal build."""
+    pin = load()[name]
+    if platform_key is None:
+        platform_key = '-'.join(_platform())
+    selected = pin.get('platforms', {}).get(platform_key)
+    if selected:
+        return selected
+    if 'url' in pin:
+        return {'url': pin['url'], 'sha256': pin['sha256']}
+    raise ValueError(f'The standard pins no {name} build for {platform_key}')
+
+
+def _member(name, data, url, binary):
+    """The executable inside a downloaded archive: the file named like the tool, or its only file."""
+    if url.endswith('.zip'):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = [item for item in archive.namelist() if not item.endswith('/')]
+            matches = [item for item in files if Path(item).name == binary] or (files if len(files) == 1 else [])
+            if len(matches) == 1:
+                return archive.read(matches[0])
+    elif url.endswith(('.tar.gz', '.tgz')):
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            files = [item for item in archive.getmembers() if item.isfile()]
+            matches = [item for item in files if Path(item.name).name == binary] or (files if len(files) == 1 else [])
+            if len(matches) == 1:
+                return archive.extractfile(matches[0]).read()
+    else:
+        return data
+    raise ValueError(f'The {name} archive does not contain one {binary} executable')
+
+
 def _install_binary(name):
     pin = load()[name]
     directory = _binary_dir(name)
     binary = directory / pin['binary']
     if binary.is_file() and os.access(binary, os.X_OK):
         return binary
-    data = fetch_verified(pin['url'], pin['sha256'])
+    selected = asset(name)
+    data = _member(name, fetch_verified(selected['url'], selected['sha256']), selected['url'], pin['binary'])
     directory.mkdir(parents=True, exist_ok=True)
-    if pin['url'].endswith('.zip'):
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            matches = [item for item in archive.namelist() if Path(item).name == pin['binary'] and not item.endswith('/')]
-            if len(matches) != 1:
-                raise ValueError(f'The {name} archive does not contain one {pin["binary"]} executable')
-            data = archive.read(matches[0])
-    temporary = directory / (pin['binary'] + '.partial')
+    temporary = directory / (pin['binary'] + f'.{os.getpid()}.partial')
     temporary.write_bytes(data)
     temporary.chmod(0o755)
     temporary.replace(binary)
     return binary
+
+
+def _node():
+    """Any installed Node runs Prettier the same way; install the pinned one only when none exists."""
+    if _probe(['node', '--version']):
+        return
+    _install_node()
+
+
+def _install_prettier():
+    """Prettier alone, so formatting a commit never installs the whole web toolchain."""
+    version = load()['prettier']
+    prefix = cache_root() / 'prettier' / version
+    script = prefix / 'node_modules/prettier/bin/prettier.cjs'
+    if script.is_file():
+        return script
+    _node()
+    staging = prefix.with_name(f'{version}.{os.getpid()}.partial')
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    subprocess.run(['npm', 'install', '--prefix', str(staging), '--no-save', '--no-package-lock', '--ignore-scripts',
+                    '--no-audit', '--no-fund', '--loglevel=error', f'prettier@{version}'],
+                   check=True, capture_output=True, timeout=300, env=environment())
+    try:
+        staging.rename(prefix)
+    except OSError:
+        # Another process finished the same install first.
+        shutil.rmtree(staging, ignore_errors=True)
+    return script
+
+
+def formatter(name):
+    """The command that rewrites files in place with the pinned formatter and the shared style."""
+    if name == 'prettier':
+        return ['node', str(_install_prettier()), '--config', lint_config('prettier.config.mjs'), '--no-editorconfig',
+                '--write', '--log-level', 'warn', '--']
+    if name == 'swiftformat':
+        return [str(_install_binary('swiftformat')), '--config', lint_config('swiftformat'), '--quiet']
+    if name == 'ruff':
+        return [str(_install_binary('ruff')), 'format', '--config', lint_config('ruff.toml'), '--quiet', '--']
+    if name == 'ktlint':
+        # Paths arrive on stdin, so one JVM formats any number of files.
+        return [str(_install_binary('ktlint')), '--format', '--relative', '--editorconfig',
+                lint_config('ktlint.editorconfig'), '--patterns-from-stdin=']
+    raise ValueError(f'The standard has no formatter named {name}')
 
 
 def _platform():

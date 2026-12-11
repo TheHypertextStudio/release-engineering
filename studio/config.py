@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import yaml
 
+from . import commits
+
 KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
@@ -21,7 +23,10 @@ DISTRIBUTIONS = {
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
-TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure'}
+TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
+             'commit_scopes', 'commit_identity'}
+# Commit facts name product domains, which may share a name with a command word.
+COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
 COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
@@ -92,6 +97,8 @@ def _reject_policy(value, prefix=''):
     if isinstance(value, dict):
         for key, child in value.items():
             name = str(key).lower()
+            if not prefix and name in COMMIT_FACTS:
+                continue
             if name == 'credential_bindings':
                 if prefix != 'release.' or not isinstance(child, dict) or any(not re.fullmatch(r'[A-Z][A-Z0-9_]*', variable) or not isinstance(reference, str) or not re.fullmatch(r'projects/[^/]+/secrets/[^/]+/versions/(?:latest|[0-9]+)', reference) for variable, reference in child.items()):
                     raise ConfigError('Credential bindings must map environment names to Secret Manager resources')
@@ -186,6 +193,10 @@ def load_config(path='studio.yaml'):
         raise ConfigError('Declaration requires schema 1')
     _reject_policy(data)
     _closed(data, TOP_LEVEL, 'studio.yaml')
+    try:
+        commits.validate_registry(data)
+    except ValueError as error:
+        raise ConfigError(str(error)) from None
     for key in ('product', 'repository', 'owner_repository', 'components', 'release'):
         if key not in data:
             raise ConfigError(f'Missing {key}')

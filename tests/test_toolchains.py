@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 import re
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -25,6 +28,49 @@ class ToolchainPinTests(unittest.TestCase):
         for name in ('swiftformat', 'swiftlint', 'ktlint'):
             self.assertRegex(pins[name]['sha256'], r'^[0-9a-f]{64}$')
             self.assertTrue(pins[name]['url'].startswith('https://github.com/'))
+
+    def test_formatters_have_a_verified_build_for_each_ci_and_developer_platform(self):
+        pins = toolchains.load()
+        self.assertRegex(pins['ruff']['version'], r'^\d+\.\d+\.\d+$')
+        for name in ('swiftformat', 'ruff'):
+            for platform in ('darwin-arm64', 'linux-x64'):
+                with self.subTest(name=name, platform=platform):
+                    asset = toolchains.asset(name, platform)
+                    self.assertRegex(asset['sha256'], r'^[0-9a-f]{64}$')
+                    self.assertTrue(asset['url'].startswith('https://github.com/'))
+                    self.assertIn(pins[name]['version'], asset['url'])
+
+    def test_platform_builds_install_the_named_archive_member(self):
+        import hashlib, io, tarfile
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:gz') as archive:
+            body = b'#!/bin/sh\necho tool\n'
+            info = tarfile.TarInfo('tool-x86_64-unknown-linux-gnu/tool')
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+        archive = data.getvalue()
+        pins = {'tool': {'version': '1.0.0', 'binary': 'tool', 'platforms': {'linux-x64': {
+            'url': 'https://github.com/example/tool/releases/download/1.0.0/tool.tar.gz',
+            'sha256': hashlib.sha256(archive).hexdigest()}}}}
+        with tempfile.TemporaryDirectory() as folder, \
+                patch('studio.toolchains.load', return_value=pins), \
+                patch('studio.toolchains._platform', return_value=('linux', 'x64')), \
+                patch('studio.toolchains._download', return_value=archive), \
+                patch.dict('os.environ', {'XDG_CACHE_HOME': folder}):
+            binary = toolchains._install_binary('tool')
+            self.assertEqual(binary.read_bytes(), b'#!/bin/sh\necho tool\n')
+            self.assertTrue(os.access(binary, os.X_OK))
+
+    def test_downloads_use_curl_when_python_has_no_certificate_store(self):
+        # python.org's macOS Python ships without CA certificates until its installer script runs.
+        import ssl
+        from urllib.error import URLError
+        failure = URLError(ssl.SSLCertVerificationError('unable to get local issuer certificate'))
+        completed = subprocess.CompletedProcess([], 0, stdout=b'bytes', stderr=b'')
+        with patch('studio.toolchains.urlopen', side_effect=failure), \
+                patch('studio.toolchains.subprocess.run', return_value=completed) as run:
+            self.assertEqual(toolchains._download('https://github.com/example/tool'), b'bytes')
+        self.assertEqual(run.call_args.args[0][0], 'curl')
 
     def test_downloaded_tool_must_match_its_pinned_digest(self):
         with patch('studio.toolchains._download', return_value=b'tampered'):

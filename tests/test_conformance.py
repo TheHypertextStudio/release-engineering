@@ -80,6 +80,31 @@ class ConformanceTests(unittest.TestCase):
                     check(self.config())
                 path.unlink()
 
+    def test_vendored_standard_code_fails(self):
+        for name in ('.hypertext/commits.json', '.hypertext/format.py', '.hypertext/formatter-tools/native.py',
+                     '.githooks/pre-commit', 'scripts/hypertext.py', 'core/format.py', 'core/git_policy.py',
+                     'core/gate.py', 'core/git_setup.py'):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('# copy\n')
+                with self.assertRaisesRegex(ValueError, 'vendored'):
+                    check(self.config())
+                path.unlink()
+
+    def test_a_product_module_named_core_is_not_vendored_code(self):
+        (self.root / 'core/src').mkdir(parents=True)
+        (self.root / 'core/src/main.py').write_text('print(1)\n')
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+    def test_python_format_configuration_is_forbidden(self):
+        for name in ('ruff.toml', '.ruff.toml'):
+            with self.subTest(name=name):
+                (self.root / name).write_text('line-length = 120\n')
+                with self.assertRaisesRegex(ValueError, 'forbidden'):
+                    check(self.config())
+                (self.root / name).unlink()
+
     def test_package_manager_pins_fail(self):
         (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'packageManager': 'pnpm@11.9.0'}))
         with self.assertRaisesRegex(ValueError, 'packageManager'):
