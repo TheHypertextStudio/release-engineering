@@ -196,6 +196,7 @@ The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Workers deployment |
 | `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
 | `HOMEBREW_TAP_TOKEN` | Contents write on `TheHypertextStudio/homebrew-tap`, read only by the promotion step |
+| `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET` | A Cloudflare Access service token in the `production` environment, read only by the health probe of a component that declares `health_access` |
 
 A Mac target never names its own provisioning setting. Its Release configuration sets `PROVISIONING_PROFILE_SPECIFIER` to `$(STUDIO_PROFILE_<BUNDLE>)`, where `<BUNDLE>` is the bundle identifier in upper case with every other character replaced by `_`. The component lists `direct_provisioning_profiles` as bundle identifier to profile name, and the engine passes each name in that setting. The conformance gate rejects any other variable. Every macOS release archive is universal, and the candidate fails if any Mach-O file in the app, including helpers and bundled command-line tools, lacks an `arm64` or `x86_64` slice.
 
