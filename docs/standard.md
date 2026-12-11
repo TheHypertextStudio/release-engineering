@@ -24,7 +24,7 @@ We turned down three alternatives:
 | `.github/workflows/studio.yml` | The only workflow file. Its bytes are identical in every product. |
 | Source, tests, native projects | Owned by the product. Test selection lives in the native test plan, scheme or Gradle source set, never in CI. |
 
-A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `devEngines.packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint, Prettier or Ruff configuration), `studio.lock.json`, or release, signing or deployment script. It may not contain copied standard code either: anything under `.hypertext/` (including the retired `.hypertext/commits.json` scope registry) or `.githooks/`, `scripts/hypertext.py`, or the `core/format.py`, `core/git_policy.py`, `core/git_setup.py` and `core/gate.py` copies of `product-standards`. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
+A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `devEngines.packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint, Prettier or Ruff configuration, `rust-toolchain.toml`, `clippy.toml`, `rustfmt.toml` or `.shellcheckrc`), `studio.lock.json`, or release, signing or deployment script. It may not contain copied standard code either: anything under `.hypertext/` (including the retired `.hypertext/commits.json` scope registry) or `.githooks/`, `scripts/hypertext.py`, or the `core/format.py`, `core/git_policy.py`, `core/git_setup.py` and `core/gate.py` copies of `product-standards`. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, a Flatpak manifest on another runtime or runtime branch, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
 
 ## The pipeline
 
@@ -65,6 +65,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
+| Linux desktop | GNOME runtime 51 on Freedesktop SDK 26.08, Rust 1.99.1 through rustup, ShellCheck |
 | Tooling | Python 3.14, Ruff |
 
 The exact versions are in `studio/toolchains.json`. A version bump changes that file once, and every product picks it up on its next run.
@@ -87,6 +88,7 @@ The component kind decides the checks. No product lists commands.
 | `pnpm`, `cloudflare-worker`, `static-site` | ESLint, Prettier check, `turbo run typecheck test build`, then `pnpm audit --prod --audit-level high` |
 | `cloud-run` | The same Node checks when the component directory holds a `package.json`, and none otherwise. `./run build` builds the service image. |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
+| `flatpak` | ShellCheck on every `.sh`, then inside the Flatpak SDK: `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test` under Xvfb, `cargo doc` with warnings denied and `blueprint-compiler format` on every `.blp`. `./run build` runs `flatpak-builder` on the manifest with its tests, validates every exported desktop file and AppStream metainfo, and writes a `.flatpak` bundle. |
 
 The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
 
@@ -119,6 +121,14 @@ The shared lint and format configurations live in `studio/lint/`, and each lane 
 The shared ESLint configuration needs no product configuration. It declares runtime globals by file: Node for `.mjs` and `.cjs` files, `scripts/`, `bin/`, config files and tests, the browser for `public/`, `static/`, `assets/`, `client/`, `browser/` and JSX files, and the Workers runtime for `worker/` and `workers/` and for every file of a `cloudflare-worker` component. TypeScript files rely on the compiler for undefined names. An unused variable, argument, caught error or array element is allowed when its name starts with `_`, and so is a property dropped by destructuring into a rest object. A web component that lists `frameworks` in `studio.yaml` also gets those rule sets. `react` adds `@eslint-react` and JSX accessibility rules, `next` adds those plus the Next.js and Core Web Vitals rules, and `astro` adds the Astro and Astro accessibility rules. Every plugin version is pinned in `studio/toolchains.json`.
 
 The shared rules leave out any rewrite that can turn valid code into code that does not compile or warns. SwiftFormat skips `trailingClosures`, which cannot tell when a trailing closure would match a different parameter, and `conditionalAssignment`, which leaves a `var` that is never mutated. SwiftLint skips `redundant_sendable`, whose correction deletes a `Sendable` that a conformance in another file needs. SwiftFormat 0.64.8 is the first release that parses a closure such as `{ (x: T) throws in #expect(throws:) ... }` and that does not nest one `#require` inside another.
+
+### Flatpak apps
+
+A Linux desktop app is a `flatpak` component. It declares one fact beyond the common ones: `manifest`, the path of its production Flatpak manifest inside the component. The component directory holds `Cargo.toml`, and the last module of the manifest builds the app. The manifest stays a native project file, like an Xcode project. It must run on `org.gnome.Platform` at the pinned GNOME branch, or on `org.freedesktop.Platform` at the pinned Freedesktop branch, and conformance fails it otherwise.
+
+`./run setup` installs the runtime, the SDK and the SDK extensions the manifest names from Flathub, and it installs the pinned Rust with rustfmt and Clippy through a digest-checked `rustup-init`. The checks run that Rust inside the SDK build directory that `flatpak-builder --build-only` prepares, so they see the same system libraries the app ships against. The bundle itself compiles with the manifest's own SDK extension, which the pinned Freedesktop branch fixes. Build state lives in `~/.cache/hypertext-studio/flatpak`, outside the checkout, because a manifest's directory source copies the whole component into the build.
+
+`product.yml` runs every `flatpak` component twice: on `ubuntu-latest` for `x86_64` and on `ubuntu-24.04-arm` for `aarch64`. Each lane builds natively, so no lane emulates the other architecture. The plan names each Linux lane's hosted runner, and `product.yml` only reads it. Apple lanes run on the pinned `xcode_runner` image.
 
 ## Supply chain
 

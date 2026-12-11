@@ -180,6 +180,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if tests:
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
+    if kind == 'flatpak':
+        from . import flatpak
+        return flatpak.check_commands(component, root if root is not None else os.getcwd(), generated)
     if kind in WEB:
         if not uses_node(component, root if root is not None else os.getcwd()):
             return []
@@ -209,6 +212,8 @@ def doctor(config, runner=execute):
         tools |= {'swift', 'xcodebuild', 'xcrun'}
     if 'gradle' in kinds:
         tools.add('java')
+    if 'flatpak' in kinds:
+        tools |= {'flatpak', 'flatpak-builder', 'xvfb-run'}
     report = {f'tool:{tool}': shutil.which(tool, path=toolchains.environment().get('PATH')) is not None for tool in sorted(tools)}
     report.update(toolchains.version_report(toolchains.required_tools(kinds) | {'python'}))
     required = set()
@@ -236,7 +241,13 @@ def _services(selected, runner):
 
 
 def _component_commands(config, item, action, cwd, runner):
-    if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
+    if item['kind'] == 'flatpak' and action == 'build':
+        from . import flatpak
+        return flatpak.build(item, cwd, runner)
+    if item['kind'] == 'flatpak' and action == 'setup':
+        from . import flatpak
+        steps = [(command, cwd) for command in flatpak.setup_commands(item, cwd)]
+    elif action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
         steps = workers.build_steps(config.root, item, 'staging')
     else:
         wrapper = gradle_wrapper(config.root, cwd) if item['kind'] == 'gradle' else './gradlew'

@@ -111,7 +111,11 @@ class ProductPipelineTests(unittest.TestCase):
     def test_lanes_select_runners_and_toolchains_from_the_plan(self):
         lane = self.jobs['lane']
         self.assertIn('fromJSON(needs.plan.outputs.lanes)', str(lane['strategy']['matrix']))
-        self.assertIn('needs.plan.outputs.xcode_runner', lane['runs-on'])
+        # Apple lanes run on the pinned Xcode image. The plan names every other lane's hosted
+        # runner, so a kind that needs another architecture never edits this workflow.
+        self.assertEqual(lane['runs-on'], '${{ matrix.apple && needs.plan.outputs.xcode_runner || matrix.runner }}')
+        from studio import plan
+        self.assertEqual({plan.LINUX, *plan.FLATPAK_ARCHITECTURES.values()}, {'ubuntu-latest', 'ubuntu-24.04-arm'})
         steps = lane['steps']
         node = next(step for step in steps if 'actions/setup-node@' in step.get('uses', ''))
         self.assertEqual(node['with']['node-version'], '${{ needs.plan.outputs.node }}')
@@ -120,6 +124,10 @@ class ProductPipelineTests(unittest.TestCase):
         runs = ' '.join(step.get('run', '') for step in steps)
         for command in ('./run setup', './run check', './run build'):
             self.assertIn(command, runs)
+        tooling = next(step for step in steps if 'flatpak-builder' in step.get('run', ''))
+        self.assertEqual(tooling['if'], 'matrix.flatpak')
+        cache = next(step for step in steps if 'actions/cache@' in step.get('uses', ''))
+        self.assertIn('runner.arch', cache['with']['key'])
 
     def test_android_emulators_run_on_hosted_kvm(self):
         emulator = self.jobs['emulator']

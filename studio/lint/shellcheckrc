@@ -1,0 +1,3 @@
+# The one ShellCheck configuration for every Studio product.
+external-sources=true
+source-path=SCRIPTDIR

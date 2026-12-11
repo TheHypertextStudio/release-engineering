@@ -352,6 +352,25 @@ def _install_java():
     return _install_java()
 
 
+def rust_home():
+    return cache_root() / 'rust' / load()['rust']['version']
+
+
+def _install_rust():
+    """The pinned Rust with rustfmt and clippy, through rustup-init checked against its pinned digest."""
+    home = rust_home()
+    version = load()['rust']['version']
+    if (home / 'cargo/bin/cargo').is_file() and (home / 'rustup/toolchains').is_dir() and \
+            any(path.name.startswith(version) for path in (home / 'rustup/toolchains').iterdir()):
+        return home
+    rustup = _install_binary('rustup')
+    environment_ = {**os.environ, 'RUSTUP_HOME': str(home / 'rustup'), 'CARGO_HOME': str(home / 'cargo')}
+    subprocess.run([str(rustup), '-y', '--no-modify-path', '--no-update-default-toolchain', '--profile', 'minimal',
+                    '--default-toolchain', version, '--component', 'rustfmt', '--component', 'clippy'],
+                   check=True, env=environment_, timeout=900)
+    return home
+
+
 def _select_xcode():
     version = load()['xcode']
     for app in sorted(Path('/Applications').glob('Xcode*.app')):
@@ -425,6 +444,8 @@ def required_tools(kinds):
         tools |= {'java', 'ktlint', 'detekt', 'android-sdk'}
     if kinds & WEB:
         tools |= {'node', 'pnpm', 'node-tools'}
+    if 'flatpak' in kinds:
+        tools |= {'shellcheck', 'rust'}
     return tools
 
 
@@ -436,9 +457,11 @@ def ensure(kinds):
     if 'xcode' in tools:
         selected['DEVELOPER_DIR'] = str(_select_xcode())
         os.environ['DEVELOPER_DIR'] = selected['DEVELOPER_DIR']
-    for name in ('swiftformat', 'swiftlint', 'ktlint', 'detekt'):
+    for name in ('swiftformat', 'swiftlint', 'ktlint', 'detekt', 'shellcheck'):
         if name in tools:
             selected[name] = str(_install_binary(name))
+    if 'rust' in tools:
+        selected['rust'] = str(_install_rust())
     if 'java' in tools and not _matches(_probe(['java', '-version']), pins['java']['version'].split('+')[0]):
         selected['JAVA_HOME'] = str(_install_java())
         os.environ['JAVA_HOME'] = selected['JAVA_HOME']
@@ -509,6 +532,10 @@ def version_report(tools, probe=_probe):
         'swiftformat': ([_safe_path('swiftformat'), '--version'], pins['swiftformat']['version']),
         'swiftlint': ([_safe_path('swiftlint'), 'version'], pins['swiftlint']['version']),
         'ktlint': ([_safe_path('ktlint'), '--version'], pins['ktlint']['version']),
+        'shellcheck': ([_safe_path('shellcheck'), '--version'], pins['shellcheck']['version']),
+        # rustup's proxies need RUSTUP_HOME, so the probe runs the toolchain's own rustc.
+        'rust': ([next((str(path) for path in (rust_home() / 'rustup/toolchains').glob(f'{pins["rust"]["version"]}-*/bin/rustc')),
+                       'rustc'), '--version'], pins['rust']['version']),
     }
     report = {}
     for name in sorted(tools):

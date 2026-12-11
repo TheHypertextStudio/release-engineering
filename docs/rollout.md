@@ -88,6 +88,10 @@ These parts are implemented and covered by this repository's tests:
 - `cloud-run` images build from the repository root with the pinned Node and
   pnpm as build arguments. A service without a `package.json` gets no Node
   checks or tools, so a Gradle server builds only inside its image.
+- The `flatpak` kind checks a Rust desktop app inside its Flatpak SDK with the
+  pinned Rust, ShellCheck and the shared rustfmt and Clippy configurations, and
+  bundles it natively on hosted `x86_64` and `aarch64` lanes. Only unit tests
+  cover the commands. LogDate for Linux is the first product that will run them.
 
 ### Acceptance
 
