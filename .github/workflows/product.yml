@@ -26,8 +26,8 @@ jobs:
       emulators: ${{ steps.plan.outputs.emulators }}
       candidate: ${{ steps.plan.outputs.candidate }}
       apple: ${{ steps.plan.outputs.apple }}
-      node_lanes: ${{ steps.plan.outputs.node }}
-      java_lanes: ${{ steps.plan.outputs.java }}
+      node_lanes: ${{ steps.plan.outputs.node_lanes }}
+      java_lanes: ${{ steps.plan.outputs.java_lanes }}
       app_store: ${{ steps.plan.outputs.app_store }}
       health: ${{ steps.plan.outputs.health }}
       python: ${{ steps.engine.outputs.python }}

@@ -78,7 +78,7 @@ The component kind decides the checks. No product lists commands.
 | `gradle` | ktlint, then `./gradlew check`, which includes Android lint and unit tests. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
 
-The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule.
+The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule. Every lint and format tool skips generated and vendored trees such as `build`, `.build`, `DerivedData` and `node_modules` at any depth. The list lives once in `GENERATED` in `studio/toolchains.py`, and the lanes pass it on the command line, because SwiftFormat and SwiftLint resolve excludes written in a shared configuration against the configuration's own directory.
 
 ## Release and distribution
 

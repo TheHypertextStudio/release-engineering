@@ -45,6 +45,8 @@ These parts are implemented and covered by this repository's tests:
 - Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
   environment instead of per-product workflow revisions.
 - `release.yml` moves `v1` after CI passes on `main`. The pin updater is gone.
+- Lint and format checks skip generated trees at any depth, and the plan's
+  Node and Java lane flags reach the candidate and promote jobs intact.
 
 ### Acceptance
 

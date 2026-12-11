@@ -15,4 +15,5 @@
 --maxwidth 100
 --commas inline
 
---exclude DerivedData,build,.build,.swiftpm,node_modules,Pods,Carthage
+# Exclusions come from toolchains.GENERATED on the command line, because SwiftFormat
+# resolves excludes in this file against the engine cache, not the product.

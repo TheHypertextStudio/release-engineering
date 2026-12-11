@@ -77,12 +77,18 @@ def native_command(component, action):
     raise ConfigError(f'Unsupported {action} for {kind}')
 
 
-def check_commands(component):
+def check_commands(component, root=None):
     """The standard checks for a component, decided by its kind alone."""
     kind = component['kind']
+    generated = toolchains.GENERATED
     if kind in {'macos', 'swiftpm'}:
-        commands = [[tool_path('swiftformat'), '--lint', '--config', lint_config('swiftformat'), '.'],
-                    [tool_path('swiftlint'), 'lint', '--strict', '--config', lint_config('swiftlint.yml')]]
+        # Tools resolve excludes written in a shared config against the config's own
+        # directory, so the product-relative exclusions travel on the command line.
+        commands = [[tool_path('swiftformat'), '--lint', '--config', lint_config('swiftformat'),
+                     '--exclude', ','.join(f'**/{name}' for name in generated), '.']]
+        swift = toolchains.sources(root if root is not None else os.getcwd(), '.swift')
+        if swift:
+            commands.append([tool_path('swiftlint'), 'lint', '--strict', '--config', lint_config('swiftlint.yml'), '--', *swift])
         if kind == 'swiftpm':
             return commands + [['swift', 'test', '--jobs', '2'], ['swift', 'build', '-c', 'release', '--jobs', '2']]
         plan = ['-testPlan', str(component['test_plan'])] if component.get('test_plan') else []
@@ -90,11 +96,14 @@ def check_commands(component):
                 '-resultBundlePath', 'build/test.xcresult', 'CODE_SIGNING_ALLOWED=NO']
         return commands + [test, native_command(component, 'build')]
     if kind == 'gradle':
-        return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts', '!**/build/**'],
+        return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
+                 *(f'!**/{name}/**' for name in generated)],
                 _gradle('check')]
     if kind in WEB:
-        return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored', '.'],
-                [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.'],
+        return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored',
+                 *(argument for name in generated for argument in ('--ignore-pattern', f'**/{name}/**')), '.'],
+                [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
+                 *(f'!**/{name}/**' for name in generated)],
                 [tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
     raise ConfigError(f'Unsupported kind {kind}')
 
@@ -171,7 +180,7 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
                 raise ConfigError('Static copy paths must be distinct repository directories')
             shutil.copytree(source, target, dirs_exist_ok=True)
             continue
-        commands = check_commands(item) if action == 'check' else [native_command(item, action)]
+        commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
         for command in commands:
             if runner(command, cwd):
                 raise RuntimeError(f'{action} failed for component {item["id"]}')
