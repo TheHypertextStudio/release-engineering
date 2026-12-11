@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import toolchains
 from .config import load_config, packaged
+from .health import judged_by_vitals
 from .lifecycle import uses_node
 
 # CodeQL languages it analyzes without building, by component kind. Swift and
@@ -58,7 +59,7 @@ def plan(config):
         'java_lanes': any(lane['java'] for lane in lanes),
         'app_store': any(packaged(item) and item['distribution'] == 'app-store' for item in components),
         'direct': any(item.get('distribution') == 'direct' for item in components),
-        'health': any(item.get('health_url') for item in components),
+        'health': any(item.get('health_url') or judged_by_vitals(item) for item in components),
         'health_access': any(item.get('health_access') for item in components),
         'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),
     }

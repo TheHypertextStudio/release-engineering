@@ -9,7 +9,7 @@ from unittest.mock import patch
 from studio import health
 
 from studio.config import load_config
-from studio.health import check, title
+from studio.health import check, play_vitals, title
 from test_plan import PRODUCT
 
 
@@ -29,6 +29,28 @@ class Issues:
         self.closed.append((number, comment))
 
 
+def HEALTHY(component):
+    return True, 'Play vitals within thresholds'
+
+
+class Reporting:
+    """The Play Developer Reporting API, answering with one daily row per metric set."""
+    def __init__(self, crash='0.0031', anr='0.0012'):
+        self.values = {'crashRateMetricSet': ('userPerceivedCrashRate', crash), 'anrRateMetricSet': ('userPerceivedAnrRate', anr)}
+        self.calls = []
+
+    def request(self, method, path, data=None):
+        self.calls.append((method, path, data))
+        metric_set = path.split('/')[-1].split(':')[0]
+        end = {'year': 2026, 'month': 12, 'day': 10, 'timeZone': {'id': 'America/Los_Angeles'}}
+        if method == 'GET':
+            return {'freshnessInfo': {'freshnesses': [{'aggregationPeriod': 'DAILY', 'latestEndTime': end}]}}
+        metric, value = self.values[metric_set]
+        older = {**end, 'day': 8}
+        return {'rows': [{'startTime': older, 'metrics': [{'metric': metric, 'decimalValue': {'value': '0.5'}}]},
+                         {'startTime': {**end, 'day': 9}, 'metrics': [{'metric': metric, 'decimalValue': {'value': value}}]}]}
+
+
 class HealthTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -39,7 +61,7 @@ class HealthTests(unittest.TestCase):
 
     def test_new_failure_files_exactly_one_issue(self):
         issues = Issues()
-        result = check(self.config, probe=lambda url: (False, 'HTTP 503'), issues=issues)
+        result = check(self.config, probe=lambda url: (False, 'HTTP 503'), issues=issues, vitals=HEALTHY)
         self.assertEqual(result['failing'], ['server'])
         self.assertEqual(len(issues.created), 1)
         self.assertEqual(issues.created[0][0], title(self.config, 'server'))
@@ -48,19 +70,71 @@ class HealthTests(unittest.TestCase):
 
     def test_known_failure_does_not_file_a_duplicate(self):
         issues = Issues([{'number': 7, 'title': title(self.config, 'server')}])
-        check(self.config, probe=lambda url: (False, 'timeout'), issues=issues)
+        check(self.config, probe=lambda url: (False, 'timeout'), issues=issues, vitals=HEALTHY)
         self.assertEqual(issues.created, [])
 
     def test_recovery_closes_the_open_issue(self):
         issues = Issues([{'number': 7, 'title': title(self.config, 'server')}])
-        result = check(self.config, probe=lambda url: (True, 'HTTP 200'), issues=issues)
+        result = check(self.config, probe=lambda url: (True, 'HTTP 200'), issues=issues, vitals=HEALTHY)
         self.assertEqual(result['failing'], [])
         self.assertEqual([number for number, _ in issues.closed], [7])
 
     def test_components_without_production_urls_are_not_probed(self):
         probed = []
-        check(self.config, probe=lambda url: probed.append(url) or (True, 'HTTP 200'), issues=Issues())
+        check(self.config, probe=lambda url: probed.append(url) or (True, 'HTTP 200'), issues=Issues(), vitals=HEALTHY)
         self.assertEqual(probed, ['https://cloud.logdate.app/health'])
+
+    def test_play_components_are_judged_by_play_vitals(self):
+        issues = Issues()
+        failing = lambda component: (False, 'Play vitals: user-perceived crash rate 2.10% is above 1.09%')
+        result = check(self.config, probe=lambda url: (True, 'HTTP 200'), issues=issues, vitals=failing)
+        self.assertEqual(result['failing'], ['android'])
+        self.assertIn('crash rate', issues.created[0][1])
+
+    def test_held_play_components_are_not_judged(self):
+        held = load_config(self._write(PRODUCT.replace('    application_id: app.logdate\n', '    application_id: app.logdate\n    hold: true\n')))
+        judged = []
+        check(held, probe=lambda url: (True, 'HTTP 200'), issues=Issues(), vitals=lambda c: judged.append(c['id']) or (True, ''))
+        self.assertEqual(judged, [])
+
+    def _write(self, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'studio.yaml'
+        path.write_text(text)
+        return path
+
+
+class PlayVitalsTests(unittest.TestCase):
+    COMPONENT = {'id': 'android', 'kind': 'gradle', 'distribution': 'play', 'application_id': 'app.logdate'}
+
+    def test_latest_day_below_play_thresholds_is_healthy(self):
+        client = Reporting()
+        healthy, detail = play_vitals(self.COMPONENT, client=client)
+        self.assertTrue(healthy, detail)
+        self.assertIn('0.31%', detail)
+        query = next(data for method, path, data in client.calls if path.endswith('crashRateMetricSet:query'))
+        self.assertEqual(query['metrics'], ['userPerceivedCrashRate'])
+        # Play publishes daily vitals late, so the query ends where Play says its data ends.
+        self.assertEqual(query['timelineSpec']['endTime']['day'], 10)
+        self.assertEqual(query['timelineSpec']['aggregationPeriod'], 'DAILY')
+        self.assertTrue(all(path.startswith('/v1beta1/apps/app.logdate/') for _, path, _ in client.calls))
+
+    def test_crash_or_anr_rate_above_play_bad_behavior_threshold_fails(self):
+        healthy, detail = play_vitals(self.COMPONENT, client=Reporting(crash='0.0210'))
+        self.assertFalse(healthy)
+        self.assertIn('crash rate 2.10%', detail)
+        healthy, detail = play_vitals(self.COMPONENT, client=Reporting(anr='0.0050'))
+        self.assertFalse(healthy)
+        self.assertIn('ANR rate 0.50%', detail)
+
+    def test_unreachable_vitals_fail_instead_of_passing_silently(self):
+        class Broken:
+            def request(self, *arguments, **keywords):
+                raise OSError('no credentials')
+        healthy, detail = play_vitals(self.COMPONENT, client=Broken())
+        self.assertFalse(healthy)
+        self.assertIn('no credentials', detail)
 
 
     def test_access_protected_components_send_the_service_token_and_others_do_not(self):

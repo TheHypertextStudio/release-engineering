@@ -39,6 +39,9 @@ These parts are implemented and covered by this repository's tests:
 - `product.yml` runs conformance, lanes per component, Android emulator jobs on
   hosted KVM, the candidate on `main`, promotion by dispatch, App Store
   reconciliation and scheduled health issues. It uses hosted runners only.
+- The scheduled health lane also judges delivered Play apps by their Play
+  crash and ANR rates. The staging Play service account needs View app
+  information in Play Console.
 - Play candidates upload a signed bundle to the internal track, and promotion
   moves that version code to production without a rebuild. Maven candidates
   stage once and promotion publishes the staged files to GitHub Packages.
