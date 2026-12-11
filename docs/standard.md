@@ -193,6 +193,7 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 | --- | --- | --- | --- |
 | `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host, Homebrew cask |
 | `macos` | `app-store` | TestFlight | App Store |
+| `ios` | `app-store` | TestFlight | App Store |
 | `gradle` application | `play` | Play internal track | Play production track |
 | `cloudflare-worker`, `static-site` | `workers` | Workers staging | Workers production |
 | `cloud-run` | `cloud-run` | Staging revision | Production traffic |
@@ -201,6 +202,8 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 A phone app and its Wear OS, TV or Automotive companion ship under one Play `application_id` as separate `play` components, each with its own `form_factor` (`phone` by default, `wear`, `tv` or `automotive`). A form factor other than `phone` uses Play's prefixed tracks, such as `wear:internal` and `wear:production`. Bundles of one application need distinct version codes, so each form factor adds its own hundred to the candidate build number: phone keeps it, Wear OS adds 100, TV 200 and Automotive 300. A candidate attempt therefore stays below 100. The schema rejects two components that ship one application on the same form factor.
 
 Any delivered component may declare `hold: true`. The candidate still builds, signs and records its artifact, but the engine delivers nothing for it to beta and skips it on promotion. A Play listing that does not exist yet, or that the owner has not opened to automated uploads, stays on hold until the product removes the fact.
+
+An App Store app ships once it declares `app_store_id`, the numeric identifier of its App Store Connect record. Until then its lane still runs, but no candidate packages it, because only the owner can create the record. Each candidate uploads its App Store builds to TestFlight, and promotion submits that same build for review.
 
 A Mac app that cannot live in the App Sandbox, such as Curfew with its privileged helper, declares `distribution: direct`. Nothing else about its pipeline differs.
 

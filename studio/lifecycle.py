@@ -283,7 +283,7 @@ def doctor(config, runner=execute):
     report = {f'tool:{tool}': shutil.which(tool, path=toolchains.environment().get('PATH')) is not None for tool in sorted(tools)}
     report.update(toolchains.version_report(toolchains.required_tools(kinds) | {'python'}))
     required = set()
-    if 'macos' in kinds:
+    if kinds & XCODE:
         required |= {'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'}
         if 'direct' in channels(config):
             required.add('SPARKLE_PRIVATE_KEY')

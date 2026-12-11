@@ -33,6 +33,20 @@ def _settings(config, component):
     return settings, facts
 
 
+def platform(component):
+    """App Store Connect's platform name and altool's upload type for a component."""
+    return ('IOS', 'ios') if component['kind'] == 'ios' else ('MAC_OS', 'macos')
+
+
+def app_id(component):
+    value = component.get('app_store_id')
+    if value is None:
+        raise StoreError(f'{component["id"]} has no App Store record yet; declare app_store_id once it exists')
+    if not re.fullmatch(r'\d+', str(value)):
+        raise StoreError('app_store_id must be a numeric App Store Connect identifier')
+    return str(value)
+
+
 def _credentials():
     for name in ('APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'):
         if not os.environ.get(name):
@@ -45,27 +59,31 @@ def preflight(config, component, *, runner=None):
     runner = runner or macos.execute
     settings, facts = _settings(config, component)
     try:
-        macos.entitlements(config, facts.get('store_entitlements'), store=True)
+        # The App Sandbox is a Mac requirement; iOS apps are always sandboxed by the system.
+        macos.entitlements(config, facts.get('store_entitlements'), store=component['kind'] == 'macos')
     except macos.MacOSError as error:
         raise StoreError(str(error)) from error
     if not facts.get('store_provisioning_profiles'):
         raise StoreError('Store export requires explicit provisioning profiles')
-    for name in ('app_id', 'application_identity', 'installer_identity'):
+    mac = component['kind'] == 'macos'
+    app_id(component)
+    for name in ('application_identity', *(['installer_identity'] if mac else [])):
         if not isinstance(settings.get(name), str) or not settings[name]:
             raise StoreError(f'App Store configuration requires {name}')
     _credentials()
     identities = runner(['security', 'find-identity', '-v', '-p', 'codesigning'], config.root)
     if settings['application_identity'] not in identities:
         raise StoreError('App Store distribution identity is not installed')
-    # Installer certificates are not classified as codesigning identities.
-    runner(['security', 'find-certificate', '-c', settings['installer_identity'], '-p'], config.root)
+    if mac:
+        # Installer certificates are not classified as codesigning identities.
+        runner(['security', 'find-certificate', '-c', settings['installer_identity'], '-p'], config.root)
     return {'store-signing':'passed','sandbox':'passed'}
 
 
 def _validate_app(config, component, app, *, runner):
     if any(path.name == 'Sparkle.framework' for path in app.rglob('*')):
         raise StoreError('App Store app cannot embed Sparkle')
-    info = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
+    info = plistlib.loads(macos.info_plist(app).read_bytes())
     if any(key.startswith('SU') and key in {'SUFeedURL','SUPublicEDKey','SUEnableInstallerLauncherService','SUEnableDownloaderService'} for key in info):
         raise StoreError('App Store app cannot contain Sparkle configuration')
     runner(['codesign','--verify','--deep','--strict',str(app)],config.root)
@@ -73,7 +91,7 @@ def _validate_app(config, component, app, *, runner):
     for target in [app, *[p for p in macos._code_targets(app) if p.suffix in {'.app','.xpc','.appex'}]]:
         actual = runner(['codesign','-d','--entitlements',':-',str(target)],config.root)
         try:
-            macos.validate_entitlements(plistlib.loads(actual.encode()),store=True)
+            macos.validate_entitlements(plistlib.loads(actual.encode()),store=component['kind']=='macos')
         except (plistlib.InvalidFileException,macos.MacOSError) as error:
             raise StoreError(f'Exported Store executable has invalid sandbox entitlements: {target.name}') from error
         if target != app and str(target.relative_to(app)) not in facts.get('nested_entitlements',{}):
@@ -90,6 +108,11 @@ def prepare(config, component, output, version, build_number, channel='app-store
     app = macos.archive(config,component,output / 'work',version,build_number,runner=runner,store=True)
     _validate_app(config,component,app,runner=runner)
     settings,facts = _settings(config,component)
+    if component['kind'] == 'ios':
+        exported = output / 'work' / 'export' / f'{facts["app_name"]}.ipa'
+        package = output / f'{facts["app_name"]}-{version}-{build_number}.ipa'
+        exported.rename(package)
+        return [package]
     package = output / f'{facts["app_name"]}-{version}-{build_number}.pkg'
     runner(['productbuild','--component',str(app),'/Applications','--sign',settings['installer_identity'],str(package)],config.root)
     runner(['pkgutil','--check-signature',str(package)],config.root)
@@ -112,7 +135,7 @@ def upload(config, candidate, component, *, authorized_digest, runner=None, clie
         key.write_text(os.environ['APPLE_API_PRIVATE_KEY'])
         key.chmod(0o600)
         environment = {**os.environ,'API_PRIVATE_KEYS_DIR':directory}
-        args = ['--file',str(package),'--type','macos','--apiKey',os.environ['APPLE_API_KEY_ID'],'--apiIssuer',os.environ['APPLE_API_ISSUER'],'--output-format','json']
+        args = ['--file',str(package),'--type',platform(component)[1],'--apiKey',os.environ['APPLE_API_KEY_ID'],'--apiIssuer',os.environ['APPLE_API_ISSUER'],'--output-format','json']
         runner(['xcrun','altool','--validate-app',*args],config.root,env=environment)
         runner(['xcrun','altool','--upload-app',*args],config.root,env=environment)
     return {'state':'completed','uploaded':True,'manifest_sha256':candidate.digest}
@@ -184,17 +207,17 @@ def _authorized(config,candidate,component,digest):
         raise StoreError(str(error)) from error
     if verified.data != candidate.data:
         raise StoreError('Candidate data differs from authorized manifest')
-    records = [a for a in candidate.data['artifacts'] if a['component']==component['id'] and a['channel']=='app-store' and Path(a['path']).suffix=='.pkg']
+    suffix = '.ipa' if component['kind'] == 'ios' else '.pkg'
+    records = [a for a in candidate.data['artifacts'] if a['component']==component['id'] and a['channel']=='app-store' and Path(a['path']).suffix==suffix]
     if len(records)!=1:
-        raise StoreError('Authorized Store candidate requires exactly one PKG')
+        raise StoreError(f'Authorized Store candidate requires exactly one {suffix[1:].upper()}')
     return candidate.path.parent / records[0]['path']
 
 
 def _lookup(config,candidate,component,client):
-    settings,_ = _settings(config,component)
-    app = settings.get('app_id')
-    if not isinstance(app,str) or not re.fullmatch(r'\d+',app):
-        raise StoreError('Store app_id must be a numeric App Store Connect identifier')
+    _settings(config,component)
+    app = app_id(component)
+    name = platform(component)[0]
     query = urlencode({'filter[app]':app,'filter[version]':str(candidate.data['build_number']),'filter[preReleaseVersion.version]':candidate.data['version'],'include':'preReleaseVersion','limit':'200'})
     response = client.request('GET','/v1/builds?'+query)
     matching = []
@@ -202,7 +225,7 @@ def _lookup(config,candidate,component,client):
     for build in response.get('data',[]):
         attributes = build.get('attributes',{})
         prerelease = versions.get(build.get('relationships',{}).get('preReleaseVersion',{}).get('data',{}).get('id'),{})
-        if attributes.get('version') == str(candidate.data['build_number']) and prerelease.get('version')==candidate.data['version'] and prerelease.get('platform')=='MAC_OS':
+        if attributes.get('version') == str(candidate.data['build_number']) and prerelease.get('version')==candidate.data['version'] and prerelease.get('platform')==name:
             matching.append(build)
     if not matching:
         if response.get('data'):
@@ -211,9 +234,9 @@ def _lookup(config,candidate,component,client):
     if len(matching)!=1:
         raise StoreError('Apple returned ambiguous candidate builds')
     build = matching[0]
-    query = urlencode({'filter[versionString]':candidate.data['version'],'filter[platform]':'MAC_OS','limit':'200'})
+    query = urlencode({'filter[versionString]':candidate.data['version'],'filter[platform]':name,'limit':'200'})
     versions = client.request('GET',f'/v1/apps/{app}/appStoreVersions?'+query).get('data',[])
-    exact = [v for v in versions if v.get('attributes',{}).get('versionString')==candidate.data['version'] and v.get('attributes',{}).get('platform')=='MAC_OS']
+    exact = [v for v in versions if v.get('attributes',{}).get('versionString')==candidate.data['version'] and v.get('attributes',{}).get('platform')==name]
     if len(exact)>1:
         raise StoreError('Apple returned ambiguous Store versions')
     return app,build,exact[0] if exact else None
@@ -233,12 +256,13 @@ def submit(config,candidate,component,*,authorized_digest,client=None,runner=Non
     _authorized(config,candidate,component,authorized_digest)
     client = client or AppStoreClient()
     app,build,version = _lookup(config,candidate,component,client)
+    name = platform(component)[0]
     if not build or build['attributes'].get('processingState')=='PROCESSING':
         return _status(candidate,'BUILD_PROCESSING')
     if build['attributes'].get('processingState')!='VALID':
         return _status(candidate,'BUILD_INVALID',state='failed')
     if version is None:
-        version = client.request('POST','/v1/appStoreVersions',{'data':{'type':'appStoreVersions','attributes':{'platform':'MAC_OS','versionString':candidate.data['version'],'releaseType':'MANUAL'},'relationships':{'app':{'data':{'type':'apps','id':app}}}}})['data']
+        version = client.request('POST','/v1/appStoreVersions',{'data':{'type':'appStoreVersions','attributes':{'platform':name,'versionString':candidate.data['version'],'releaseType':'MANUAL'},'relationships':{'app':{'data':{'type':'apps','id':app}}}}})['data']
     state = version.get('attributes',{}).get('appStoreState') or version.get('attributes',{}).get('appVersionState')
     if state in {'DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED','INVALID_BINARY'}:
         return _status(candidate,state,state='failed',app_store_version_id=version['id'])
@@ -246,7 +270,7 @@ def submit(config,candidate,component,*,authorized_digest,client=None,runner=Non
         _bound_build(client,version,build,candidate)
         return _status(candidate,state,state='completed' if state in {'READY_FOR_SALE','READY_FOR_DISTRIBUTION'} else 'apple-pending',app_store_version_id=version['id'])
     client.request('PATCH',f'/v1/appStoreVersions/{version["id"]}/relationships/build',{'data':{'type':'builds','id':build['id']}})
-    query = urlencode({'filter[app]':app,'filter[platform]':'MAC_OS','include':'items','limit':'200'})
+    query = urlencode({'filter[app]':app,'filter[platform]':name,'include':'items','limit':'200'})
     drafts = client.request('GET','/v1/reviewSubmissions?'+query)
     candidates = [r for r in drafts.get('data',[]) if r.get('attributes',{}).get('state')=='READY_FOR_REVIEW']
     if len(candidates)>1:
@@ -260,7 +284,7 @@ def submit(config,candidate,component,*,authorized_digest,client=None,runner=Non
             raise StoreError('Existing Apple review draft contains unrelated items')
         attached = bool(items)
     else:
-        review = client.request('POST','/v1/reviewSubmissions',{'data':{'type':'reviewSubmissions','attributes':{'platform':'MAC_OS'},'relationships':{'app':{'data':{'type':'apps','id':app}}}}})['data']
+        review = client.request('POST','/v1/reviewSubmissions',{'data':{'type':'reviewSubmissions','attributes':{'platform':name},'relationships':{'app':{'data':{'type':'apps','id':app}}}}})['data']
         attached = False
     if not attached:
         client.request('POST','/v1/reviewSubmissionItems',{'data':{'type':'reviewSubmissionItems','relationships':{'reviewSubmission':{'data':{'type':'reviewSubmissions','id':review['id']}},'appStoreVersion':{'data':{'type':'appStoreVersions','id':version['id']}}}}})

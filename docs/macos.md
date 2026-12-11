@@ -80,6 +80,7 @@ components:
     nested_binaries:
       Contents/Library/LoginItems/AppHelper.app: App/Helper.entitlements
     store_configuration: AppStore
+    app_store_id: '123456789'
     store_provisioning_profiles:
       dev.williecubed.app: Studio App Store profile
     checks: []
@@ -95,7 +96,6 @@ release:
       public_key: DECLARE_THE_REAL_BASE64_PUBLIC_KEY
       tools_path: /trusted/sparkle-2.10.0/bin
     store:
-      app_id: '123456789'
       application_identity: 'Apple Distribution: Studio (TEAMID)'
       installer_identity: '3rd Party Mac Developer Installer: Studio (TEAMID)'
 ```
@@ -166,6 +166,33 @@ this candidate. Without that callback, PENDING_DEVELOPER_RELEASE stays pending.
 After the callback passes, the adapter rereads the immutable candidate and the
 selected Apple build before requesting release. It records `completed` only
 when Apple reports READY_FOR_SALE or READY_FOR_DISTRIBUTION for that exact build.
+
+## iPhone and iPad apps
+
+An `ios` component ships only through the App Store channel, with TestFlight as
+its beta. It declares the same facts as a Mac App Store component: `app_name`,
+`bundle_id`, `entitlements`, `store_provisioning_profiles` and `app_store_id`.
+The Store adapter archives it for `generic/platform=iOS`, exports an IPA with
+the `app-store-connect` method and checks the bundle identifier, version and
+build inside the IPA. The App Sandbox entitlement and the installer identity are
+Mac requirements, so the iOS path asks for neither. Upload, review submission
+and reconciliation use the `IOS` platform in App Store Connect and altool's
+`ios` upload type.
+
+A multiplatform target that ships on both platforms declares one `macos` and
+one `ios` component. A universal purchase gives both the same `app_store_id`.
+
+## The App Store record
+
+`app_store_id` is the numeric App Store Connect identifier of the app's record.
+Only the owner can create that record. Until a component declares it, the
+standard still runs the component's lane, but no candidate signs, packages or
+uploads it, and no promotion touches it. Declaring `app_store_id` turns on
+TestFlight and App Store delivery with no other change.
+
+Every candidate uploads each delivered App Store build to App Store Connect, so
+TestFlight's internal testers receive it as the beta. Promotion then finds the
+same build already present, skips a second upload and submits it for review.
 
 ## Python integration
 

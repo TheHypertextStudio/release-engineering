@@ -10,12 +10,14 @@ import subprocess
 import tempfile
 from urllib.parse import urlparse, urljoin
 import xml.etree.ElementTree as ET
+import zipfile
 
 from .candidate import sha256
 from .lifecycle import _xcode_target
 
 SPARKLE_NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 UNIVERSAL = ('arm64', 'x86_64')
+IPHONE = ('arm64',)
 MACHO = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'}
 
 
@@ -46,18 +48,21 @@ def _settings(config, component):
         if name in component:
             facts[name] = component[name]
     declared_entitlements = component.get('entitlements')
+    store = component.get('distribution') == 'app-store'
     if isinstance(declared_entitlements, dict):
         facts['entitlements'] = declared_entitlements.get('direct')
         facts['store_entitlements'] = declared_entitlements.get('store')
     elif isinstance(declared_entitlements, str):
-        facts['entitlements'] = declared_entitlements
+        # One entitlements file belongs to the one channel the component declares.
+        facts['store_entitlements' if store else 'entitlements'] = declared_entitlements
     if 'nested_binaries' in component:
         facts['nested_entitlements'] = component['nested_binaries']
     if not isinstance(policy, dict) or not isinstance(facts, dict):
         raise MacOSError('macOS policy and product facts must be mappings')
-    for name in ('app_name', 'bundle_id', 'entitlements'):
+    # Store entitlements are checked where the Store adapter signs; a direct app always signs.
+    for name in ('app_name', 'bundle_id', *([] if store else ['entitlements'])):
         if not isinstance(facts.get(name), str) or not facts[name]:
-            raise MacOSError(f'macOS component requires {name}')
+            raise MacOSError(f'Apple app component requires {name}')
     if '/' in facts['app_name'] or facts['app_name'].startswith('.'):
         raise MacOSError('Invalid app_name')
     if not isinstance(policy.get('team_id'), str) or not policy['team_id']:
@@ -179,6 +184,9 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     policy, facts = _settings(config, component)
     if not re.fullmatch(r'\d+\.\d+\.\d+', version) or type(build_number) is not int or build_number < 1:
         raise MacOSError('Archive requires exact semantic version and positive build number')
+    ios = component['kind'] == 'ios'
+    if ios and not store:
+        raise MacOSError('iPhone and iPad apps ship only through the App Store')
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     archive_path = directory / 'Application.xcarchive'
@@ -191,7 +199,7 @@ def archive(config, component, directory, version, build_number, *, runner, stor
             if not isinstance(profile,str) or not profile:
                 raise MacOSError('Direct provisioning names one profile per bundle identifier')
             profile_settings.append(f'{profile_setting(bundle)}={profile}')
-    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', f'ARCHS={" ".join(UNIVERSAL)}','ONLY_ACTIVE_ARCH=NO', *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
+    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=iOS' if ios else 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', *([] if ios else [f'ARCHS={" ".join(UNIVERSAL)}','ONLY_ACTIVE_ARCH=NO']), *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
     options = {'method': 'app-store-connect' if store else 'developer-id', 'teamID': policy['team_id'], 'signingStyle': 'manual', 'stripSwiftSymbols': True, 'destination': 'export'}
     if store:
         options['signingCertificate'] = policy.get('store', {}).get('application_identity', 'Apple Distribution')
@@ -207,20 +215,20 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     options_path.write_bytes(plistlib.dumps(options))
     export = directory / 'export'
     runner(['xcodebuild', '-exportArchive', '-archivePath', str(archive_path), '-exportOptionsPlist', str(options_path), '-exportPath', str(export)], cwd)
-    app = export / (facts['app_name'] + '.app')
+    app = _ipa_app(export, directory, facts['app_name']) if ios else export / (facts['app_name'] + '.app')
     if not app.is_dir():
         raise MacOSError('Xcode export did not produce the declared app')
     try:
-        info = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
+        info = plistlib.loads(info_plist(app).read_bytes())
     except (OSError, plistlib.InvalidFileException) as error:
         raise MacOSError('Exported app has no valid Info.plist') from error
     expected = {'CFBundleIdentifier': facts['bundle_id'], 'CFBundleShortVersionString': version, 'CFBundleVersion': str(build_number)}
     if any(info.get(key) != value for key, value in expected.items()):
         raise MacOSError('Exported app version, build or bundle identifier differs from candidate')
     minimum = facts.get('min_system_version')
-    if minimum is not None and info.get('LSMinimumSystemVersion') != str(minimum):
+    if minimum is not None and info.get('MinimumOSVersion' if ios else 'LSMinimumSystemVersion') != str(minimum):
         raise MacOSError('Exported app minimum system version differs from declaration')
-    verify_universal(config, app, runner=runner)
+    verify_universal(config, app, runner=runner, architectures=IPHONE if ios else UNIVERSAL)
     if not store:
         settings = policy['sparkle']
         if info.get('SUFeedURL') != settings['feed_url'] or info.get('SUPublicEDKey') != settings['public_key']:
@@ -228,13 +236,37 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     return app
 
 
-def verify_universal(config, app, *, runner):
-    """Every Mach-O file in the bundle, including helpers and bundled tools, runs on both Mac architectures."""
+def verify_universal(config, app, *, runner, architectures=None):
+    """Every Mach-O file in the bundle, including helpers and bundled tools, runs on every architecture of its platform."""
+    architectures = architectures or UNIVERSAL
     for target in _code_targets(app):
         if target.is_file():
             slices = set(runner(['lipo', '-archs', str(target)], config.root).split())
-            if not set(UNIVERSAL) <= slices:
-                raise MacOSError(f'Release builds must be universal (arm64 and x86_64): {target.relative_to(app.parent)}')
+            if not set(architectures) <= slices:
+                required = 'be universal (arm64 and x86_64)' if architectures == UNIVERSAL else 'contain ' + ' and '.join(architectures)
+                raise MacOSError(f'Release builds must {required}: {target.relative_to(app.parent)}')
+
+
+def info_plist(app):
+    """A Mac bundle keeps Info.plist in Contents; an iPhone bundle keeps it at its root."""
+    mac = app / 'Contents' / 'Info.plist'
+    return mac if mac.is_file() else app / 'Info.plist'
+
+
+def _ipa_app(export, directory, name):
+    ipa = export / f'{name}.ipa'
+    if not ipa.is_file():
+        raise MacOSError('Xcode export did not produce the declared IPA')
+    payload = directory / 'payload'
+    try:
+        with zipfile.ZipFile(ipa) as archive:
+            for member in archive.namelist():
+                if Path(member).is_absolute() or '..' in Path(member).parts:
+                    raise MacOSError('Exported IPA contains an unsafe path')
+            archive.extractall(payload)
+    except zipfile.BadZipFile as error:
+        raise MacOSError('Exported IPA is not a valid archive') from error
+    return payload / 'Payload' / f'{name}.app'
 
 
 def _code_targets(app):
