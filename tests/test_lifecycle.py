@@ -98,6 +98,15 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('CODE_SIGNING_ALLOWED=NO', build)
         self.assertEqual(native_command(component, 'setup'), ['xcodebuild', '-resolvePackageDependencies', '-project', 'App.xcodeproj', '-scheme', 'App'])
 
+    def test_lanes_build_and_test_apple_apps_with_their_staging_settings(self):
+        component = {'id': 'app', 'kind': 'macos', 'project': 'App.xcodeproj', 'scheme': 'App',
+                     'build_settings': {'staging': {'API_ORIGIN': 'https://staging.example.com'}, 'production': {'API_ORIGIN': 'https://example.com'}}}
+        with tempfile.TemporaryDirectory() as directory:
+            commands = check_commands(component, Path(directory))
+        for command in (commands[-2], commands[-1], native_command(component, 'build')):
+            self.assertIn('API_ORIGIN=https://staging.example.com', command)
+            self.assertNotIn('API_ORIGIN=https://example.com', command)
+
     def test_swiftpm_gradle_and_web_checks_are_fixed_per_kind(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'Kit.swift').write_text('let value = 1\n')

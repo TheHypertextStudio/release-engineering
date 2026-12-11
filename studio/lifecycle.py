@@ -75,6 +75,12 @@ def uses_node(component, directory):
     return component['kind'] in WEB
 
 
+def build_settings(component, environment):
+    """The component's declared Xcode settings for one environment, as xcodebuild arguments."""
+    values = component.get('build_settings', {}).get(environment, {})
+    return [f'{name}={value}' for name, value in sorted(values.items())]
+
+
 def image_build_command(component, *, tag=None, labels=None):
     """Build a service image from the repository root with the pinned Node and pnpm.
 
@@ -177,7 +183,7 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
                 raise ConfigError('Swift build configuration must be debug or release')
             return ['swift', 'build', '-c', configuration, '--jobs', '2']
         if kind in XCODE:
-            return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', _destination(component, 'build'), '-jobs', '2', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
+            return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', _destination(component, 'build'), '-jobs', '2', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
         if kind == 'gradle':
             return _gradle({'play': 'bundleRelease', 'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'), wrapper=wrapper)
         if kind in WEB:
@@ -207,7 +213,7 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
             return commands + [['swift', 'test', '--jobs', '2'], ['swift', 'build', '-c', 'release', '--jobs', '2']]
         plan = ['-testPlan', str(component['test_plan'])] if component.get('test_plan') else []
         test = ['xcodebuild', 'test', *_xcode_target(component), *plan, '-destination', _destination(component, 'test'), '-jobs', '2',
-                '-resultBundlePath', 'build/test.xcresult', 'CODE_SIGNING_ALLOWED=NO']
+                '-resultBundlePath', 'build/test.xcresult', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO']
         return commands + [test, native_command(component, 'build')]
     if kind == 'gradle':
         return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',

@@ -182,6 +182,30 @@ and reconciliation use the `IOS` platform in App Store Connect and altool's
 A multiplatform target that ships on both platforms declares one `macos` and
 one `ios` component. A universal purchase gives both the same `app_store_id`.
 
+## Per-environment build settings
+
+An Xcode app component may declare `build_settings` with a `staging` and a
+`production` mapping of Xcode build setting names to string values. They carry
+public facts that differ by environment, such as an API origin, a WebAuthn
+origin or an OAuth client identifier. Lanes on pull requests and pushes build
+and test with the staging settings. The candidate archive uses the production
+settings, because promotion ships those exact bytes and never rebuilds.
+
+```yaml
+    build_settings:
+      staging:
+        API_ORIGIN: https://api.staging.example.com
+      production:
+        API_ORIGIN: https://api.example.com
+```
+
+The project reads each name as `$(API_ORIGIN)`, for example through an
+`INFOPLIST_KEY_*` setting. Names must be uppercase. A name that looks like a
+credential, such as one containing `SECRET`, `TOKEN` or `PASSWORD`, fails the
+schema, because credentials stay GitHub environment secrets. Settings the
+standard owns, such as `CODE_SIGN_*`, `DEVELOPMENT_TEAM`, `MARKETING_VERSION`
+and `CURRENT_PROJECT_VERSION`, also fail.
+
 ## The App Store record
 
 `app_store_id` is the numeric App Store Connect identifier of the app's record.

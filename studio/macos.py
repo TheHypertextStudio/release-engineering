@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from .candidate import sha256
-from .lifecycle import _xcode_target
+from .lifecycle import _xcode_target, build_settings
 
 SPARKLE_NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 UNIVERSAL = ('arm64', 'x86_64')
@@ -199,7 +199,7 @@ def archive(config, component, directory, version, build_number, *, runner, stor
             if not isinstance(profile,str) or not profile:
                 raise MacOSError('Direct provisioning names one profile per bundle identifier')
             profile_settings.append(f'{profile_setting(bundle)}={profile}')
-    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=iOS' if ios else 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', *([] if ios else [f'ARCHS={" ".join(UNIVERSAL)}','ONLY_ACTIVE_ARCH=NO']), *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
+    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=iOS' if ios else 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), *build_settings(component, 'production'), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', *([] if ios else [f'ARCHS={" ".join(UNIVERSAL)}','ONLY_ACTIVE_ARCH=NO']), *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
     options = {'method': 'app-store-connect' if store else 'developer-id', 'teamID': policy['team_id'], 'signingStyle': 'manual', 'stripSwiftSymbols': True, 'destination': 'export'}
     if store:
         options['signingCertificate'] = policy.get('store', {}).get('application_identity', 'Apple Distribution')

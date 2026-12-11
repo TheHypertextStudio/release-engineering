@@ -203,6 +203,8 @@ A phone app and its Wear OS, TV or Automotive companion ship under one Play `app
 
 Any delivered component may declare `hold: true`. The candidate still builds, signs and records its artifact, but the engine delivers nothing for it to beta and skips it on promotion. A Play listing that does not exist yet, or that the owner has not opened to automated uploads, stays on hold until the product removes the fact.
 
+An Xcode app declares public per-environment values, such as API origins, under `build_settings` with `staging` and `production` keys. Lanes build and test with the staging values, and the candidate archive uses the production values, because promotion ships the candidate's bytes unchanged. `docs/macos.md` lists the rules.
+
 An App Store app ships once it declares `app_store_id`, the numeric identifier of its App Store Connect record. Until then its lane still runs, but no candidate packages it, because only the owner can create the record. Each candidate uploads its App Store builds to TestFlight, and promotion submits that same build for review.
 
 A Mac app that cannot live in the App Sandbox, such as Curfew with its privileged helper, declares `distribution: direct`. Nothing else about its pipeline differs.

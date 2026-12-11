@@ -189,6 +189,20 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'distribution'):
             self.load(ios.replace('    path: .', '    path: .\n    distribution: direct'))
 
+    def test_apple_build_settings_are_non_secret_facts_per_environment(self):
+        settings = '    build_settings:\n      staging:\n        API_ORIGIN: https://staging.example.com\n      production:\n        API_ORIGIN: https://example.com\n'
+        declared = MACOS.replace('    distribution: direct\n', '    distribution: direct\n' + settings)
+        self.assertEqual(self.load(declared).components[0]['build_settings']['production'], {'API_ORIGIN': 'https://example.com'})
+        for invalid in (settings.replace('staging:', 'preview:'), settings.replace('API_ORIGIN: https://example.com', 'api-origin: x'),
+                        settings.replace('API_ORIGIN: https://example.com', 'API_ORIGIN: [x]'),
+                        settings.replace('API_ORIGIN: https://example.com', 'CLIENT_SECRET: x'),
+                        settings.replace('API_ORIGIN: https://example.com', 'DEVELOPMENT_TEAM: OTHER'),
+                        settings.replace('API_ORIGIN: https://example.com', 'CODE_SIGN_IDENTITY: x')):
+            with self.subTest(invalid=invalid), self.assertRaises(ConfigError):
+                self.load(MACOS.replace('    distribution: direct\n', '    distribution: direct\n' + invalid))
+        with self.assertRaisesRegex(ConfigError, 'build_settings'):
+            self.load(CONFIG.replace('    build:\n', settings + '    build:\n'))
+
     def test_required_checks_name_declared_components(self):
         with self.assertRaisesRegex(ConfigError, 'required_checks'):
             self.load(CONFIG.replace('required_checks: [app]', 'required_checks: [lint-only]'))
