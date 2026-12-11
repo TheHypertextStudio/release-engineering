@@ -5,6 +5,13 @@
 # so the rule that moves it to its own line would fight the linter.
 --disable wrapMultilineStatementBraces
 
+# Without type information these rewrites can change what code means.
+# trailingClosures turns a labeled closure into a trailing closure that matches
+# a different parameter by backward scan, which Swift 6 warns about.
+# conditionalAssignment turns `var x; if ... { x = a }` into `var x = if ...`,
+# which leaves a `var` the compiler flags as never mutated.
+--disable trailingClosures,conditionalAssignment
+
 --self init-only
 --patternlet inline
 --stripunusedargs closure-only

@@ -60,7 +60,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 | Platform | Pinned tools |
 | --- | --- |
-| Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.1, SwiftLint |
+| Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
 | Tooling | Python 3.14, Ruff |
@@ -79,6 +79,8 @@ The component kind decides the checks. No product lists commands.
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
 
 The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule. Every lint and format tool skips generated and vendored trees such as `build`, `.build`, `DerivedData` and `node_modules` at any depth. The list lives once in `GENERATED` in `studio/toolchains.py`, and the lanes pass it on the command line, because SwiftFormat and SwiftLint resolve excludes written in a shared configuration against the configuration's own directory.
+
+The shared rules leave out any rewrite that can turn valid code into code that does not compile or warns. SwiftFormat skips `trailingClosures`, which cannot tell when a trailing closure would match a different parameter, and `conditionalAssignment`, which leaves a `var` that is never mutated. SwiftLint skips `redundant_sendable`, whose correction deletes a `Sendable` that a conformance in another file needs. SwiftFormat 0.64.8 is the first release that parses a closure such as `{ (x: T) throws in #expect(throws:) ... }` and that does not nest one `#require` inside another.
 
 ## Formatting, hooks and commits
 

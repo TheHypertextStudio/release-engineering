@@ -16,7 +16,7 @@ class ToolchainPinTests(unittest.TestCase):
     def test_one_file_pins_every_standard_tool_exactly(self):
         pins = toolchains.load()
         self.assertEqual(pins['xcode'], '26.6')
-        self.assertEqual(pins['swiftformat']['version'], '0.64.1')
+        self.assertEqual(pins['swiftformat']['version'], '0.64.8')
         self.assertEqual(pins['node'], '24.20.0')
         self.assertEqual(pins['pnpm'], '12.11.2')
         self.assertEqual(pins['python'], '3.14.11')
