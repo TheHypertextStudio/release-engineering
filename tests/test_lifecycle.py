@@ -135,6 +135,13 @@ class LifecycleTests(unittest.TestCase):
     def test_connected_tests_run_on_declared_emulators_only(self):
         self.assertEqual(native_command({'kind': 'gradle', 'emulator': {'api_levels': [34]}}, 'connected'), ['./gradlew', 'connectedCheck', '--max-workers=2', '--no-daemon'])
 
+    def test_gradle_dev_installs_an_app_or_runs_a_service(self):
+        self.assertEqual(native_command({'kind': 'gradle', 'application_id': 'app.logdate'}, 'dev'),
+                         ['./gradlew', 'installDebug', '--max-workers=2', '--no-daemon'])
+        flavored = {'kind': 'gradle', 'application_id': 'app.logdate', 'emulator': {'api_levels': [35], 'variants': ['plainDebug', 'gmsDebug']}}
+        self.assertEqual(native_command(flavored, 'dev', '../gradlew')[:2], ['../gradlew', 'installPlainDebug'])
+        self.assertEqual(native_command({'kind': 'gradle'}, 'dev')[:2], ['./gradlew', 'run'])
+
     def test_connected_tests_select_a_variant_or_a_managed_device(self):
         component = {'kind': 'gradle', 'emulator': {'api_levels': [34], 'variants': ['plainDebug'], 'managed_devices': ['phoneApi34']}}
         self.assertEqual(native_command(component, 'connected', target={'variant': 'plainDebug'})[:2],

@@ -88,6 +88,12 @@ def native_command(component, action, wrapper='./gradlew', target=None):
     if action == 'dev':
         if kind in WEB and kind != 'scripts':
             return ['pnpm', 'run', 'dev']
+        if kind == 'gradle' and component.get('application_id'):
+            # The first declared device variant is the one the product tests, so it is the one to try.
+            variant = component.get('emulator', {}).get('variants', ['debug'])[0]
+            return _gradle(f'install{variant[:1].upper()}{variant[1:]}', wrapper=wrapper)
+        if kind == 'gradle':
+            return _gradle('run', wrapper=wrapper)
         raise ConfigError(f'{component.get("id", kind)} has no development server; open it in its native IDE')
     if action == 'setup':
         if kind == 'swiftpm':
