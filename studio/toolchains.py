@@ -26,6 +26,24 @@ def load():
     return json.loads(resources.files('studio').joinpath('toolchains.json').read_text())
 
 
+def package_manager():
+    """The packageManager value every web component declares. Turbo refuses to run without it."""
+    return f'pnpm@{load()["pnpm"]}'
+
+
+def write_package_manager(path):
+    """Set packageManager in this package.json to the standard pnpm, keeping its indentation and key order."""
+    path = Path(path)
+    text = path.read_text()
+    manifest = json.loads(text)
+    if not isinstance(manifest, dict) or manifest.get('packageManager') == package_manager():
+        return False
+    manifest['packageManager'] = package_manager()
+    indent = re.search(r'\n([ \t]+)"', text)
+    path.write_text(json.dumps(manifest, indent=indent.group(1) if indent else 2, ensure_ascii=False) + '\n')
+    return True
+
+
 def github_outputs():
     pins = load()
     return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],

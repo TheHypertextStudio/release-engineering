@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from studio import toolchains
 from studio.config import load_config
 from studio.conformance import FORBIDDEN, check, template
 from test_config import MACOS
@@ -105,9 +106,28 @@ class ConformanceTests(unittest.TestCase):
                     check(self.config())
                 (self.root / name).unlink()
 
-    def test_package_manager_pins_fail(self):
+    def test_package_manager_must_be_the_standard_pnpm(self):
         (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'packageManager': 'pnpm@11.9.0'}))
         with self.assertRaisesRegex(ValueError, 'packageManager'):
+            check(self.config())
+        (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'packageManager': toolchains.package_manager()}))
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+    def test_web_components_declare_the_standard_package_manager(self):
+        # Turbo refuses to run a workspace whose package.json names no package manager.
+        (self.root / 'studio.yaml').write_text(MACOS.replace('release:', '  - id: site\n    kind: pnpm\n    path: site\nrelease:'))
+        (self.root / 'site').mkdir()
+        (self.root / 'site/package.json').write_text(json.dumps({'name': 'site'}))
+        with self.assertRaisesRegex(ValueError, r'site/package.json.*\./run setup'):
+            check(self.config())
+        (self.root / 'site/package.json').write_text(json.dumps({'name': 'site', 'packageManager': toolchains.package_manager()}))
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+    def test_a_second_package_manager_pin_fails(self):
+        manifest = {'name': 'site', 'packageManager': toolchains.package_manager(),
+                    'devEngines': {'packageManager': {'name': 'pnpm', 'version': '11.9.0'}}}
+        (self.root / 'package.json').write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'devEngines'):
             check(self.config())
 
     def test_gradle_wrapper_must_use_the_standard_gradle(self):
