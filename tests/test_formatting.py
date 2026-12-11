@@ -93,6 +93,19 @@ class StagedTests(Repository):
         self.assertEqual(self.staged('vendor/lib.js'), 'kept   \n')
         self.assertEqual(self.staged('pnpm-lock.yaml'), 'lock:   \n')
 
+    def test_generated_sources_are_untouched(self):
+        self.write('studio.yaml', 'schema: 1\ngenerated: [src/protocol/validators.js, public/bundles]\n')
+        for name in ('src/protocol/validators.js', 'public/bundles/app.js', 'generated/typescript/index.ts',
+                     'apps/web/.astro/types.d.ts', 'worker-configuration.d.ts', 'src/api.gen.ts'):
+            self.write(name, 'kept   \n')
+        self.write('src/app.js', 'one   \n')
+        git(self.root, 'add', '.')
+        self.assertEqual(formatting.main(['--staged'], root=self.root), 0)
+        self.assertEqual(self.staged('src/app.js'), 'one\n')
+        for name in ('src/protocol/validators.js', 'public/bundles/app.js', 'generated/typescript/index.ts',
+                     'apps/web/.astro/types.d.ts', 'worker-configuration.d.ts', 'src/api.gen.ts'):
+            self.assertEqual(self.staged(name), 'kept   \n', name)
+
     def test_each_language_goes_to_its_standard_formatter(self):
         for name in ('a.swift', 'b.kt', 'c.py', 'd.ts', 'e.yml'):
             self.write(name, 'x   \n')

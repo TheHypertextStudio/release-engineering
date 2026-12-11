@@ -1,4 +1,5 @@
 """The single toolchain pin for every Studio product, and the tools it installs."""
+import fnmatch
 import hashlib
 from importlib import resources
 import io
@@ -19,7 +20,61 @@ WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site', 'scripts'}
 NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler', 'cf')
 # Generated, vendored and cached trees that no lint or format tool may read, at any depth.
 GENERATED = ('build', '.build', 'DerivedData', 'node_modules', '.swiftpm', 'Pods', 'Carthage', 'dist',
-             '.gradle', '.turbo', '.wrangler', '.next', 'coverage')
+             '.gradle', '.turbo', '.wrangler', '.next', '.open-next', '.astro', '.svelte-kit', '.vercel', '.output',
+             'coverage', 'generated')
+# Files that tools write and own, by name at any depth. Package managers rewrite their
+# lock files in their own format, so a formatter must never touch one.
+LOCKFILES = ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'npm-shrinkwrap.json',
+             'Package.resolved', '*.lock')
+GENERATED_FILES = ('worker-configuration.d.ts', 'next-env.d.ts', '*.gen.*', '*.generated.*', '*.min.js', '*.min.css',
+                   '*.map', '*.snap')
+
+
+def _glob(pattern):
+    """A path glob where `**` crosses folders and `*` does not; it also matches everything under a folder."""
+    expression, index = '', 0
+    while index < len(pattern):
+        if pattern.startswith('**/', index):
+            expression, index = expression + '(?:.*/)?', index + 3
+        elif pattern.startswith('**', index):
+            expression, index = expression + '.*', index + 2
+        elif pattern[index] == '*':
+            expression, index = expression + '[^/]*', index + 1
+        elif pattern[index] == '?':
+            expression, index = expression + '[^/]', index + 1
+        else:
+            expression, index = expression + re.escape(pattern[index]), index + 1
+    return re.compile(expression + '(?:/.*)?')
+
+
+def skipped(path, generated=()):
+    """True when no lint or format tool may read this repository-relative path."""
+    parts = Path(path).parts
+    if any(part in GENERATED for part in parts[:-1]):
+        return True
+    if any(fnmatch.fnmatchcase(parts[-1], pattern) for pattern in LOCKFILES + GENERATED_FILES):
+        return True
+    return any(_glob(entry.rstrip('/')).fullmatch(Path(path).as_posix()) for entry in generated)
+
+
+def component_generated(generated, component_path):
+    """Declared generated paths, relative to the component folder that lint tools run in."""
+    base = Path(component_path or '.').as_posix().strip('/')
+    base = '' if base == '.' else base + '/'
+    result = []
+    for entry in generated:
+        entry = entry.rstrip('/')
+        if not base or entry.startswith('**'):
+            result.append(entry)
+        elif entry.startswith(base):
+            result.append(entry[len(base):])
+    return result
+
+
+def skip_patterns(generated=()):
+    """Globs, relative to where a lint tool runs, for every tree and file it must not read."""
+    return ([f'**/{name}/**' for name in GENERATED] + [f'**/{name}' for name in LOCKFILES + GENERATED_FILES]
+            + [pattern for entry in generated for pattern in (entry, f'{entry}/**')])
 
 
 def load():
@@ -94,13 +149,14 @@ def tool_path(name):
     return str(path)
 
 
-def sources(root, suffix):
-    """The product's own files with this suffix, skipping generated trees at any depth."""
+def sources(root, suffix, generated=()):
+    """The product's own files with this suffix, skipping generated trees and files."""
     root = Path(root)
     found = []
     for directory, children, files in os.walk(root):
         children[:] = sorted(child for child in children if child not in GENERATED and not child.startswith('.'))
-        found += [(Path(directory) / name).relative_to(root).as_posix() for name in sorted(files) if name.endswith(suffix)]
+        found += [path for name in sorted(files) if name.endswith(suffix)
+                  for path in [(Path(directory) / name).relative_to(root).as_posix()] if not skipped(path, generated)]
     return found
 
 

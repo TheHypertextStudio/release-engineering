@@ -17,10 +17,10 @@ Each formatter runs once over all of its files:
 
 studio/toolchains.json pins every formatter and its download digest, and studio/lint/
 holds every style rule. A product file cannot change either. Files no formatter claims
-are left alone, as are lock files and anything .gitattributes marks `-format`,
-`linguist-generated` or `linguist-vendored`.
+are left alone, as are lock files, generated sources (the conventional folders and files
+in toolchains.py and the `generated` paths studio.yaml declares) and anything
+.gitattributes marks `-format`, `linguist-generated` or `linguist-vendored`.
 """
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.error import URLError
+
+import yaml
 
 from . import toolchains
 
@@ -39,8 +41,6 @@ FORMATTERS = {
     'ruff': 'py pyi',
 }
 CLAIMS = {suffix: tool for tool, suffixes in FORMATTERS.items() for suffix in suffixes.split()}
-LEAVE = ('package-lock.json pnpm-lock.yaml yarn.lock bun.lock npm-shrinkwrap.json Package.resolved '
-         '*.lock *.min.js *.min.css *.map *.snap').split()
 MAX_BYTES = 2 * 1024 * 1024
 ARGUMENT_BYTES = 64 * 1024
 PENDING = 'hypertext-format-pending.json'
@@ -72,11 +72,27 @@ def names(output):
     return [os.fsdecode(item) for item in output.split(b'\0') if item]
 
 
-def claimed(path):
-    """The formatter for this path, or None when no formatter claims it."""
-    if any(fnmatch.fnmatchcase(Path(path).name, pattern) for pattern in LEAVE):
+def claimed(path, generated=()):
+    """The formatter for this path, or None for a lock file, generated source or unclaimed file."""
+    if toolchains.skipped(path, generated):
         return None
     return CLAIMS.get(Path(path).suffix.lower().lstrip('.'))
+
+
+def declared_generated(root):
+    """The generated paths studio.yaml declares.
+
+    Formatting reads only this one fact, so a commit still formats while another part
+    of the declaration is broken; the gate reports that, not the formatter.
+    """
+    from . import config
+    try:
+        data = yaml.safe_load((Path(root) / 'studio.yaml').read_text())
+        value = data.get('generated', []) if isinstance(data, dict) else []
+        config._generated(value)
+    except (OSError, yaml.YAMLError, config.ConfigError):
+        return ()
+    return tuple(value)
 
 
 def read_index(root):
@@ -262,15 +278,17 @@ def working_files(root, paths):
 
 
 def _fix_selection(root, paths):
+    generated = declared_generated(root)
     everything, selected = working_files(root, paths)
     regular = {path for path in everything if (root / path).is_file() and not (root / path).is_symlink()
                and (root / path).stat().st_size <= MAX_BYTES}
-    selected = [path for path in selected if path in regular and claimed(path)]
+    selected = [path for path in selected if path in regular and claimed(path, generated)]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=False)]
     return selected, {path: (root / path).read_bytes() for path in selected}
 
 
 def _index_selection(root, mode, base, index):
+    generated = declared_generated(root)
     if mode == 'staged':
         pending_file(root).unlink(missing_ok=True)
         selected = names(git(root, 'diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=ACMT'))
@@ -278,7 +296,7 @@ def _index_selection(root, mode, base, index):
         selected = names(git(root, 'diff', '--name-only', '--no-renames', '-z', '--diff-filter=ACMT', base, 'HEAD'))
     else:
         selected = list(index)
-    selected = [path for path in selected if index.get(path, ('',))[0] in ('100644', '100755') and claimed(path)]
+    selected = [path for path in selected if index.get(path, ('',))[0] in ('100644', '100755') and claimed(path, generated)]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=True)]
     blobs = read_blobs(root, (index[path][1] for path in selected))
     return selected, {path: blobs[index[path][1]] for path in selected if index[path][1] in blobs}

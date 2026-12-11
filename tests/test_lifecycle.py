@@ -138,6 +138,29 @@ class LifecycleTests(unittest.TestCase):
                 run(load_config(path), 'check', runner=lambda argv, cwd: calls.append(argv) or 0)
             self.assertEqual(calls, [])
 
+    def test_lint_skips_lockfiles_conventional_and_declared_generated_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in ('Sources/App.swift', 'Sources/Generated/Model.swift', 'generated/swift/Schema.swift'):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text('let value = 1\n')
+            generated = ['Sources/Generated', 'apps/web/public/bundles', 'src/validators.js']
+            swift = check_commands({'id': 'app', 'kind': 'swiftpm'}, root, generated=generated)
+            self.assertIn('Sources/Generated', swift[0][swift[0].index('--exclude') + 1].split(','))
+            self.assertIn('**/generated', swift[0][swift[0].index('--exclude') + 1].split(','))
+            self.assertEqual(swift[1][swift[1].index('--') + 1:], ['Sources/App.swift'])
+            # Declared paths are relative to the repository; tools run in the component folder.
+            web = check_commands({'id': 'web', 'kind': 'pnpm', 'path': 'apps/web'}, root, generated=generated)
+            self.assertIn('public/bundles/**', web[0])
+            self.assertNotIn('src/validators.js', web[0])
+            for pattern in ('!public/bundles/**', '!**/pnpm-lock.yaml', '!**/package-lock.json',
+                            '!**/worker-configuration.d.ts', '!**/.astro/**', '!**/generated/**'):
+                self.assertIn(pattern, web[1])
+            for pattern in ('**/worker-configuration.d.ts', '**/.astro/**', '**/generated/**'):
+                self.assertIn(pattern, web[0])
+            kotlin = check_commands({'id': 'kotlin', 'kind': 'gradle', 'path': '.'}, root, generated=['generated/kotlin'])
+            self.assertIn('!generated/kotlin/**', kotlin[0])
+
     def _load_multi_component_config(self, root, declaration=MULTI_COMPONENT_CONFIG):
         (root / 'packages' / 'tokens').mkdir(parents=True)
         path = root / 'studio.yaml'
