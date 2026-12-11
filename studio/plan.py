@@ -27,7 +27,8 @@ def _lanes(item, root):
             'node': uses_node(item, root / item['path']),
             'flatpak': item['kind'] == 'flatpak',
             'services': bool(item.get('services')),
-            'runner': LINUX}
+            # A tap needs a Mac but no Xcode project, so it keeps apple off and names the pinned Mac image.
+            'runner': toolchains.load()['xcode_runner'] if item['kind'] == 'homebrew-tap' else LINUX}
     if item['kind'] == 'flatpak':
         return [{**lane, 'arch': arch, 'runner': runner} for arch, runner in FLATPAK_ARCHITECTURES.items()]
     return [lane]

@@ -110,6 +110,11 @@ def run(root, component, runner):
             if failed:
                 raise RuntimeError(f'UI tests failed for component {component["id"]}')
         return
+    if kind == 'homebrew-tap':
+        from . import homebrew
+        from .config import load_config
+        homebrew.acceptance(load_config(Path(root) / 'studio.yaml'), component, cwd, runner)
+        return
     if kind not in workers.KINDS:
         return
     assets = cwd / workers.ASSETS
