@@ -8,6 +8,7 @@ Build Output Specification tree; any Wrangler configuration builds a bundle with
 import json
 from pathlib import Path
 import shutil
+import tomllib
 
 from .providers import execute, probe
 from .toolchains import tool_path
@@ -47,6 +48,71 @@ def _build_script(directory):
     except (OSError, ValueError):
         return False
     return isinstance(manifest, dict) and isinstance(manifest.get('scripts'), dict) and 'build' in manifest['scripts']
+
+
+def _jsonc(text):
+    """JSON with the comments and trailing commas Wrangler accepts, read without touching strings."""
+    output, index, quoted = [], 0, False
+    while index < len(text):
+        char = text[index]
+        if quoted:
+            output.append(char)
+            if char == '\\':
+                output.append(text[index + 1:index + 2])
+                index += 1
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+            output.append(char)
+        elif text.startswith('//', index):
+            index = text.find('\n', index)
+            index = len(text) if index < 0 else index
+            continue
+        elif text.startswith('/*', index):
+            index = text.index('*/', index) + 2
+            continue
+        elif char in '}]':
+            while output and output[-1].isspace():
+                output.pop()
+            if output and output[-1] == ',':
+                output.pop()
+            output.append(char)
+        else:
+            output.append(char)
+        index += 1
+    return json.loads(''.join(output))
+
+
+def settings(config):
+    """The declared Wrangler settings; a TypeScript configuration states nothing readable."""
+    config = Path(config)
+    if config.suffix == '.toml':
+        return tomllib.loads(config.read_text())
+    if config.suffix in {'.json', '.jsonc'}:
+        return _jsonc(config.read_text())
+    return {}
+
+
+def _assets_only(config):
+    if flavor(config) != 'wrangler':
+        return None
+    declared = settings(config)
+    directory = declared.get('assets', {}).get('directory') if isinstance(declared.get('assets'), dict) else None
+    return None if declared.get('main') or not directory else (config.parent / directory).resolve()
+
+
+def stage_assets(root, component, environment):
+    """Carry an assets-only Worker's files in its candidate, because it has no bundle to hold them."""
+    config = config_path(root, component)
+    source = _assets_only(config) if config else None
+    if source is None:
+        return
+    if not source.is_relative_to(Path(root).resolve()) or not source.is_dir():
+        raise ValueError(f'{component["id"]} declares Worker assets that do not exist: {source}')
+    target = output_directory(root, component, environment) / 'assets'
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(source, target)
 
 
 def output_directory(root, component, environment):
@@ -97,10 +163,14 @@ def deploy(component, staged, environment, kind, *, source_sha, config=None, run
                 '--message', f'source {source_sha}'], cwd=staged)
     else:
         bundles = sorted(path.name for path in staged.iterdir() if path.suffix in {'.js', '.mjs'})
-        if len(bundles) != 1 or config is None:
+        if not bundles and config is not None and (staged / 'assets').is_dir():
+            # An assets-only Worker has no script to carry STUDIO_SOURCE_SHA.
+            runner([tool_path('wrangler'), 'deploy', '--config', str(config), '--env', environment, '--assets', 'assets'], cwd=staged)
+        elif len(bundles) != 1 or config is None:
             raise ValueError('A Wrangler candidate must hold one bundled entry point and its configuration')
-        runner([tool_path('wrangler'), 'deploy', bundles[0], '--no-bundle', '--config', str(config), '--env', environment,
-                '--var', f'STUDIO_SOURCE_SHA:{source_sha}'], cwd=staged)
+        else:
+            runner([tool_path('wrangler'), 'deploy', bundles[0], '--no-bundle', '--config', str(config), '--env', environment,
+                    '--var', f'STUDIO_SOURCE_SHA:{source_sha}'], cwd=staged)
     if environment == 'production' and component.get('health_url'):
         probe(component['health_url'])
     return {'state': 'completed', 'environment': environment}

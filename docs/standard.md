@@ -205,8 +205,9 @@ A `cloudflare-worker` or `static-site` component needs no build facts. The engin
 | --- | --- | --- |
 | `cloudflare.config.ts` | `cf build --mode <environment>`, which writes a self-contained `.cloudflare/output` with the static assets | `cf deploy --prebuilt --mode <environment> --provision=false` |
 | Any Wrangler configuration | `wrangler deploy --dry-run --env <environment> --outdir .studio/worker/<environment>` | `wrangler deploy --no-bundle --env <environment>` with the reviewed configuration |
+| A JSON, JSONC or TOML Wrangler configuration with `assets.directory` and no `main` | The same dry run, then a copy of the assets directory into the output's `assets` | `wrangler deploy --assets assets --env <environment>` with the reviewed configuration |
 
-The environments are always `staging` and `production`. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
+An assets-only Worker has no script, so it carries no `STUDIO_SOURCE_SHA` variable, and its `health_url` probe checks only that production answers. A repository with several Workers declares one component per Worker, each naming its configuration in `deploy.config`, and the components may share a directory. The environments are always `staging` and `production`. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
 
 ## Credentials
 

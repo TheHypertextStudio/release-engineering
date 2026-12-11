@@ -73,6 +73,61 @@ class WorkerTests(unittest.TestCase):
                                    '--outdir', '.studio/worker/production', '--env', 'production'])
         self.assertEqual(workers.output_directory(self.root, self.license, 'production'), self.root / 'web/worker/.studio/worker/production')
 
+    def test_wrangler_settings_read_jsonc_without_mistaking_urls_for_comments(self):
+        config = self.root / 'web/worker/wrangler.jsonc'
+        config.write_text('{\n  // The site ships only static files.\n  "name": "site", /* inline */\n'
+                          '  "vars": {"ORIGIN": "https://example.app/*"},\n  "assets": {"directory": "./dist",},\n}\n')
+        self.assertEqual(workers.settings(config), {'name': 'site', 'vars': {'ORIGIN': 'https://example.app/*'},
+                                                    'assets': {'directory': './dist'}})
+        toml = self.root / 'web/worker/wrangler.toml'
+        toml.write_text('name = "site"\nmain = "src/index.ts"\n[assets]\ndirectory = "public"\n')
+        self.assertEqual(workers.settings(toml)['assets'], {'directory': 'public'})
+        self.assertEqual(workers.settings(self.root / 'landing/hosting/wrangler.config.ts'), {})
+
+    def test_an_assets_only_worker_carries_its_assets_and_deploys_them(self):
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/wrangler.jsonc').write_text('{"name": "site", "assets": {"directory": "./dist"}}')
+        (self.root / 'web/worker/dist/docs').mkdir(parents=True)
+        (self.root / 'web/worker/dist/index.html').write_text('<h1>hi</h1>')
+        (self.root / 'web/worker/dist/docs/a.html').write_text('a')
+        workers.stage_assets(self.root, self.license, 'production')
+        output = workers.output_directory(self.root, self.license, 'production')
+        self.assertEqual((output / 'assets/index.html').read_text(), '<h1>hi</h1>')
+        self.assertTrue((output / 'assets/docs/a.html').is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory)
+            (staged / 'assets').mkdir()
+            config = staged / 'wrangler.jsonc'
+            config.write_text('{}')
+            calls = []
+            with patch('studio.workers.probe'):
+                workers.deploy(self.license, staged, 'production', 'wrangler', source_sha='a' * 40, config=config,
+                               runner=lambda command, **kwargs: calls.append(command))
+        self.assertEqual(calls, [['/tools/wrangler', 'deploy', '--config', str(config), '--env', 'production', '--assets', 'assets']])
+
+    def test_the_candidate_packs_an_assets_only_workers_files(self):
+        import zipfile
+        from studio import ci
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/wrangler.jsonc').write_text('{"name": "site", "assets": {"directory": "./dist"}}')
+        (self.root / 'web/worker/dist').mkdir()
+        (self.root / 'web/worker/dist/index.html').write_text('<h1>hi</h1>')
+        output = self.root / 'candidate'
+        (output / 'license').mkdir(parents=True)
+        def build(command, cwd=None, **keywords):
+            workers.output_directory(self.root, self.license, command[command.index('--env') + 1]).mkdir(parents=True, exist_ok=True)
+        with patch('studio.ci.execute', build):
+            entries = ci._worker_candidate(self.config, self.license, output / 'license', output, 'a' * 40)
+        with zipfile.ZipFile(output / entries[-1]['path']) as archive:
+            self.assertIn('assets/index.html', archive.namelist())
+
+    def test_a_worker_with_code_stages_no_assets_copy(self):
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/wrangler.jsonc').write_text('{"main": "src/index.ts", "assets": {"directory": "./dist"}}')
+        (self.root / 'web/worker/dist').mkdir()
+        workers.stage_assets(self.root, self.license, 'production')
+        self.assertFalse((workers.output_directory(self.root, self.license, 'production') / 'assets').exists())
+
     def test_the_lane_build_needs_no_product_build_script(self):
         calls = []
         run(self.config, 'build', component='license', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)

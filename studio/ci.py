@@ -278,6 +278,7 @@ def _worker_candidate(config, component, directory, output, source_sha):
     for environment in workers.ENVIRONMENTS:
         for command, cwd in workers.build_steps(config.root, component, environment):
             execute(command, cwd=cwd)
+        workers.stage_assets(config.root, component, environment)
         target = directory / f'{environment}.zip'
         pack_tree(workers.output_directory(config.root, component, environment), target)
         entries.append(artifact(target, output, component['id'], environment, **metadata))
