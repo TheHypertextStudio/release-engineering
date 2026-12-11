@@ -74,7 +74,6 @@ components:
     app_name: App
     bundle_id: dev.williecubed.app
     min_system_version: '14.0'
-    architectures: [arm64, x86_64]
     entitlements:
       direct: App/Direct.entitlements
       store: App/Store.entitlements
@@ -113,14 +112,20 @@ Credential bootstrap owns certificate import and cleanup. Notarization uses
 `APPLE_API_PRIVATE_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` from the runner.
 It writes the API key to a temporary protected file for `notarytool`.
 
-Apps with registered App Groups declare `direct_provisioning_profiles` by bundle
-ID. Each entry names a profile `specifier` and its native `build_setting`, such
-as `STUDIO_APP_PROFILE`. The target's Release configuration sets
-`PROVISIONING_PROFILE_SPECIFIER` to `$(STUDIO_APP_PROFILE)`. Each target retains
+Every release archive builds `arm64` and `x86_64` together. After export the
+adapter runs `lipo -archs` on every Mach-O file in the app, including helpers,
+frameworks and bundled command-line tools, and fails the candidate when any of
+them lacks a slice.
+
+Apps with registered App Groups declare `direct_provisioning_profiles` as bundle
+ID to profile name, for example `studio.hypertext.apps.curfew: Curfew Direct`.
+The engine passes each name in the build setting `STUDIO_PROFILE_<BUNDLE>`,
+here `STUDIO_PROFILE_STUDIO_HYPERTEXT_APPS_CURFEW`, and the target's Release
+configuration sets `PROVISIONING_PROFILE_SPECIFIER` to that setting. Each target retains
 its own entitlement file. The shared adapter never overrides all targets with
 the main app's entitlements.
 
-`APPLE_PROVISIONING_PROFILES_BASE64` binds one JSON list of base64-encoded Apple
+`APPLE_PROVISIONING_PROFILES` binds one JSON list of base64-encoded Apple
 profiles. Credential preparation verifies each profile's team, bundle ID and
 declared name before installing it. Cleanup removes only profiles installed by
 that run. Direct and Store profiles remain distinct even for the same bundle ID.

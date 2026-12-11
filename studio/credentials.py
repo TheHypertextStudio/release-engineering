@@ -12,6 +12,14 @@ from .config import load_config
 from .providers import execute
 
 
+# The only secret names the pipeline reads. Each is a GitHub repository or
+# environment secret with the same name, or a release.credential_bindings entry.
+STANDARD_SECRETS = (
+    'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_PROVISIONING_PROFILES',
+    'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'SPARKLE_PRIVATE_KEY',
+    'ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD', 'ANDROID_UPLOAD_KEY_ALIAS',
+    'ANDROID_UPLOAD_KEY_PASSWORD', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'STUDIO_DISPATCH_TOKEN',
+)
 ANDROID_SIGNING = ('ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD',
                    'ANDROID_UPLOAD_KEY_ALIAS', 'ANDROID_UPLOAD_KEY_PASSWORD')
 
@@ -30,10 +38,10 @@ def prepare(config, *, signing=None):
     bindings = config['release'].get('credential_bindings',{})
     if any(name.startswith('VERCEL_') for name in bindings):
         raise ValueError('Retired hosting credential binding: use the native Workers frontend deployment')
-    signing_variables = {'APPLE_CERTIFICATE_BASE64','APPLE_CERTIFICATE_PASSWORD',
-                         'SPARKLE_PRIVATE_KEY','APPLE_PROVISIONING_PROFILES_BASE64', *ANDROID_SIGNING}
+    signing_variables = {'APPLE_CERTIFICATE','APPLE_CERTIFICATE_PASSWORD',
+                         'SPARKLE_PRIVATE_KEY','APPLE_PROVISIONING_PROFILES', *ANDROID_SIGNING}
     fallback_variables = signing_variables | {'APPLE_API_PRIVATE_KEY','APPLE_API_KEY_ID',
-        'APPLE_API_ISSUER','CLOUDFLARE_API_TOKEN'}
+        'APPLE_API_ISSUER','CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID'}
     selected = {name: os.environ[name] for name in fallback_variables if os.environ.get(name)}
     for variable, resource in bindings.items():
         if not signing and variable in signing_variables:
@@ -59,7 +67,7 @@ def prepare(config, *, signing=None):
                 target.write(f'{variable}<<{delimiter}\n{value}\n{delimiter}\n')
     if signing and os.environ.get('ANDROID_UPLOAD_KEYSTORE_BASE64'):
         _write_upload_keystore()
-    certificate = os.environ.get('APPLE_CERTIFICATE_BASE64') if signing else None
+    certificate = os.environ.get('APPLE_CERTIFICATE') if signing else None
     if not certificate:
         return
     password = os.environ.get('APPLE_CERTIFICATE_PASSWORD')
@@ -101,14 +109,14 @@ def install_profiles(config, directory):
     expected={}
     for component in config.components:
         if component.get('distribution')=='direct':
-            for bundle,profile in component.get('direct_provisioning_profiles',{}).items():
-                expected.setdefault(bundle,set()).add(profile['specifier'])
+            for bundle,specifier in component.get('direct_provisioning_profiles',{}).items():
+                expected.setdefault(bundle,set()).add(specifier)
         if component.get('distribution')=='app-store':
             for bundle,specifier in component.get('store_provisioning_profiles',{}).items():
                 expected.setdefault(bundle,set()).add(specifier)
     if not expected:
         return
-    raw=os.environ.get('APPLE_PROVISIONING_PROFILES_BASE64')
+    raw=os.environ.get('APPLE_PROVISIONING_PROFILES')
     if not raw:
         raise ValueError('Declared Developer ID profiles require their credential binding')
     payload=json.loads(raw)

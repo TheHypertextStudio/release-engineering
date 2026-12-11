@@ -176,6 +176,18 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.load(site.replace('https://example.com/health', 'http://example.com/health'))
 
+    def test_direct_profiles_name_only_the_profile(self):
+        declaration = MACOS.replace('    distribution: direct\n', '    distribution: direct\n    direct_provisioning_profiles:\n      studio.hypertext.curfew: Curfew Direct\n')
+        self.assertEqual(self.load(declaration).components[0]['direct_provisioning_profiles'], {'studio.hypertext.curfew': 'Curfew Direct'})
+        legacy = MACOS.replace('    distribution: direct\n', '    distribution: direct\n    direct_provisioning_profiles:\n      studio.hypertext.curfew:\n        specifier: Curfew Direct\n        build_setting: CURFEW_APP_PROFILE\n')
+        with self.assertRaisesRegex(ConfigError, 'STUDIO_PROFILE_'):
+            self.load(legacy)
+
+    def test_architectures_are_not_a_product_choice(self):
+        declaration = MACOS.replace('    distribution: direct\n', '    distribution: direct\n    macos:\n      architectures: [arm64]\n')
+        with self.assertRaisesRegex(ConfigError, 'universal'):
+            self.load(declaration)
+
     def test_test_services_come_from_the_standard_set(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: pnpm').replace('    build:\n      configuration: release\n', '    services: [postgres]\n')
         self.assertEqual(self.load(site).components[0]['services'], ['postgres'])

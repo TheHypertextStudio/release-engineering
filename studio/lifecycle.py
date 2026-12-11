@@ -121,7 +121,7 @@ def doctor(config, runner=execute):
     report.update(toolchains.version_report(toolchains.required_tools(kinds) | {'python'}))
     required = set()
     if 'macos' in kinds:
-        required |= {'APPLE_CERTIFICATE_BASE64', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'}
+        required |= {'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'}
         if 'direct' in channels(config):
             required.add('SPARKLE_PRIVATE_KEY')
     report.update({f'credential:{name}': bool(os.environ.get(name)) for name in sorted(required)})

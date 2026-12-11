@@ -55,14 +55,14 @@ class CredentialEnvironmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / 'env'
             env = {'GITHUB_ENV': str(output), 'RUNNER_TEMP': temporary,
-                   'APPLE_CERTIFICATE_BASE64': base64.b64encode(b'fake test certificate').decode(),
+                   'APPLE_CERTIFICATE': base64.b64encode(b'fake test certificate').decode(),
                    'APPLE_CERTIFICATE_PASSWORD': 'fake test password'}
             with patch.dict(os.environ, env, clear=True), patch('studio.credentials.execute', return_value=''), \
                  patch('studio.credentials.subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as security, \
                  redirect_stdout(io.StringIO()):
                 prepare(config, signing=True)
             self.assertTrue(any(call.args[0][1] == 'import' for call in security.call_args_list))
-            self.assertIn('APPLE_CERTIFICATE_BASE64<<', output.read_text())
+            self.assertIn('APPLE_CERTIFICATE<<', output.read_text())
             self.assertIn('APPLE_CERTIFICATE_PASSWORD<<', output.read_text())
 
     def test_declared_binding_denial_does_not_export_stale_repository_fallback(self):

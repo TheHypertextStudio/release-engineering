@@ -140,5 +140,14 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual(check(self.config())['status'], 'passed')
 
 
+    def test_xcode_profiles_use_the_engine_build_settings(self):
+        project = self.root / 'Curfew.xcodeproj/project.pbxproj'
+        project.parent.mkdir()
+        project.write_text('PROVISIONING_PROFILE_SPECIFIER = "$(STUDIO_PROFILE_STUDIO_HYPERTEXT_CURFEW)";\nPROVISIONING_PROFILE_SPECIFIER = "";\n')
+        self.assertEqual(check(self.config())['status'], 'passed')
+        project.write_text('PROVISIONING_PROFILE_SPECIFIER = "$(CURFEW_APP_PROFILE)";\n')
+        with self.assertRaisesRegex(ValueError, 'STUDIO_PROFILE_'):
+            check(self.config())
+
 if __name__ == '__main__':
     unittest.main()

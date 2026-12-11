@@ -15,6 +15,7 @@ from .candidate import sha256
 from .lifecycle import _xcode_target
 
 SPARKLE_NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
+UNIVERSAL = ('arm64', 'x86_64')
 MACHO = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'}
 
 
@@ -33,10 +34,15 @@ def execute(command, cwd, *, env=None, input=None):
     return result.stdout or result.stderr
 
 
+def profile_setting(bundle):
+    """The one build setting a project reads a bundle's Developer ID profile from."""
+    return 'STUDIO_PROFILE_' + re.sub(r'[^A-Z0-9]', '_', bundle.upper())
+
+
 def _settings(config, component):
     policy = config['release'].get('macos', {})
     facts = dict(component.get('macos', {}))
-    for name in ('app_name', 'bundle_id', 'min_system_version', 'architectures', 'store_configuration', 'store_provisioning_profiles', 'direct_provisioning_profiles'):
+    for name in ('app_name', 'bundle_id', 'min_system_version', 'store_configuration', 'store_provisioning_profiles', 'direct_provisioning_profiles'):
         if name in component:
             facts[name] = component[name]
     declared_entitlements = component.get('entitlements')
@@ -182,10 +188,10 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     profile_settings=[]
     if not store:
         for bundle, profile in profiles.items():
-            if not isinstance(profile,dict) or not re.fullmatch(r'STUDIO_[A-Z0-9_]+',str(profile.get('build_setting',''))) or not isinstance(profile.get('specifier'),str) or not profile['specifier']:
-                raise MacOSError('Direct provisioning requires a profile specifier and native build setting')
-            profile_settings.append(f'{profile["build_setting"]}={profile["specifier"]}')
-    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', *([f'ARCHS={" ".join(facts["architectures"])}','ONLY_ACTIVE_ARCH=NO'] if facts.get('architectures') else []), *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
+            if not isinstance(profile,str) or not profile:
+                raise MacOSError('Direct provisioning names one profile per bundle identifier')
+            profile_settings.append(f'{profile_setting(bundle)}={profile}')
+    runner(['xcodebuild', *_xcode_target({**component,'scheme':component.get('store_scheme',component['scheme'])} if store else component), '-configuration', configuration, '-destination', 'generic/platform=macOS', '-jobs', '2', '-archivePath', str(archive_path), f'MARKETING_VERSION={version}', f'CURRENT_PROJECT_VERSION={build_number}', f'DEVELOPMENT_TEAM={policy["team_id"]}', 'CODE_SIGN_STYLE=Manual',*profile_settings,f'CODE_SIGN_IDENTITY={policy.get("store",{}).get("application_identity","Apple Distribution") if store else policy["developer_id"]}', f'ARCHS={" ".join(UNIVERSAL)}','ONLY_ACTIVE_ARCH=NO', *([] if store else [f'INFOPLIST_KEY_SUFeedURL={policy["sparkle"]["feed_url"]}', f'INFOPLIST_KEY_SUPublicEDKey={policy["sparkle"]["public_key"]}']), 'archive'], cwd)
     options = {'method': 'app-store-connect' if store else 'developer-id', 'teamID': policy['team_id'], 'signingStyle': 'manual', 'stripSwiftSymbols': True, 'destination': 'export'}
     if store:
         options['signingCertificate'] = policy.get('store', {}).get('application_identity', 'Apple Distribution')
@@ -196,7 +202,7 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     else:
         options['signingCertificate'] = policy['developer_id']
         if profiles:
-            options['provisioningProfiles'] = {bundle:profile['specifier'] for bundle,profile in profiles.items()}
+            options['provisioningProfiles'] = dict(profiles)
     options_path = directory / 'ExportOptions.plist'
     options_path.write_bytes(plistlib.dumps(options))
     export = directory / 'export'
@@ -214,19 +220,21 @@ def archive(config, component, directory, version, build_number, *, runner, stor
     minimum = facts.get('min_system_version')
     if minimum is not None and info.get('LSMinimumSystemVersion') != str(minimum):
         raise MacOSError('Exported app minimum system version differs from declaration')
-    architectures = facts.get('architectures')
-    if architectures is not None:
-        if not isinstance(architectures, list) or not architectures or set(architectures) - {'arm64', 'x86_64'}:
-            raise MacOSError('Declared macOS architectures are invalid')
-        executable = app / 'Contents' / 'MacOS' / info.get('CFBundleExecutable', facts['app_name'])
-        actual_architectures = runner(['lipo', '-archs', str(executable)], config.root).strip().split()
-        if set(actual_architectures) != set(architectures):
-            raise MacOSError('Exported app architectures differ from declaration')
+    verify_universal(config, app, runner=runner)
     if not store:
         settings = policy['sparkle']
         if info.get('SUFeedURL') != settings['feed_url'] or info.get('SUPublicEDKey') != settings['public_key']:
             raise MacOSError('Exported app Sparkle feed or public key differs from declaration')
     return app
+
+
+def verify_universal(config, app, *, runner):
+    """Every Mach-O file in the bundle, including helpers and bundled tools, runs on both Mac architectures."""
+    for target in _code_targets(app):
+        if target.is_file():
+            slices = set(runner(['lipo', '-archs', str(target)], config.root).split())
+            if not set(UNIVERSAL) <= slices:
+                raise MacOSError(f'Release builds must be universal (arm64 and x86_64): {target.relative_to(app.parent)}')
 
 
 def _code_targets(app):
@@ -269,7 +277,7 @@ def sign(config, component, app, *, runner):
                 raise MacOSError('Exported bundle is missing its provisioning profile')
             authorization=plistlib.loads(runner(['security','cms','-D','-i',str(embedded)],config.root).encode())
             granted=authorization.get('Entitlements',{})
-            if policy['team_id'] not in authorization.get('TeamIdentifier',[]) or authorization.get('Name')!=profile['specifier'] or granted.get('com.apple.application-identifier')!=identity:
+            if policy['team_id'] not in authorization.get('TeamIdentifier',[]) or authorization.get('Name')!=profile or granted.get('com.apple.application-identifier')!=identity:
                 raise MacOSError('Embedded profile does not authorize the exported bundle')
             if not set(actual.get('com.apple.security.application-groups',[])).issubset(granted.get('com.apple.security.application-groups',[])):
                 raise MacOSError('Embedded profile does not authorize the declared App Groups')

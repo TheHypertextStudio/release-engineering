@@ -97,6 +97,12 @@ def _xcode_team(config, path, name):
         raise ValueError(f'Xcode signing team must match declared release team {team}: {name}')
 
 
+def _xcode_profiles(path, name):
+    for variable in re.findall(r'PROVISIONING_PROFILE_SPECIFIER\s*=\s*"?\$[({]([^)}]+)[)}]', path.read_text()):
+        if not variable.startswith('STUDIO_PROFILE_'):
+            raise ValueError(f'{name} reads a provisioning profile from $({variable}); use the engine setting STUDIO_PROFILE_<BUNDLE>')
+
+
 def check(config):
     root = Path(config.root).resolve()
     load_config(root / 'studio.yaml')
@@ -119,6 +125,7 @@ def check(config):
             _version_catalog(path, name)
         elif path.name == 'project.pbxproj':
             _xcode_team(config, path, name)
+            _xcode_profiles(path, name)
         if name in CANONICAL or path.suffix not in {'.sh', '.py', '.mjs', '.js', '.ts', '.yml', '.yaml', '.rb', '.kts'}:
             continue
         if any(part in {'tests', '__tests__', 'Tests'} for part in Path(name).parts) or re.search(r'(?:^test_|[.]test[.]|[.]spec[.])', path.name):
