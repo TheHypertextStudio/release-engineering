@@ -84,7 +84,8 @@ The component kind decides the checks. No product lists commands.
 | `macos` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan, then `build` |
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
 | `gradle` | ktlint, detekt, then `./gradlew check` with the shared verification script, which includes Android lint, unit tests and every coverage and API verification the build defines. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
-| `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, `turbo run typecheck test build`, then `pnpm audit --prod --audit-level high` |
+| `pnpm`, `cloudflare-worker`, `static-site` | ESLint, Prettier check, `turbo run typecheck test build`, then `pnpm audit --prod --audit-level high` |
+| `cloud-run` | The same Node checks when the component directory holds a `package.json`, and none otherwise. `./run build` builds the service image. |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 
 The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
@@ -126,6 +127,10 @@ Every product gets the same supply-chain checks, and no product configures them.
 - The web lanes end with `pnpm audit --prod --audit-level high`, so a known high or critical advisory in a production dependency fails the change.
 - The `codeql` job analyzes JavaScript and TypeScript on every pull request and push of a public product that has a web component. It uses `build-mode: none` on a hosted runner. Swift and Kotlin need a traced build, so CodeQL does not cover them yet. GitHub charges for code scanning on private repositories, so the job skips them.
 - The candidate job writes an SPDX SBOM of the product checkout. On a public product it attests the build provenance and the SBOM of every candidate file through GitHub artifact attestations, which `gh attestation verify` checks. GitHub stores attestations for private repositories only on Enterprise Cloud, so a private product's candidate carries neither. The SBOM never becomes a workflow artifact, so it costs no artifact storage.
+
+## Service images
+
+A `cloud-run` component is a container image, whatever builds inside it. `./run build` and the candidate both run `docker build` with the repository root as the context, so a Dockerfile can copy shared modules, Gradle build logic or a pnpm workspace from anywhere in the repository. `build.dockerfile` names the Dockerfile relative to the component directory. The engine passes `NODE_VERSION` and `PNPM_VERSION` from `studio/toolchains.json` as build arguments to every image, so a Dockerfile that declares `ARG NODE_VERSION` builds with the pinned Node. `build.arguments` adds other build arguments, and it cannot set those two names. A service written with Gradle or any other non-Node build declares only the `cloud-run` component, and its lane installs no Node tools.
 
 ## Formatting, hooks and commits
 

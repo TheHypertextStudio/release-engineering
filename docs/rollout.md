@@ -85,6 +85,9 @@ These parts are implemented and covered by this repository's tests:
   JavaScript and TypeScript, and public candidates carry build provenance and
   SBOM attestations. The canonical `studio.yml` grants `security-events` and
   `attestations`, so every product recopies it.
+- `cloud-run` images build from the repository root with the pinned Node and
+  pnpm as build arguments. A service without a `package.json` gets no Node
+  checks or tools, so a Gradle server builds only inside its image.
 
 ### Acceptance
 

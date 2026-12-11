@@ -13,7 +13,7 @@ import zipfile
 from .candidate import CandidateError, PromotionJournal, load_candidate, sha256, validate_promotion, write_candidate
 from . import toolchains
 from .config import load_config
-from .lifecycle import inputs, run
+from .lifecycle import image_build_command, inputs, run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
 from .product_root import repository_relative_root, validate_product_root
 from .versioning import build_number, version_from_git
@@ -198,8 +198,8 @@ def create(config, output, tooling_revision):
         elif kind == 'cloud-run':
             build = component['build']
             tag = f'{build["image_repository"]}:candidate-{identifier}'
-            execute(['docker','build','--label',f'org.opencontainers.image.revision={source_sha}',
-                     '--file',build.get('dockerfile','Dockerfile'),'--tag',tag,*[argument for key,value in build.get('arguments',{}).items() for argument in ('--build-arg',f'{key}={value}')],'.'], cwd=config.root / component['path'])
+            execute(image_build_command(component, tag=tag, labels={'org.opencontainers.image.revision': source_sha}),
+                    cwd=config.root / component['path'])
             execute(['docker','push',tag])
             digest = execute(['docker','inspect','--format={{index .RepoDigests 0}}',tag], capture=True)
             descriptor = directory / 'image.json'

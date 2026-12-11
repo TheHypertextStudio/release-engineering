@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studio.config import load_config
-from studio.lifecycle import check_commands, native_command, run
+from studio.lifecycle import check_commands, image_build_command, native_command, run
 from test_config import CONFIG, MACOS
 
 MULTI_COMPONENT_CONFIG = '''schema: 1
@@ -94,7 +94,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('**/build/**', gradle[1][gradle[1].index('--excludes') + 1].split(','))
         self.assertEqual(gradle[2], ['./gradlew', 'check', '--init-script', '/standard/verification.init.gradle',
                                      '--max-workers=2', '--no-daemon'])
-        for kind in ('pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'):
+        for kind in ('pnpm', 'cloudflare-worker', 'static-site'):
             web = check_commands({'id': 'web', 'kind': kind, 'frameworks': ['next']})
             # eslint-plugin-astro finds jsx-a11y and the TypeScript parser from the working
             # directory, so the engine's own packages must be on Node's fallback path.
@@ -105,6 +105,42 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
             # Every web product fails on a known high-severity advisory in what it ships.
             self.assertEqual(web[-1], ['pnpm', 'audit', '--prod', '--audit-level', 'high'])
+
+    def test_cloud_run_checks_its_image_and_its_node_sources_only_when_it_has_them(self):
+        pins = {'node': '24.20.0', 'pnpm': '12.11.2'}
+        with tempfile.TemporaryDirectory() as directory, patch('studio.toolchains.load', return_value=pins):
+            root = Path(directory)
+            (root / 'server').mkdir()
+            service = {'id': 'server', 'kind': 'cloud-run', 'path': 'server', 'build': {'dockerfile': 'Dockerfile'}}
+            # A Gradle or plain Docker service has no Node sources, so it gets no Node linters
+            # and no pnpm install; its image build runs every native build and test it declares.
+            self.assertEqual(check_commands(service, root / 'server'), [])
+            self.assertEqual(native_command(service, 'setup', root=root / 'server'), ['docker', 'version'])
+            self.assertEqual(native_command(service, 'build', root=root / 'server'), image_build_command(service))
+            (root / 'server' / 'package.json').write_text('{}')
+            commands = check_commands(service, root / 'server')
+            self.assertEqual(commands[0][2:5], ['/tools/eslint', '--config', '/standard/eslint.cloud-run.plain.config.mjs'])
+            self.assertEqual(native_command(service, 'setup', root=root / 'server'), ['pnpm', 'install', '--frozen-lockfile'])
+            self.assertEqual(native_command(service, 'build', root=root / 'server'), image_build_command(service))
+
+    def test_images_build_from_the_repository_root_with_the_pinned_node_and_pnpm(self):
+        pins = {'node': '24.20.0', 'pnpm': '12.11.2'}
+        with patch('studio.toolchains.load', return_value=pins):
+            nested = image_build_command({'id': 'server', 'kind': 'cloud-run', 'path': 'services/api',
+                                          'build': {'dockerfile': 'Dockerfile', 'arguments': {'SERVICE': 'api'}}},
+                                         tag='registry/api:candidate-1', labels={'org.opencontainers.image.revision': 'abc'})
+            root = image_build_command({'id': 'server', 'kind': 'cloud-run', 'path': '.'})
+        # The command runs in the component directory, so the context climbs back to the repository root.
+        self.assertEqual(nested[:4], ['docker', 'build', '--file', 'Dockerfile'])
+        self.assertEqual(nested[-1], '../..')
+        self.assertEqual(root[-1], '.')
+        for argument in ('NODE_VERSION=24.20.0', 'PNPM_VERSION=12.11.2', 'SERVICE=api'):
+            self.assertIn(argument, nested)
+            if argument != 'SERVICE=api':
+                self.assertIn(argument, root)
+        self.assertEqual(nested[nested.index('--tag') + 1], 'registry/api:candidate-1')
+        self.assertIn('org.opencontainers.image.revision=abc', nested)
+        self.assertNotIn('--tag', root)
 
     def test_lint_skips_generated_directories_at_any_depth(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -277,6 +313,18 @@ class LifecycleTests(unittest.TestCase):
                 npmrc = Path(os.environ['NPM_CONFIG_USERCONFIG'])
             self.assertEqual(npmrc.read_text(), '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
             self.assertTrue(seen and all(value == str(npmrc) for value in seen))
+    def test_setup_installs_no_node_tools_for_an_image_only_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'studio.yaml').write_text(CONFIG.replace('kind: swiftpm', 'kind: cloud-run').replace('    path: .', '    path: .\n    distribution: cloud-run').replace('    build:\n      configuration: release\n', ''))
+            config = load_config(root / 'studio.yaml')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}) as ensure, patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: 0)
+            ensure.assert_called_once_with(set())
+            (root / 'package.json').write_text('{}')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}) as ensure, patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: 0)
+            ensure.assert_called_once_with({'cloud-run'})
 
     def test_provision_requires_environment(self):
         with tempfile.TemporaryDirectory() as root:

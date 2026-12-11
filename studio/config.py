@@ -29,6 +29,8 @@ FORM_FACTORS = ('phone', 'wear', 'tv', 'automotive')
 FRAMEWORKS = {'react', 'next', 'astro'}
 # The gateways a production probe may need to pass; each maps to one standard service token.
 HEALTH_ACCESS = {'cloudflare-access'}
+# Image build arguments the engine fills from studio/toolchains.json for every image.
+IMAGE_PINS = {'NODE_VERSION': 'node', 'PNPM_VERSION': 'pnpm'}
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
              'commit_scopes', 'commit_identity', 'generated'}
 # Commit facts name product domains, which may share a name with a command word.
@@ -230,6 +232,12 @@ def _component(root, component):
     if not isinstance(build, dict):
         raise ConfigError('Build must use native profile inputs')
     _closed(build, BUILD, f'{identifier}.build')
+    arguments = build.get('arguments', {})
+    if not isinstance(arguments, dict) or any(not isinstance(key, str) or not isinstance(value, (str, int)) for key, value in arguments.items()):
+        raise ConfigError(f'{identifier}.build.arguments must map names to values')
+    pinned = sorted(set(arguments) & set(IMAGE_PINS))
+    if pinned:
+        raise ConfigError(f'{identifier}.build.arguments cannot set {", ".join(pinned)}; the standard passes the pinned version')
     deploy = component.get('deploy', {})
     if not isinstance(deploy, dict):
         raise ConfigError('Deployment bindings must be a mapping')
