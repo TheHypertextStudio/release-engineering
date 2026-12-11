@@ -27,13 +27,16 @@ SERVICES = {'postgres', 'redis'}
 # Play form factors in version-code order; play.version_code reads the same order.
 FORM_FACTORS = ('phone', 'wear', 'tv', 'automotive')
 FRAMEWORKS = {'react', 'next', 'astro'}
+# The gateways a production probe may need to pass; each maps to one standard service token.
+HEALTH_ACCESS = {'cloudflare-access'}
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
              'commit_scopes', 'commit_identity', 'generated'}
 # Commit facts name product domains, which may share a name with a command word.
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
-COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
+COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
+             'health_access', 'services',
              # Apple facts
              'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
@@ -216,6 +219,11 @@ def _component(root, component):
                 or any(not isinstance(item, str) for item in frameworks) or not set(frameworks) <= FRAMEWORKS \
                 or len(set(frameworks)) != len(frameworks):
             raise ConfigError(f'{identifier}.frameworks must list web frameworks: {", ".join(sorted(FRAMEWORKS))}')
+    if 'health_access' in component:
+        if component['health_access'] not in HEALTH_ACCESS:
+            raise ConfigError(f'{identifier}.health_access must be one of: {", ".join(sorted(HEALTH_ACCESS))}')
+        if 'health_url' not in component:
+            raise ConfigError(f'{identifier}.health_access requires the health_url it guards')
     if 'services' in component and (not isinstance(component['services'], list) or not set(component['services']) <= SERVICES):
         raise ConfigError(f'{identifier}.services must name standard services: {", ".join(sorted(SERVICES))}')
     build = component.get('build', {})

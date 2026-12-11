@@ -234,6 +234,14 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'universal'):
             self.load(declaration)
 
+    def test_health_access_names_the_standard_gateway_and_needs_a_probe(self):
+        site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n    health_access: cloudflare-access\n')
+        self.assertEqual(self.load(site).components[0]['health_access'], 'cloudflare-access')
+        with self.assertRaises(ConfigError):
+            self.load(site.replace('cloudflare-access', 'basic-auth'))
+        with self.assertRaises(ConfigError):
+            self.load(site.replace('    health_url: https://example.com/health\n', ''))
+
     def test_test_services_come_from_the_standard_set(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: pnpm').replace('    build:\n      configuration: release\n', '    services: [postgres]\n')
         self.assertEqual(self.load(site).components[0]['services'], ['postgres'])

@@ -29,6 +29,7 @@ def plan(config):
         'app_store': any(item.get('distribution') == 'app-store' for item in components),
         'direct': any(item.get('distribution') == 'direct' for item in components),
         'health': any(item.get('health_url') for item in components),
+        'health_access': any(item.get('health_access') for item in components),
     }
 
 

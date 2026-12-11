@@ -31,6 +31,7 @@ jobs:
       app_store: ${{ steps.plan.outputs.app_store }}
       direct: ${{ steps.plan.outputs.direct }}
       health: ${{ steps.plan.outputs.health }}
+      health_access: ${{ steps.plan.outputs.health_access }}
       python: ${{ steps.engine.outputs.python }}
       node: ${{ steps.toolchain.outputs.node }}
       java: ${{ steps.toolchain.outputs.java }}
@@ -493,6 +494,11 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'health'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A probe behind Cloudflare Access needs the production service token. The
+    # job reads it without recording a deployment every six hours.
+    environment:
+      name: ${{ needs.plan.outputs.health_access == 'true' && 'production' || '' }}
+      deployment: false
     permissions:
       contents: read
       issues: write
@@ -522,6 +528,9 @@ jobs:
           python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
           echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
       - run: ./run health
+        env:
+          CLOUDFLARE_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
+          CLOUDFLARE_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
 
   reconcile:
     name: App Store reconciliation

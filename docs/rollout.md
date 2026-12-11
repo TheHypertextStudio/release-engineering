@@ -78,6 +78,10 @@ These parts are implemented and covered by this repository's tests:
 - Gradle lanes run the pinned detekt with `studio/lint/detekt.yml`, and
   `./gradlew check` runs every API and coverage verification the build defines.
 
+- `health_access: cloudflare-access` lets the scheduled health lane probe a
+  production host behind Cloudflare Access with the production environment's
+  service token, and it treats an Access redirect as a failure.
+
 ### Acceptance
 
 No product has adopted the standard yet, and `v1` does not exist until the
