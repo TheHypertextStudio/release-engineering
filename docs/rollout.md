@@ -77,6 +77,8 @@ These parts are implemented and covered by this repository's tests:
   candidate from being delivered.
 - Gradle lanes run the pinned detekt with `studio/lint/detekt.yml`, and
   `./gradlew check` runs every API and coverage verification the build defines.
+- Device suites run per declared variant on emulator API levels and on Gradle
+  Managed Devices or groups, and keep their results for two days.
 
 - `health_access: cloudflare-access` lets the scheduled health lane probe a
   production host behind Cloudflare Access with the production environment's

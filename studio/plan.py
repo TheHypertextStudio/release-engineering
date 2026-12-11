@@ -36,8 +36,14 @@ def _lanes(item, root):
 def plan(config):
     components = config.components
     lanes = [lane for item in components for lane in _lanes(item, config.root)]
-    emulators = [{'component': item['id'], 'api_level': level}
-                 for item in components for level in item.get('emulator', {}).get('api_levels', [])]
+    emulators = []
+    for item in components:
+        emulator = item.get('emulator', {})
+        variants = emulator.get('variants')
+        emulators += [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': ''}
+                      for level in emulator.get('api_levels', []) for variant in variants or ['']]
+        emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device}
+                      for device in emulator.get('managed_devices', []) for variant in variants or ['debug']]
     return {
         'lanes': lanes,
         'emulators': emulators,

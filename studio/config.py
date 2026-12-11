@@ -157,6 +157,22 @@ def _names(value, label):
     return value
 
 
+def _emulator(identifier, kind, emulator):
+    """Device suites: emulator API levels, Gradle Managed Devices or groups, and the variants both run."""
+    if kind != 'gradle' or not isinstance(emulator, dict) or not set(emulator) <= {'api_levels', 'variants', 'managed_devices'}:
+        raise ConfigError(f'{identifier}.emulator may declare only api_levels, variants and managed_devices')
+    if not emulator.get('api_levels') and not emulator.get('managed_devices'):
+        raise ConfigError(f'{identifier}.emulator must list api_levels or managed_devices')
+    levels = emulator.get('api_levels')
+    if levels is not None and (not isinstance(levels, list) or not levels or any(type(level) is not int or not 21 <= level <= 99 for level in levels)):
+        raise ConfigError(f'{identifier}.emulator must list integer Android API levels')
+    for key in ('variants', 'managed_devices'):
+        names = emulator.get(key)
+        # Gradle task names start with these, so they keep Gradle's lower camel case.
+        if names is not None and (not isinstance(names, list) or not names or any(not isinstance(name, str) or not re.fullmatch(r'[a-z][A-Za-z0-9]*', name) for name in names)):
+            raise ConfigError(f'{identifier}.emulator.{key} must list lower camel case Gradle names')
+
+
 def _component(root, component):
     if not isinstance(component, dict) or component.get('kind') not in KINDS:
         raise ConfigError('Invalid component kind')
@@ -202,9 +218,7 @@ def _component(root, component):
     if 'hold' in component and (type(component['hold']) is not bool or distribution is None):
         raise ConfigError(f'{identifier}.hold must be true or false on a component with a distribution')
     if 'emulator' in component:
-        emulator = component['emulator']
-        if kind != 'gradle' or not isinstance(emulator, dict) or set(emulator) != {'api_levels'} or not isinstance(emulator['api_levels'], list) or not emulator['api_levels'] or any(type(level) is not int or not 21 <= level <= 99 for level in emulator['api_levels']):
-            raise ConfigError(f'{identifier}.emulator must list integer Android API levels')
+        _emulator(identifier, kind, component['emulator'])
     if 'inputs' in component:
         inputs = component['inputs']
         if not isinstance(inputs, dict) or not inputs:

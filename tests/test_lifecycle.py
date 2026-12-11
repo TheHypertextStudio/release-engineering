@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from studio.config import load_config
+from studio.config import ConfigError, load_config
 from studio.lifecycle import check_commands, image_build_command, native_command, run
 from test_config import CONFIG, MACOS
 
@@ -172,6 +172,18 @@ class LifecycleTests(unittest.TestCase):
 
     def test_connected_tests_run_on_declared_emulators_only(self):
         self.assertEqual(native_command({'kind': 'gradle', 'emulator': {'api_levels': [34]}}, 'connected'), ['./gradlew', 'connectedCheck', '--max-workers=2', '--no-daemon'])
+
+    def test_connected_tests_select_a_variant_or_a_managed_device(self):
+        component = {'kind': 'gradle', 'emulator': {'api_levels': [34], 'variants': ['plainDebug'], 'managed_devices': ['phoneApi34']}}
+        self.assertEqual(native_command(component, 'connected', target={'variant': 'plainDebug'})[:2],
+                         ['./gradlew', 'connectedPlainDebugAndroidTest'])
+        managed = native_command(component, 'connected', target={'device': 'phoneApi34', 'variant': 'plainDebug'})
+        self.assertEqual(managed[:2], ['./gradlew', 'phoneApi34PlainDebugAndroidTest'])
+        # Hosted runners have no GPU, so every managed emulator renders in software.
+        self.assertIn('-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', managed)
+        for target in ({'variant': 'gmsDebug'}, {'device': 'tabletApi34', 'variant': 'plainDebug'}):
+            with self.subTest(target=target), self.assertRaises(ConfigError):
+                native_command(component, 'connected', target=target)
 
     def test_check_dispatches_kind_commands_at_component_root_and_propagates_failure(self):
         with tempfile.TemporaryDirectory() as root:
