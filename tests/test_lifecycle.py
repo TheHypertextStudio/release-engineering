@@ -82,7 +82,11 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(swift[3], ['swift', 'build', '-c', 'release', '--jobs', '2'])
         gradle = check_commands({'id': 'app', 'kind': 'gradle'})
         self.assertEqual(gradle[0][:3], ['/tools/ktlint', '--editorconfig', '/standard/ktlint.editorconfig'])
-        self.assertEqual(gradle[1], ['./gradlew', 'check', '--max-workers=2', '--no-daemon'])
+        self.assertEqual(gradle[1][:7], ['java', '-jar', '/tools/detekt', '--config', '/standard/detekt.yml',
+                                         '--analysis-mode', 'full'])
+        self.assertIn('**/build/**', gradle[1][gradle[1].index('--excludes') + 1].split(','))
+        self.assertEqual(gradle[2], ['./gradlew', 'check', '--init-script', '/standard/verification.init.gradle',
+                                     '--max-workers=2', '--no-daemon'])
         for kind in ('pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'):
             web = check_commands({'id': 'web', 'kind': kind})
             self.assertEqual(web[0][:3], ['/tools/eslint', '--config', '/standard/eslint.config.mjs'])

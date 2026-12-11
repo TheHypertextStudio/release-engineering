@@ -1,0 +1,9 @@
+// The lanes pass this script to every Gradle build, so `./gradlew check` is the whole gate.
+// Kover and the binary-compatibility validator already wire their checks into `check`; JaCoCo
+// coverage verification does not, and a build must not decide which of its gates CI runs.
+gradle.lifecycle.beforeProject { project ->
+    def gates = ['apiCheck', 'checkLegacyAbi', 'koverVerify', 'jacocoTestCoverageVerification'] as Set
+    project.tasks.matching { it.name == 'check' }.configureEach { check ->
+        check.dependsOn(project.tasks.matching { it.name in gates })
+    }
+}

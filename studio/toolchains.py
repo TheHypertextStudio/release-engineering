@@ -378,7 +378,7 @@ def required_tools(kinds):
     if kinds & APPLE:
         tools |= {'xcode', 'swiftformat', 'swiftlint'}
     if 'gradle' in kinds:
-        tools |= {'java', 'ktlint', 'android-sdk'}
+        tools |= {'java', 'ktlint', 'detekt', 'android-sdk'}
     if kinds & WEB:
         tools |= {'node', 'pnpm', 'node-tools'}
     return tools
@@ -392,7 +392,7 @@ def ensure(kinds):
     if 'xcode' in tools:
         selected['DEVELOPER_DIR'] = str(_select_xcode())
         os.environ['DEVELOPER_DIR'] = selected['DEVELOPER_DIR']
-    for name in ('swiftformat', 'swiftlint', 'ktlint'):
+    for name in ('swiftformat', 'swiftlint', 'ktlint', 'detekt'):
         if name in tools:
             selected[name] = str(_install_binary(name))
     if 'java' in tools and not _matches(_probe(['java', '-version']), pins['java']['version'].split('+')[0]):
