@@ -83,10 +83,10 @@ jobs:
         run: python -I -m studio.plan --root .
 
   lane:
-    name: ${{ matrix.component }} (${{ matrix.kind }})
+    name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
     needs: plan
     if: github.event_name == 'pull_request' || github.event_name == 'push'
-    runs-on: ${{ matrix.apple && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.apple && needs.plan.outputs.xcode_runner || matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -132,11 +132,17 @@ jobs:
         with:
           distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
+      - name: Install the Flatpak builder
+        if: matrix.flatpak
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb xauth librsvg2-common
       - name: Restore the standard tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/hypertext-studio/tools
-          key: studio-tools-${{ runner.os }}-${{ matrix.kind }}-${{ hashFiles('engine/studio/toolchains.json') }}
+          key: studio-tools-${{ runner.os }}-${{ runner.arch }}-${{ matrix.kind }}-${{ hashFiles('engine/studio/toolchains.json') }}
       - run: ./run setup --component "$STUDIO_COMPONENT"
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
@@ -163,7 +169,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: diagnostics-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: diagnostics-${{ matrix.component }}${{ matrix.arch && format('-{0}', matrix.arch) || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             product/build/*.xcresult
             product/**/build/reports

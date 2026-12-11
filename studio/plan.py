@@ -14,13 +14,28 @@ CODEQL = {kind: 'javascript-typescript' for kind in toolchains.WEB}
 DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-run'}
 
 
+# Hosted Linux runner labels. A Flatpak bundle builds natively on each architecture it
+# ships for. Apple lanes run on the Xcode image that studio/toolchains.json pins instead.
+LINUX = 'ubuntu-latest'
+FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
+
+
+def _lanes(item, root):
+    lane = {'component': item['id'], 'kind': item['kind'],
+            'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
+            'java': item['kind'] == 'gradle',
+            'node': uses_node(item, root / item['path']),
+            'flatpak': item['kind'] == 'flatpak',
+            'services': bool(item.get('services')),
+            'runner': LINUX}
+    if item['kind'] == 'flatpak':
+        return [{**lane, 'arch': arch, 'runner': runner} for arch, runner in FLATPAK_ARCHITECTURES.items()]
+    return [lane]
+
+
 def plan(config):
     components = config.components
-    lanes = [{'component': item['id'], 'kind': item['kind'],
-              'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
-              'java': item['kind'] == 'gradle',
-              'node': uses_node(item, config.root / item['path']),
-              'services': bool(item.get('services'))} for item in components]
+    lanes = [lane for item in components for lane in _lanes(item, config.root)]
     emulators = [{'component': item['id'], 'api_level': level}
                  for item in components for level in item.get('emulator', {}).get('api_levels', [])]
     return {

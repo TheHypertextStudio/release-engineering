@@ -17,6 +17,7 @@ FORBIDDEN = [re.compile(pattern) for pattern in (
     r'\.eslintrc(?:\.\w+)?', r'eslint\.config\.\w+',
     r'\.prettierrc(?:\.\w+)?', r'prettier\.config\.\w+', r'\.prettierignore',
     r'\.?ruff\.toml',
+    r'rust-toolchain(?:\.toml)?', r'\.?clippy\.toml', r'\.?rustfmt\.toml', r'\.shellcheckrc',
     r'studio\.lock\.json',
 )]
 POLICY = re.compile(r'\bcodesign\b|\bnotarytool\b|\bstapler\b|\bgenerate_appcast\b|\bsign_update\b|\bappStoreVersionReleaseRequests\b|\bhdiutil\s+create\b|\bproductbuild\b|\baltool\b.*--upload|\bgcloud\s+run\s+(?:deploy|services\s+update-traffic)\b|\bwrangler\s+(?:deploy|publish|pages\s+deploy)\b|\bcf\s+deploy\b|\bvercel\s+deploy\b|\bpublishReleaseBundle\b|\bpromoteReleaseArtifact\b')
@@ -109,10 +110,21 @@ def _xcode_profiles(path, name):
             raise ValueError(f'{name} reads a provisioning profile from $({variable}); use the engine setting STUDIO_PROFILE_<BUNDLE>')
 
 
+def _flatpak_manifests(config):
+    from . import flatpak
+    for component in config.components:
+        if component['kind'] != 'flatpak':
+            continue
+        problem = flatpak.runtime_problem(flatpak.manifest(component, Path(config.root) / component['path']))
+        if problem:
+            raise ValueError(f'{component["manifest"]} {problem}')
+
+
 def check(config):
     root = Path(config.root).resolve()
     load_config(root / 'studio.yaml')
     _canonical_files(root)
+    _flatpak_manifests(config)
     paths = _tracked(root)
     web_roots = {(root / item['path'] / 'package.json').resolve() for item in config.components if item['kind'] in toolchains.WEB}
     _workflows(root, paths)

@@ -11,7 +11,7 @@ import yaml
 
 from . import commits, toolchains
 
-KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts'}
+KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
     'swiftpm': set(),
@@ -21,6 +21,7 @@ DISTRIBUTIONS = {
     'static-site': {'workers'},
     'cloud-run': {'cloud-run'},
     'scripts': set(),
+    'flatpak': set(),
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
@@ -50,7 +51,9 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy'
              # Non-secret values the build reads from its environment
              'inputs',
              # Web facts: the frameworks whose lint rules the component gets
-             'frameworks'}
+             'frameworks',
+             # Linux desktop facts
+             'manifest'}
 BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
 RETIRED = {
     'toolchain': 'toolchain is pinned once by the standard in studio/toolchains.json; remove it',
@@ -213,6 +216,11 @@ def _component(root, component):
                 raise ConfigError(f'{identifier}.inputs.{name} looks like a credential; keep credentials in GitHub environment secrets')
             if not isinstance(value, str) or not value:
                 raise ConfigError(f'{identifier}.inputs.{name} must be a non-empty string')
+    if kind == 'flatpak' or 'manifest' in component:
+        manifest = component.get('manifest')
+        if kind != 'flatpak' or not isinstance(manifest, str) or Path(manifest).suffix not in {'.json', '.yml', '.yaml'}:
+            raise ConfigError(f'{identifier}.manifest must name the Flatpak manifest, and only a flatpak component has one')
+        _relative_path((root / component['path']).resolve(), manifest, f'{identifier}.manifest')
     if 'health_url' in component and (not isinstance(component['health_url'], str) or not re.fullmatch(r'https://[^\s]+', component['health_url'])):
         raise ConfigError(f'{identifier}.health_url must be an https URL')
     if 'frameworks' in component:

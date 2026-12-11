@@ -59,6 +59,57 @@
       }
     }
   },
+  "shellcheck": {
+    "version": "0.12.0",
+    "binary": "shellcheck",
+    "platforms": {
+      "darwin-arm64": {
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.gz",
+        "sha256": "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307"
+      },
+      "darwin-x64": {
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.gz",
+        "sha256": "5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65"
+      },
+      "linux-x64": {
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.gz",
+        "sha256": "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.gz",
+        "sha256": "67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed"
+      }
+    }
+  },
+  "rust": {
+    "version": "1.99.1"
+  },
+  "rustup": {
+    "version": "1.29.3",
+    "binary": "rustup-init",
+    "platforms": {
+      "darwin-arm64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init",
+        "sha256": "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f"
+      },
+      "darwin-x64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-apple-darwin/rustup-init",
+        "sha256": "bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429"
+      },
+      "linux-x64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init",
+        "sha256": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
+      },
+      "linux-arm64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-gnu/rustup-init",
+        "sha256": "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282"
+      }
+    }
+  },
+  "flatpak": {
+    "gnome": "51",
+    "freedesktop": "26.08"
+  },
   "java": {
     "distribution": "temurin",
     "version": "21.0.13+9",
