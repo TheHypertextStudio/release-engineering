@@ -35,8 +35,8 @@ jobs:
         id: diff
         env:
           # Hosted macOS runners queue for the whole organization, so only changes that
-          # the Swift package or the Sparkle tools can observe wait for one.
-          NATIVE: '^(Package\.swift|Package\.resolved|Sources/|tests/DistributionTests/|studio/macos\.py|studio/tools\.py|tests/test_native_sparkle\.py)'
+          # the Swift package, the Sparkle tools or the Xcode pin can observe wait for one.
+          NATIVE: '^(Package\.swift|Package\.resolved|Sources/|tests/DistributionTests/|studio/macos\.py|studio/tools\.py|tests/test_native_sparkle\.py|studio/toolchains\.json)'
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
