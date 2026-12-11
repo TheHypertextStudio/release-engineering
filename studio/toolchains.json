@@ -3,18 +3,18 @@
   "xcode": "26.6",
   "xcode_build": "17F113",
   "swiftformat": {
-    "version": "0.64.1",
-    "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.1/swiftformat.zip",
-    "sha256": "0e5762a848d738602c7a983b26812031e634d85e357db070968b9c805f253eff",
+    "version": "0.64.8",
+    "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip",
+    "sha256": "0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b",
     "binary": "swiftformat",
     "platforms": {
       "linux-x64": {
-        "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.1/swiftformat_linux.zip",
-        "sha256": "a291dd7e1e563562565ca18193da0c1aa0578b45973335d827e214b2d2d769ec"
+        "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux.zip",
+        "sha256": "948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32"
       },
       "linux-arm64": {
-        "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.1/swiftformat_linux_aarch64.zip",
-        "sha256": "b4272a7b55b4bdfedb2e5ca0eaeaadd75873e08860af9ead351451b21726b096"
+        "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux_aarch64.zip",
+        "sha256": "ea69b64331f3ea01a508198fee2eb62c1888ac2af1e20e07a3b85458428db996"
       }
     }
   },

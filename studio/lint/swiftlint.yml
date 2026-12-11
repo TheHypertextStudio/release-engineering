@@ -2,3 +2,8 @@
 # --strict, so a warning fails the build exactly like an error.
 # Exclusions come from toolchains.GENERATED: the engine passes SwiftLint only the
 # product's own sources, because excludes here resolve against the engine cache.
+
+disabled_rules:
+  # Its correction deletes an explicit Sendable that a conformance declared in
+  # another file still needs, so corrected code stops compiling.
+  - redundant_sendable
