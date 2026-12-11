@@ -18,7 +18,7 @@ STANDARD_SECRETS = (
     'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_PROVISIONING_PROFILES',
     'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'SPARKLE_PRIVATE_KEY',
     'ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD', 'ANDROID_UPLOAD_KEY_ALIAS',
-    'ANDROID_UPLOAD_KEY_PASSWORD', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'STUDIO_DISPATCH_TOKEN', 'HOMEBREW_TAP_TOKEN',
+    'ANDROID_UPLOAD_KEY_PASSWORD', 'GOOGLE_SERVICES_JSON_BASE64', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'STUDIO_DISPATCH_TOKEN', 'HOMEBREW_TAP_TOKEN',
 )
 ANDROID_SIGNING = ('ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD',
                    'ANDROID_UPLOAD_KEY_ALIAS', 'ANDROID_UPLOAD_KEY_PASSWORD')
@@ -31,6 +31,30 @@ def _write_upload_keystore():
     keystore.write_bytes(base64.b64decode(os.environ['ANDROID_UPLOAD_KEYSTORE_BASE64'],validate=True))
     keystore.chmod(0o600)
     return keystore
+
+
+def write_google_services(config):
+    """Write the environment's Firebase config wherever a Gradle component declares google_services."""
+    components = [item for item in config.data.get('components', []) if item.get('google_services')]
+    if not components:
+        return
+    encoded = os.environ.get('GOOGLE_SERVICES_JSON_BASE64')
+    if not encoded:
+        raise ValueError('A component declares google_services, but the GOOGLE_SERVICES_JSON_BASE64 secret is empty')
+    try:
+        content = base64.b64decode(encoded, validate=True)
+        packages = {client['client_info']['android_client_info']['package_name'] for client in json.loads(content)['client']}
+    except (ValueError, KeyError, TypeError):
+        # The message names no content, because the file holds the product's Firebase keys.
+        raise ValueError('GOOGLE_SERVICES_JSON_BASE64 is not a base64 google-services.json') from None
+    for component in components:
+        if component['application_id'] not in packages:
+            raise ValueError(f'GOOGLE_SERVICES_JSON_BASE64 has no Android client for {component["application_id"]}')
+    for component in components:
+        target = Path(config.root) / component.get('path', '.') / component['google_services']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        target.chmod(0o600)
 
 
 def prepare(config, *, signing=None):
@@ -67,6 +91,7 @@ def prepare(config, *, signing=None):
                 target.write(f'{variable}<<{delimiter}\n{value}\n{delimiter}\n')
     if signing and os.environ.get('ANDROID_UPLOAD_KEYSTORE_BASE64'):
         _write_upload_keystore()
+    write_google_services(config)
     certificate = os.environ.get('APPLE_CERTIFICATE') if signing else None
     if not certificate:
         return
