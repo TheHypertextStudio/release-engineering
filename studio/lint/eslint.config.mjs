@@ -1,12 +1,86 @@
 // The Studio ESLint standard for every web and service product. The engine
 // installs this file beside its pinned dependencies, so imports resolve there.
+// It writes one small config per component that calls studio() with the
+// component's kind and the frameworks its studio.yaml declares.
 import js from '@eslint/js';
+import react from '@eslint-react/eslint-plugin';
+import next from '@next/eslint-plugin-next';
+import astro from 'eslint-plugin-astro';
+import jsxA11y from 'eslint-plugin-jsx-a11y-x';
+import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
-  {
-    ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.wrangler/**', '**/coverage/**', '**/.next/**', '**/.turbo/**', '**/*.gen.*'],
-  },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
-);
+const SCRIPTS = '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+// TypeScript reports undefined names itself, so these globs matter for JavaScript files.
+const NODE = ['**/*.cjs', '**/*.mjs', '**/scripts/**', '**/bin/**', '**/*.config.*',
+  '**/{test,tests,__tests__,e2e}/**', '**/*.{test,spec}.*'];
+const BROWSER = ['**/public/**', '**/static/**', '**/assets/**', '**/client/**', '**/browser/**',
+  '**/*.{jsx,tsx}', '**/*.astro/*.{js,ts}'];
+const WORKERS = ['**/worker/**', '**/workers/**'];
+const UNUSED = {
+  args: 'after-used',
+  argsIgnorePattern: '^_',
+  varsIgnorePattern: '^_',
+  caughtErrorsIgnorePattern: '^_',
+  destructuredArrayIgnorePattern: '^_',
+  ignoreRestSiblings: true,
+};
+
+function frameworkConfigs(frameworks) {
+  const configs = [];
+  if (frameworks.has('react') || frameworks.has('next')) {
+    configs.push(
+      { ...react.configs['recommended-typescript'], files: [SCRIPTS] },
+      { ...jsxA11y.configs.recommended, files: [SCRIPTS] },
+    );
+  }
+  if (frameworks.has('next')) {
+    configs.push(
+      { ...next.configs.recommended, files: [SCRIPTS] },
+      { ...next.configs['core-web-vitals'], files: [SCRIPTS] },
+    );
+  }
+  if (frameworks.has('astro')) {
+    configs.push(
+      ...astro.configs.recommended,
+      ...astro.configs['jsx-a11y-recommended'],
+      // Astro frontmatter and <script lang="ts"> blocks are TypeScript.
+      {
+        files: ['**/*.astro'],
+        languageOptions: { parserOptions: { parser: tseslint.parser, extraFileExtensions: ['.astro'] } },
+      },
+      { files: ['**/*.astro/*.ts'], languageOptions: { parser: tseslint.parser } },
+    );
+  }
+  return configs;
+}
+
+export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
+  return tseslint.config(
+    {
+      ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.wrangler/**', '**/coverage/**',
+        '**/.next/**', '**/.open-next/**', '**/.astro/**', '**/.turbo/**', '**/*.gen.*'],
+    },
+    js.configs.recommended,
+    ...tseslint.configs.recommended,
+    {
+      languageOptions: {
+        globals: {
+          ...globals['shared-node-browser'],
+          // A Worker's whole source runs in the Workers runtime.
+          ...(kind === 'cloudflare-worker' ? globals.serviceworker : {}),
+        },
+      },
+      rules: {
+        'no-unused-vars': 'off',
+        '@typescript-eslint/no-unused-vars': ['error', UNUSED],
+      },
+    },
+    { files: NODE, languageOptions: { globals: globals.node } },
+    { files: BROWSER, languageOptions: { globals: globals.browser } },
+    { files: WORKERS, languageOptions: { globals: globals.serviceworker } },
+    ...frameworkConfigs(new Set(frameworks)),
+  );
+}
+
+export default studio();

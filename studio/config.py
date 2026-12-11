@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import yaml
 
-from . import commits
+from . import commits, toolchains
 
 KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts'}
 DISTRIBUTIONS = {
@@ -26,6 +26,7 @@ REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
 # Play form factors in version-code order; play.version_code reads the same order.
 FORM_FACTORS = ('phone', 'wear', 'tv', 'automotive')
+FRAMEWORKS = {'react', 'next', 'astro'}
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
              'commit_scopes', 'commit_identity', 'generated'}
 # Commit facts name product domains, which may share a name with a command word.
@@ -42,7 +43,9 @@ COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish',
              # Builds and records the candidate artifact without delivering it
              'hold',
              # Non-secret values the build reads from its environment
-             'inputs'}
+             'inputs',
+             # Web facts: the frameworks whose lint rules the component gets
+             'frameworks'}
 BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
 RETIRED = {
     'toolchain': 'toolchain is pinned once by the standard in studio/toolchains.json; remove it',
@@ -204,6 +207,12 @@ def _component(root, component):
                 raise ConfigError(f'{identifier}.inputs.{name} must be a non-empty string')
     if 'health_url' in component and (not isinstance(component['health_url'], str) or not re.fullmatch(r'https://[^\s]+', component['health_url'])):
         raise ConfigError(f'{identifier}.health_url must be an https URL')
+    if 'frameworks' in component:
+        frameworks = component['frameworks']
+        if kind not in toolchains.WEB or not isinstance(frameworks, list) or not frameworks \
+                or any(not isinstance(item, str) for item in frameworks) or not set(frameworks) <= FRAMEWORKS \
+                or len(set(frameworks)) != len(frameworks):
+            raise ConfigError(f'{identifier}.frameworks must list web frameworks: {", ".join(sorted(FRAMEWORKS))}')
     if 'services' in component and (not isinstance(component['services'], list) or not set(component['services']) <= SERVICES):
         raise ConfigError(f'{identifier}.services must name standard services: {", ".join(sorted(SERVICES))}')
     build = component.get('build', {})
