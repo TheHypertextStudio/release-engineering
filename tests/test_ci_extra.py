@@ -8,5 +8,6 @@ class PolicyTests(unittest.TestCase):
     def test_rerun_build_number_advances_and_next_push_stays_higher(self):
         first=candidate_build_number(10000,15,1)
         self.assertLess(first,candidate_build_number(10000,15,2))
-        self.assertLess(candidate_build_number(10000,15,999),candidate_build_number(10000,16,1))
-        with self.assertRaises(ValueError): candidate_build_number(0,1,1000)
+        self.assertLess(candidate_build_number(10000,15,99),candidate_build_number(10000,16,1))
+        # Play form factors take the hundreds above the attempt, so attempts stop at 99.
+        with self.assertRaises(ValueError): candidate_build_number(0,1,100)

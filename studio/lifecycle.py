@@ -1,6 +1,7 @@
 """Run the standard lifecycle for each component; the kind decides every command."""
 from contextlib import contextmanager
 import os
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -43,11 +44,23 @@ def _xcode_target(component):
     return [*target, '-scheme', component['scheme']]
 
 
-def _gradle(*tasks):
-    return ['./gradlew', *tasks, '--max-workers=2', '--no-daemon']
+def gradle_wrapper(root, cwd):
+    """The wrapper of the build that holds this project. A component's path may be one project of a larger
+    build, and Gradle runs the tasks of the project in its working directory and of the projects below it."""
+    root, directory = Path(root).resolve(), Path(cwd).resolve()
+    while directory != root and not (directory / 'gradlew').is_file() and directory.is_relative_to(root):
+        directory = directory.parent
+    if not (directory / 'gradlew').is_file():
+        return './gradlew'
+    relative = os.path.relpath(directory / 'gradlew', Path(cwd).resolve())
+    return relative if relative.startswith('..') else f'./{relative}'
 
 
-def native_command(component, action):
+def _gradle(*tasks, wrapper='./gradlew'):
+    return [wrapper, *tasks, '--max-workers=2', '--no-daemon']
+
+
+def native_command(component, action, wrapper='./gradlew'):
     kind = component['kind']
     build = component.get('build', {})
     if kind == 'scripts' and action in {'setup', 'build'}:
@@ -65,10 +78,10 @@ def native_command(component, action):
         if kind in WEB:
             return ['pnpm', 'install', '--frozen-lockfile']
         if kind == 'gradle':
-            return _gradle('dependencies')
+            return _gradle('dependencies', wrapper=wrapper)
     if action == 'connected':
         if kind == 'gradle' and component.get('emulator'):
-            return _gradle('connectedCheck')
+            return _gradle('connectedCheck', wrapper=wrapper)
         raise ConfigError(f'{component.get("id", kind)} declares no Android emulator API levels')
     if action == 'build':
         profile = build.get('profile')
@@ -91,13 +104,13 @@ def native_command(component, action):
         if kind == 'macos':
             return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', 'generic/platform=macOS', '-jobs', '2', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
         if kind == 'gradle':
-            return _gradle({'play': 'bundleRelease', 'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'))
+            return _gradle({'play': 'bundleRelease', 'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'), wrapper=wrapper)
         if kind in WEB:
             return ['pnpm', 'run', 'build']
     raise ConfigError(f'Unsupported {action} for {kind}')
 
 
-def check_commands(component, root=None, generated=()):
+def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     """The standard checks for a component, decided by its kind alone.
 
     `generated` lists the product's declared generated paths, relative to the repository.
@@ -124,7 +137,7 @@ def check_commands(component, root=None, generated=()):
     if kind == 'gradle':
         return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
                  *(f'!{pattern}' for pattern in skip)],
-                _gradle('check')]
+                _gradle('check', wrapper=wrapper)]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()
         commands = _web_lint(skip)
@@ -183,8 +196,9 @@ def _component_commands(config, item, action, cwd, runner):
     if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
         steps = workers.build_steps(config.root, item, 'staging')
     else:
-        commands = (check_commands(item, cwd, config.data.get('generated', ())) if action == 'check'
-                    else [native_command(item, action)])
+        wrapper = gradle_wrapper(config.root, cwd) if item['kind'] == 'gradle' else './gradlew'
+        commands = (check_commands(item, cwd, config.data.get('generated', ()), wrapper) if action == 'check'
+                    else [native_command(item, action, wrapper)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
     for command, directory in steps:

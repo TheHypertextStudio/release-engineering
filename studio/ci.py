@@ -53,8 +53,9 @@ def promotion_order(components, host=None):
 
 
 def candidate_build_number(offset, run_number, attempt):
-    if type(attempt) is not int or not 1 <= attempt < 1000:
-        raise ValueError('Candidate attempt must be between 1 and 999')
+    # Play form factors add hundreds to the build number (play.version_code), so attempts stay below 100.
+    if type(attempt) is not int or not 1 <= attempt < 100:
+        raise ValueError('Candidate attempt must be between 1 and 99')
     return build_number(offset, int(run_number) * 1000 + attempt)
 
 
@@ -87,6 +88,11 @@ def production_baseline(repository):
         if record.get('state')=='completed' or any(value.get('state')=='completed' for name,value in operations.items() if name.endswith((':direct',':store-release'))):
             delivered.append(record)
     return max(delivered,key=lambda record:record['build_number']) if delivered else None
+
+
+def delivered(components):
+    """Components that leave the candidate. A held component still builds and records its artifact."""
+    return [item for item in components if 'distribution' in item and not item.get('hold')]
 
 
 def require_completed(result):
@@ -250,7 +256,7 @@ def create(config, output, tooling_revision):
     execute(['git','diff','--exit-code','HEAD','--'],cwd=config.root,capture=True)
     candidate = write_candidate(output / 'candidate.json', data)
     # Staging consumes the candidate's immutable files. It never receives production identities.
-    for component in config.components:
+    for component in delivered(config.components):
         if component.get('distribution') in {'cloud-run','workers'}:
             promote_component(config, candidate, component, 'staging')
         elif component.get('distribution') == 'play':
@@ -281,21 +287,24 @@ def _worker_candidate(config, component, directory, output, source_sha):
 def _gradle_candidate(config, component, directory, output, version, number):
     """Build the shipping bytes once; promotion only moves them."""
     from . import maven, play
+    from .lifecycle import gradle_wrapper
     cwd = config.root / component['path']
+    wrapper = gradle_wrapper(config.root, cwd)
     if component['distribution'] == 'play':
         keystore = Path(os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-signing' / 'upload.jks'
         if not keystore.is_file():
             raise CandidateError('Play candidates require the prepared upload keystore')
-        subprocess.run(play.bundle_command(version, number, keystore), cwd=cwd, check=True,
+        code = play.version_code(number, component)
+        subprocess.run(play.bundle_command(version, code, keystore, wrapper), cwd=cwd, check=True,
                        env=play.bundle_env(toolchains.environment()))
         bundles = sorted(cwd.glob('**/build/outputs/bundle/release/*.aab'))
         if len(bundles) != 1:
             raise CandidateError('A Play candidate must produce exactly one release bundle')
         target = directory / 'app-release.aab'
         shutil.copyfile(bundles[0], target)
-        return [artifact(target, output, component['id'], 'play', version_code=number)]
+        return [artifact(target, output, component['id'], 'play', version_code=code)]
     staged = Path(tempfile.mkdtemp(prefix='studio-maven-'))
-    subprocess.run(maven.stage_command(staged), cwd=cwd, check=True, env=toolchains.environment())
+    subprocess.run(maven.stage_command(staged, wrapper), cwd=cwd, check=True, env=toolchains.environment())
     target = directory / 'maven.zip'
     pack_tree(staged, target)
     return [artifact(target, output, component['id'], 'maven')]
@@ -304,7 +313,7 @@ def _gradle_candidate(config, component, directory, output, version, number):
 def _play_beta(candidate, component):
     from . import play
     entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'])
-    return play.upload(component, candidate.path.parent / entry['path'], candidate.data['build_number'])
+    return play.upload(component, candidate.path.parent / entry['path'], entry['version_code'])
 
 
 def download(repository, identifier, destination, *, expected_product_root=None):
@@ -412,7 +421,7 @@ def promote_component(config, candidate, component, environment):
             raise CandidateError('Component must select one immutable artifact')
         if component['distribution'] == 'play':
             from . import play
-            return play.promote(component, candidate.data['build_number'])
+            return play.promote(component, matches[0]['version_code'])
         from . import maven
         with tempfile.TemporaryDirectory() as staging:
             unpack(candidate.path.parent / matches[0]['path'], staging)
@@ -562,7 +571,7 @@ def promote(config,candidate,review,journal_path):
                 _authorization_check(config,candidate)
                 result=journal.perform(f'dependency:{dependency["id"]}:{component["id"]}',lambda c=component,d=declared,m=dependent:promote_component(d,m,c,'production'))
                 require_completed(result)
-        for component in promotion_order([item for item in config.components if 'distribution' in item],host=direct.host(config)):
+        for component in promotion_order(delivered(config.components),host=direct.host(config)):
             _authorization_check(config,candidate)
             if component['kind']=='macos':
                 if component['distribution']=='direct':

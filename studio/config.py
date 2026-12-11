@@ -24,6 +24,8 @@ DISTRIBUTIONS = {
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
+# Play form factors in version-code order; play.version_code reads the same order.
+FORM_FACTORS = ('phone', 'wear', 'tv', 'automotive')
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
              'commit_scopes', 'commit_identity', 'generated'}
 # Commit facts name product domains, which may share a name with a command word.
@@ -36,7 +38,9 @@ COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
-             'application_id', 'emulator',
+             'application_id', 'emulator', 'form_factor',
+             # Builds and records the candidate artifact without delivering it
+             'hold',
              # Non-secret values the build reads from its environment
              'inputs'}
 BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
@@ -179,6 +183,10 @@ def _component(root, component):
     if kind == 'gradle' and distribution == 'play':
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier} requires the Android application_id it publishes')
+    if 'form_factor' in component and (kind != 'gradle' or distribution != 'play' or component['form_factor'] not in FORM_FACTORS):
+        raise ConfigError(f'{identifier}.form_factor must be one of {", ".join(FORM_FACTORS)} on a Play component')
+    if 'hold' in component and (type(component['hold']) is not bool or distribution is None):
+        raise ConfigError(f'{identifier}.hold must be true or false on a component with a distribution')
     if 'emulator' in component:
         emulator = component['emulator']
         if kind != 'gradle' or not isinstance(emulator, dict) or set(emulator) != {'api_levels'} or not isinstance(emulator['api_levels'], list) or not emulator['api_levels'] or any(type(level) is not int or not 21 <= level <= 99 for level in emulator['api_levels']):
@@ -250,6 +258,13 @@ def load_config(path='studio.yaml'):
         if component['id'] in ids:
             raise ConfigError('Component identifiers must be unique')
         ids.add(component['id'])
+    listings = {}
+    for component in data['components']:
+        if component.get('distribution') == 'play':
+            key = (component['application_id'], component.get('form_factor', 'phone'))
+            if key in listings:
+                raise ConfigError(f'{component["id"]} and {listings[key]} ship {key[0]} on one Play form_factor; give each its own')
+            listings[key] = component['id']
     if 'development' in data:
         development = data['development']
         if not isinstance(development, dict) or set(development) != {'component'}:
