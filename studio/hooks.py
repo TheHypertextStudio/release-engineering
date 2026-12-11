@@ -12,8 +12,10 @@ import sys
 
 NAMES = ('pre-commit', 'commit-msg', 'pre-push', 'post-commit')
 MARKER = '# Studio hook from TheHypertextStudio/release-engineering; ./run setup rewrites it.'
-# product-standards once committed hooks to .githooks and pointed core.hooksPath at them.
-RETIRED_PATHS = {'.githooks'}
+# Text that marks a hook installed by tooling the standard replaced: product-standards'
+# .githooks and .hypertext/formatting/commit.py, and the scripts/validation hooks.
+RETIRED_TOOLING = ('.hypertext/', '.githooks', 'hypertext-formatting-hooks', 'scripts/validation/', 'scripts/hypertext.py')
+RETIRED_SUFFIX = '.retired'
 
 
 def content(name):
@@ -25,11 +27,42 @@ def _git(root, *args):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _retire_hooks_path(root):
-    for scope in ('worktree', 'local'):
-        value = _git(root, 'config', f'--{scope}', '--get', 'core.hooksPath')
-        if value and (value in RETIRED_PATHS or Path(value).name == '.githooks'):
-            _git(root, 'config', f'--{scope}', '--unset', 'core.hooksPath')
+def _retire_hooks_paths(common):
+    """Unset every core.hooksPath the repository set, in its own config and in each worktree's.
+
+    The standard owns a product's hooks, so a hooks path in repository config only
+    points Git at hooks the product or retired tooling installed. Worktree configs
+    live beside the common config, so this reaches worktrees whose folders are gone.
+    """
+    files = [common / 'config', common / 'config.worktree', *sorted((common / 'worktrees').glob('*/config.worktree'))]
+    for file in files:
+        if file.is_file() and _git(common, 'config', '--file', str(file), '--get-all', 'core.hooksPath') is not None:
+            _git(common, 'config', '--file', str(file), '--unset-all', 'core.hooksPath')
+
+
+def _retire_hook(path):
+    target = path.with_name(path.name + RETIRED_SUFFIX)
+    index = 1
+    while target.exists():
+        index += 1
+        target = path.with_name(f'{path.name}{RETIRED_SUFFIX}.{index}')
+    path.rename(target)
+    return target
+
+
+def _retire_hooks(directory):
+    """Move aside hooks the standard replaces and hooks that retired tooling installed."""
+    retired = []
+    for path in sorted(directory.iterdir()):
+        # Git runs only hooks named exactly like an event, and event names have no dot.
+        if not path.is_file() or '.' in path.name:
+            continue
+        text = path.read_text(errors='replace')
+        if MARKER in text:
+            continue
+        if path.name in NAMES or any(token in text for token in RETIRED_TOOLING):
+            retired.append(_retire_hook(path))
+    return retired
 
 
 def install(root):
@@ -37,16 +70,14 @@ def install(root):
     root = Path(root)
     if os.environ.get('GITHUB_ACTIONS') == 'true' or _git(root, 'rev-parse', '--is-inside-work-tree') != 'true':
         return []
-    _retire_hooks_path(root)
     common = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    _retire_hooks_paths(common)
     directory = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'))
     if directory.resolve() != (common / 'hooks').resolve():
-        raise ValueError(f'core.hooksPath sends Git to {directory}; unset it so the standard hooks run')
+        raise ValueError(f'core.hooksPath in your own Git config sends Git to {directory}; unset it so the standard hooks run')
     directory.mkdir(parents=True, exist_ok=True)
-    for name in NAMES:
-        path = directory / name
-        if path.exists() and path.read_text(errors='replace') != content(name) and MARKER not in path.read_text(errors='replace'):
-            raise ValueError(f'{path} is not a standard hook; move its checks into the product and delete it')
+    for path in _retire_hooks(directory):
+        print(f'Retired {path.name.removesuffix(RETIRED_SUFFIX)} hook: moved it to {path}', file=sys.stderr)
     for name in NAMES:
         path = directory / name
         if not path.is_file() or path.read_text() != content(name):
