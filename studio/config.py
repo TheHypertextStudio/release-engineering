@@ -40,6 +40,9 @@ TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components'
              'commit_scopes', 'commit_identity', 'generated'}
 # Kinds that Xcode builds from a project or workspace and a scheme.
 XCODE = {'macos', 'ios'}
+# Settings the engine owns for signing, versioning and updates; a product never sets them.
+ENGINE_SETTINGS = re.compile(r'(?:CODE_SIGN|PROVISIONING_PROFILE|DEVELOPMENT_TEAM|MARKETING_VERSION|CURRENT_PROJECT_VERSION'
+                             r'|ARCHS|ONLY_ACTIVE_ARCH|INFOPLIST_KEY_SU|STUDIO_PROFILE_)')
 # Commit facts name product domains, which may share a name with a command word.
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
@@ -48,7 +51,7 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy'
              'health_access', 'services',
              # Apple facts
              'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_name', 'app_store_id',
-             'min_system_version', 'store_configuration', 'store_scheme', 'entitlements',
+             'min_system_version', 'store_configuration', 'build_settings', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
@@ -187,6 +190,25 @@ def _emulator(identifier, kind, emulator):
             raise ConfigError(f'{identifier}.emulator.{key} must list lower camel case Gradle names')
 
 
+def _build_settings(identifier, kind, settings):
+    """Per-environment Xcode build settings: public facts such as API origins, never credentials."""
+    label = f'{identifier}.build_settings'
+    if kind not in XCODE:
+        raise ConfigError(f'{label} applies only to Xcode app components')
+    if not isinstance(settings, dict) or not settings or not set(settings) <= {'staging', 'production'}:
+        raise ConfigError(f'{label} maps staging and production to build settings')
+    for environment, values in settings.items():
+        if not isinstance(values, dict) or not values:
+            raise ConfigError(f'{label}.{environment} must map setting names to values')
+        for name, value in values.items():
+            if not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) or not isinstance(value, str):
+                raise ConfigError(f'{label}.{environment}.{name} must be an uppercase setting with a string value')
+            if re.search(r'(?:SECRET|PASSWORD|TOKEN|PRIVATE_KEY|CREDENTIAL)', name):
+                raise ConfigError(f'{label}.{environment}.{name} looks like a credential; credentials stay GitHub environment secrets')
+            if ENGINE_SETTINGS.match(name):
+                raise ConfigError(f'{label}.{environment}.{name} is set by the standard')
+
+
 def _component(root, component):
     if not isinstance(component, dict) or component.get('kind') not in KINDS:
         raise ConfigError('Invalid component kind')
@@ -266,6 +288,8 @@ def _component(root, component):
             raise ConfigError(f'{identifier}.health_access requires the health_url it guards')
     if 'services' in component and (not isinstance(component['services'], list) or not set(component['services']) <= SERVICES):
         raise ConfigError(f'{identifier}.services must name standard services: {", ".join(sorted(SERVICES))}')
+    if 'build_settings' in component:
+        _build_settings(identifier, kind, component['build_settings'])
     build = component.get('build', {})
     if not isinstance(build, dict):
         raise ConfigError('Build must use native profile inputs')

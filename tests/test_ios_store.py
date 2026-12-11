@@ -95,6 +95,20 @@ class IOSDistributionTests(unittest.TestCase):
             # iPhone builds are arm64 only, so the Mac universal requirement does not apply.
             self.assertFalse(any(argument.startswith('ARCHS=') for argument in archive))
 
+    def test_candidate_archives_with_production_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, component = ios_fixture(root)
+            component['build_settings'] = {'staging': {'API_ORIGIN': 'https://staging.example.com'}, 'production': {'API_ORIGIN': 'https://example.com'}}
+            runner = IOSRunner()
+            with patch.dict(os.environ, APPLE_ENV):
+                store.prepare(config, component, root / 'out', '1.2.3', 42, runner=runner)
+            archive = next(command for command in runner.calls if command[0] == 'xcodebuild' and 'archive' in command)
+            self.assertIn('API_ORIGIN=https://example.com', archive)
+            self.assertNotIn('API_ORIGIN=https://staging.example.com', archive)
+            # Engine-owned settings come last, so a product setting cannot replace them.
+            self.assertLess(archive.index('API_ORIGIN=https://example.com'), archive.index('DEVELOPMENT_TEAM=TEAM'))
+
     def test_store_package_rejects_an_ipa_that_differs_from_the_candidate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
