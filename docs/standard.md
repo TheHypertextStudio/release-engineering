@@ -6,12 +6,12 @@ On 2026-12-11 the 14 product repositories held 84 hand-written workflow files an
 
 ## Decision
 
-Every product is a configuration of one shared implementation. A product declares facts in `studio.yaml`: its product identifier, its components and their kinds, its distribution channels, its bundle and application identifiers, and its domains. It never declares a command, a toolchain version, a lint rule or a workflow step.
+Every product is a configuration of one shared implementation. A product declares facts in `studio.yaml`: its product identifier, its components and their kinds, its distribution channels, its bundle and application identifiers, its domains and its commit scopes. It never declares a command, a toolchain version, a lint rule, a formatter, a Git hook or a workflow step.
 
 We turned down three alternatives:
 
 - **Copying per-stack templates into each repository.** Copies drift, and drift is the defect.
-- **Hosting the shared workflows in `product-standards`.** That repository is private, and GitHub does not let the seven public product repositories call workflows in a private repository. `product-standards` keeps the written rules and links here for the implementation.
+- **Hosting the shared workflows or tools in `product-standards`.** That repository is private, and GitHub does not let the seven public product repositories call workflows in a private repository. Until 2026-12-11 it also installed copies of its formatter, Git hooks and commit policy into products under `.hypertext/`, `.githooks/` and `scripts/hypertext.py`, each with its own formatter pins, so two repositories owned the same versions. `product-standards` now keeps only the written rules and agent skills, and it links here for every implementation.
 - **Pinning each product to a release of this repository** with `studio.lock.json` and a pin-update pull request per product. Pins let products lag on different versions, which is the same drift in another form.
 - **Allowing per-product exceptions,** such as the old `release.legacy_files` digests or free-form `checks` commands. Every exception became a second implementation. A product that needs something the standard lacks gets a new `studio.yaml` field that every product can use. Otherwise the need goes away.
 
@@ -19,12 +19,12 @@ We turned down three alternatives:
 
 | Path | Rule |
 | --- | --- |
-| `studio.yaml` | Product facts only, validated against the schema in `studio/config.py`. |
+| `studio.yaml` | Product facts only, validated against the schema in `studio/config.py`. It includes `commit_scopes`, the product's registry of commit scopes, and an optional `commit_identity`. |
 | `run` | The launcher. Its bytes are identical in every product, and it runs the current `v1` release of this repository. |
 | `.github/workflows/studio.yml` | The only workflow file. Its bytes are identical in every product. |
 | Source, tests, native projects | Owned by the product. Test selection lives in the native test plan, scheme or Gradle source set, never in CI. |
 
-A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint or Prettier configuration), `studio.lock.json`, or release, signing or deployment script. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
+A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint, Prettier or Ruff configuration), `studio.lock.json`, or release, signing or deployment script. It may not contain copied standard code either: anything under `.hypertext/` (including the retired `.hypertext/commits.json` scope registry) or `.githooks/`, `scripts/hypertext.py`, or the `core/format.py`, `core/git_policy.py`, `core/git_setup.py` and `core/gate.py` copies of `product-standards`. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
 
 ## The pipeline
 
@@ -50,7 +50,7 @@ flowchart LR
   gate --> health
 ```
 
-`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. Every box above except the caller is a job inside `product.yml`. `product.yml` runs the conformance gate first, and the same job resolves `v1` to one commit that every later job checks out. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check` and `./run build`. A push to `main` also builds a signed candidate and delivers it to the beta channel. A promotion of a reviewed candidate publishes it to production. The owner starts it with `./run release promote`, which dispatches `studio.yml` with `action=promote`, the candidate id in `promote`, and the review evidence that binds the manifest digest. The same `action` input selects `withdraw`, `reconcile-one`, `health` and `diagnose`. The schedule runs the health lane against every production deployment and App Store reconciliation for products that ship there.
+`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. Every box above except the caller is a job inside `product.yml`. `product.yml` runs the conformance gate first, and the same job resolves `v1` to one commit that every later job checks out. For a pull request or a push, that job also runs `./run format --check` over the changed files and `./run commits` over the new commits. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check` and `./run build`. A push to `main` also builds a signed candidate and delivers it to the beta channel. A promotion of a reviewed candidate publishes it to production. The owner starts it with `./run release promote`, which dispatches `studio.yml` with `action=promote`, the candidate id in `promote`, and the review evidence that binds the manifest digest. The same `action` input selects `withdraw`, `reconcile-one`, `health` and `diagnose`. The schedule runs the health lane against every production deployment and App Store reconciliation for products that ship there.
 
 Runner selection, concurrency, cancellation of superseded and closed-pull-request runs, caching, timeouts and retries live once in `product.yml`. No product configures any of them.
 
@@ -63,7 +63,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.1, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
-| Tooling | Python 3.14 |
+| Tooling | Python 3.14, Ruff |
 
 The exact versions are in `studio/toolchains.json`. A version bump changes that file once, and every product picks it up on its next run.
 
@@ -79,6 +79,28 @@ The component kind decides the checks. No product lists commands.
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
 
 The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule. Every lint and format tool skips generated and vendored trees such as `build`, `.build`, `DerivedData` and `node_modules` at any depth. The list lives once in `GENERATED` in `studio/toolchains.py`, and the lanes pass it on the command line, because SwiftFormat and SwiftLint resolve excludes written in a shared configuration against the configuration's own directory.
+
+## Formatting, hooks and commits
+
+`./run format` formats a product with one formatter per language: Prettier for JavaScript, TypeScript, JSON, CSS, HTML, Markdown and YAML, SwiftFormat for Swift, ktlint for Kotlin and Ruff for Python. It reads every formatter version and download digest from `studio/toolchains.json` and every style rule from `studio/lint/`. It formats in a private copy of the files, so no configuration a product carries can reach a formatter. Lock files and anything `.gitattributes` marks `-format`, `linguist-generated` or `linguist-vendored` stay as they are.
+
+| Command | What it does |
+| --- | --- |
+| `./run format [PATH...]` | Formats the working files, or the files under these paths |
+| `./run format --staged` | Formats what is staged and restages it. Unstaged edits in the same file stay unstaged. |
+| `./run format --check [BASE]` | Fails when a tracked file, or a file changed since `BASE`, is not formatted. In GitHub Actions `BASE` is the pull request's base or the push's previous commit. |
+| `./run commits [BASE..HEAD]` | Checks every commit in the range against the commit policy. In GitHub Actions the range is the pull request or push. |
+
+The commit policy has four rules:
+
+1. A header is `feat(scope): outcome`, `fix(scope): outcome` or `chore(scope): maintenance`, and a `chore` explains itself in a body. A `!` needs a `BREAKING CHANGE:` line.
+2. The scope is one the product registers under `commit_scopes` in `studio.yaml`. Each entry maps a kebab-case domain to its description, or to a mapping with `description`, optional `includes` and `excludes` lists, `technical` and `retired`. A `feat` or `fix` in a scope that is not `technical` describes what people can do, without file names, code or framework names. Catch-all names such as `misc` and `general` are rejected.
+3. The committer uses an `@hypertext.studio` address, unless `commit_identity` declares `{profile: personal, allowed_emails: [...]}`. `HYPERTEXT_ALLOW_NON_STUDIO_EMAIL=1` allows one authorized exception. Co-author trailers are unrestricted.
+4. `main` stays linear. A merge commit fails the check, and the pre-push hook refuses to delete or rewrite `main`, so pull requests merge by rebase.
+
+`./run setup` installs four Git hooks into the clone's own hooks directory, which every worktree of the clone shares. Each hook only runs `./run hook NAME`. The pre-commit hook checks the committer and runs `./run format --staged`. The commit-msg hook checks the message, the pre-push hook checks every commit the push publishes, and the post-commit hook finishes formatting after a commit that named its paths. Setup removes a `core.hooksPath` that still points at the retired `.githooks` directory.
+
+The launcher runs the engine on the Python minor version that `studio/toolchains.json` pins. It looks for `python3.14` and then `python3`, and it stops with an install instruction when neither is 3.14. A hook therefore never runs on the Python 3.9 that macOS ships as `/usr/bin/python3`.
 
 ## Release and distribution
 
