@@ -38,6 +38,7 @@ flowchart LR
   lanes["platform lane per component kind"]
   emulator["Android emulator lane"]
   candidate["candidate job"]
+  installer["signed installer job"]
   promote["promote job"]
   health["health job"]
   caller --> product
@@ -46,11 +47,12 @@ flowchart LR
   gate --> emulator
   lanes --> candidate
   emulator --> candidate
+  candidate --> installer
   candidate -. "reviewed candidate id" .-> promote
   gate --> health
 ```
 
-`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. Every box above except the caller is a job inside `product.yml`. `product.yml` runs the conformance gate first, and the same job resolves `v1` to one commit that every later job checks out. For a pull request or a push, that job also runs `./run format --check` over the changed files and `./run commits` over the new commits. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check` and `./run build`. A push to `main` also builds a signed candidate and delivers it to the beta channel. A promotion of a reviewed candidate publishes it to production. The owner starts it with `./run release promote`, which dispatches `studio.yml` with `action=promote`, the candidate id in `promote`, and the review evidence that binds the manifest digest. The same `action` input selects `withdraw`, `reconcile-one`, `health` and `diagnose`. The schedule runs the health lane against every production deployment and App Store reconciliation for products that ship there.
+`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. Every box above except the caller is a job inside `product.yml`. `product.yml` runs the conformance gate first, and the same job resolves `v1` to one commit that every later job checks out. For a pull request or a push, that job also runs `./run format --check` over the changed files and `./run commits` over the new commits. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check`, `./run build` and `./run acceptance`. A push to `main` also builds a signed candidate and delivers it to the beta channel. When the product ships a `direct` Mac app, the signed installer job then installs that candidate on a fresh hosted Mac. A promotion of a reviewed candidate publishes it to production. The owner starts it with `./run release promote`, which dispatches `studio.yml` with `action=promote`, the candidate id in `promote`, and the review evidence that binds the manifest digest. The same `action` input selects `withdraw`, `reconcile-one`, `health` and `diagnose`. The schedule runs the health lane against every production deployment and App Store reconciliation for products that ship there.
 
 Runner selection, concurrency, cancellation of superseded and closed-pull-request runs, caching, timeouts and retries live once in `product.yml`. No product configures any of them.
 
@@ -79,6 +81,21 @@ The component kind decides the checks. No product lists commands.
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
 | `gradle` | ktlint, then `./gradlew check`, which includes Android lint and unit tests. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
+| `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
+
+The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about.
+
+`./run acceptance` runs after `build` and also depends only on the kind.
+
+| Kind | `./run acceptance` runs |
+| --- | --- |
+| `macos` | `xcodebuild test` on the declared `ui_test_plan`, then exports the screenshots the tests attach to `build/screenshots` |
+| `static-site` | An internal link check over the built Worker assets: every relative link and every root link to a file must resolve to a built file |
+| `static-site`, `cloudflare-worker` | Playwright in Chromium when the component holds a `playwright.config.*` |
+
+The lane uploads UI test screenshots even when the tests fail. The engine trims them to 20 MB in name order, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
+
+The signed installer job uses only the candidate's reviewed bytes. It checks the DMG digest against the candidate manifest and copies the app into `/Applications` with `ditto`. It then runs `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. It requires `CFBundleIdentifier` to equal `bundle_id`, and `SUFeedURL` and `SUPublicEDKey` to equal the declared Sparkle feed and key. Last, it launches the app by bundle identifier and fails if the app exits within five seconds.
 
 The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule. Every lint and format tool skips generated and vendored trees such as `build`, `.build`, `DerivedData` and `node_modules` at any depth. The list lives once in `GENERATED` in `studio/toolchains.py`, and the lanes pass it on the command line, because SwiftFormat and SwiftLint resolve excludes written in a shared configuration against the configuration's own directory.
 
