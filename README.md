@@ -1,7 +1,8 @@
 # Studio release engineering
 
 Native product engineers and coding agents declare product facts in `studio.yaml`
-and use the pinned lifecycle implementation. Product reviewers must inspect the
+and run the current `v1` release of this repository. [The product standard](docs/standard.md)
+says what a product repository may contain and how the shared pipeline works. Product reviewers must inspect the
 shipping candidate and invoke Promote with its manifest digest and acceptance
 evidence.
 
@@ -11,8 +12,11 @@ Native products using this lifecycle expose the following commands:
 ./run setup
 ./run doctor
 ./run dev
+./run conform
 ./run check
 ./run build
+./run connected
+./run health
 ./run provision plan --env staging
 ./run provision apply --env staging
 ./run release inspect --candidate 123456789-1
@@ -39,11 +43,13 @@ The Swift package provides `Distribution` for build information and Store
 channel behavior. `DirectDistribution` adds Sparkle and shared update commands.
 Store targets link only `Distribution`. Curfew remains direct-only.
 
-A product pins one shared release through `studio.lock.json`, `run`, reusable
-workflow references, the Swift package revision and infrastructure modules.
-The scheduled shared pin updater changes those references in one reviewable
-branch. It does not approve production or bypass a repository's integration
-policy.
+A product holds no pin to this repository. Its `run` launcher and its
+`.github/workflows/studio.yml` are byte-for-byte copies of `templates/run` and
+`templates/studio.yml`, and both follow the `v1` tag. After this repository's CI
+passes on `main`, the release workflow moves `v1` to that commit and publishes
+the engine to the `v1` release. `studio/toolchains.json` is the only toolchain
+pin for every product. Each candidate manifest records the engine commit that
+built it, and promotion refuses to run any other commit.
 
 Native Xcode, SwiftPM, pnpm, Turbo, Gradle, Terraform and provider CLIs retain
 their build and cache responsibilities. Existing `bootstrap worktree prepare`

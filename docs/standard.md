@@ -24,7 +24,7 @@ We turned down three alternatives:
 | `.github/workflows/studio.yml` | The only workflow file. Its bytes are identical in every product. |
 | Source, tests, native projects | Owned by the product. Test selection lives in the native test plan, scheme or Gradle source set, never in CI. |
 
-A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint or Prettier configuration), or release, signing or deployment script. The conformance gate fails the build when any of these exists.
+A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint or Prettier configuration), `studio.lock.json`, or release, signing or deployment script. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
 
 ## The pipeline
 
@@ -36,18 +36,21 @@ flowchart LR
   product["product.yml"]
   gate["conformance gate"]
   lanes["platform lane per component kind"]
-  candidate["candidate.yml"]
-  promote["promote.yml"]
-  health["health lane"]
+  emulator["Android emulator lane"]
+  candidate["candidate job"]
+  promote["promote job"]
+  health["health job"]
   caller --> product
   product --> gate
   gate --> lanes
+  gate --> emulator
   lanes --> candidate
-  candidate --> promote
-  product --> health
+  emulator --> candidate
+  candidate -. "reviewed candidate id" .-> promote
+  gate --> health
 ```
 
-`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. `product.yml` runs the conformance gate first. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check` and `./run build`. A push to `main` also builds a signed candidate and delivers it to the beta channel. A promotion of a reviewed candidate publishes it to production. The schedule runs the health lane against every production deployment.
+`studio.yml` calls `product.yml` in this repository for every pull request, every push to `main`, every schedule and every manual dispatch. Every box above except the caller is a job inside `product.yml`. `product.yml` runs the conformance gate first, and the same job resolves `v1` to one commit that every later job checks out. It then runs the lane for each declared component kind with the standard toolchain. Each lane runs `./run setup`, `./run check` and `./run build`. A push to `main` also builds a signed candidate and delivers it to the beta channel. A promotion of a reviewed candidate publishes it to production. The owner starts it with `./run release promote`, which dispatches `studio.yml` with `action=promote`, the candidate id in `promote`, and the review evidence that binds the manifest digest. The same `action` input selects `withdraw`, `reconcile-one`, `health` and `diagnose`. The schedule runs the health lane against every production deployment and App Store reconciliation for products that ship there.
 
 Runner selection, concurrency, cancellation of superseded and closed-pull-request runs, caching, timeouts and retries live once in `product.yml`. No product configures any of them.
 
@@ -72,8 +75,10 @@ The component kind decides the checks. No product lists commands.
 | --- | --- |
 | `macos` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan, then `build` |
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
-| `gradle` | `./gradlew check`, which includes ktlint, Android lint and unit tests |
-| `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | `pnpm turbo run lint typecheck test build` |
+| `gradle` | ktlint, then `./gradlew check`, which includes Android lint and unit tests. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
+| `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
+
+The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule.
 
 ## Release and distribution
 
@@ -92,7 +97,7 @@ A Mac app that cannot live in the App Sandbox, such as Curfew with its privilege
 
 ## Monitoring
 
-The health lane runs on a schedule for every product. It probes each production deployment, reads store and crash reports, and files one issue per new failure in the product repository. Every product uses the same probe and the same alert route.
+The health lane runs on a schedule for every product that declares a `health_url`. It probes each production deployment over HTTPS and keeps one open issue per failing component in the product repository. It closes that issue when the probe recovers. Every product uses the same probe and the same alert route.
 
 ## Enforcement
 
@@ -108,4 +113,6 @@ Change it here, in one pull request, with tests. After this repository's own CI 
 
 - LogDate's Apple jobs use GitHub's Xcode 27 preview image. If a LogDate app needs the 27 SDK, the standard moves every Apple product to Xcode 27 together.
 - Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. The Android lane runs them there for every product.
+- The health lane does not yet read store or crash reports. It probes HTTPS endpoints only.
+- SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.
 - `docs/rollout.md` records each product's migration as it happens.
