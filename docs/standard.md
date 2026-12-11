@@ -253,7 +253,7 @@ A Mac target never names its own provisioning setting. Its Release configuration
 
 ## Monitoring
 
-The health lane runs on a schedule for every product that declares a `health_url`. It probes each production deployment over HTTPS and keeps one open issue per failing component in the product repository. It closes that issue when the probe recovers. Every product uses the same probe and the same alert route.
+The health lane runs on a schedule for every product that declares a `health_url` or delivers a Play app. It probes each production deployment over HTTPS and keeps one open issue per failing component in the product repository. It closes that issue when the probe recovers. Every product uses the same probe and the same alert route. A delivered Play component without a `health_url` is judged by Play vitals instead. The lane reads the latest complete day of the user-perceived crash rate and ANR rate from the Play Developer Reporting API, and it fails the component when either rate is above Play's bad behavior threshold of 1.09% or 0.47%. A missing report or a missing permission fails the component too, so the alert never goes quiet. The lane reads vitals with the `staging` workload identity that uploads to Play, so that service account needs the View app information permission in Play Console. A component with `hold: true` is not judged.
 
 A component whose production host sits behind Cloudflare Access declares `health_access: cloudflare-access` next to its `health_url`. The probe then sends the `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET` service token from the product's `production` environment secrets, and it reads that environment with `deployment: false`, so the schedule records no deployments. The probe never follows a redirect for such a component, because Access answers a rejected token with a redirect to a login page that returns 200. A redirect, or a missing token, fails the probe and opens the issue. A product whose `production` environment requires a reviewer cannot use `health_access`, because the scheduled probe would wait for approval.
 
@@ -270,6 +270,6 @@ Change it here, in one pull request, with tests. After this repository's own CI 
 ## Open questions
 
 - Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. The Android lane runs them there for every product.
-- The health lane does not yet read store or crash reports. It probes HTTPS endpoints only.
+- The health lane reads Play vitals but not App Store or other crash reports.
 - SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.
 - `docs/rollout.md` records each product's migration as it happens.
