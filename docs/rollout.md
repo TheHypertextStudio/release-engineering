@@ -17,6 +17,43 @@ copy signing, packaging, notarization or deployment implementations.
 The [sequence diagram](release-sequence.md) records the approval and channel
 boundaries. Existing bootstrap tooling continues to prepare worktrees.
 
+## Studio product standard
+
+The strict standard in [standard.md](standard.md) replaced per-product pins,
+free-form checks and `legacy_files` exceptions on 2026-12-11.
+
+### Implementation
+
+These parts are implemented and covered by this repository's tests:
+
+- `studio/toolchains.json` is the single toolchain pin, and `./run setup` and
+  `./run doctor` install and verify it.
+- The `studio.yaml` schema is closed. It rejects toolchains, checks, legacy
+  files, release channels and every command field, and it requires a
+  `distribution` for each delivered component.
+- The kind decides each component's checks, and the lanes pass the shared lint
+  configurations in `studio/lint/`.
+- The conformance gate rejects other workflows, template drift, forbidden pin
+  and lint files, mismatched Gradle, Kotlin, AGP and Xcode team values, and
+  `studio.lock.json`.
+- `product.yml` runs conformance, lanes per component, Android emulator jobs on
+  hosted KVM, the candidate on `main`, promotion by dispatch, App Store
+  reconciliation and scheduled health issues. It uses hosted runners only.
+- Play candidates upload a signed bundle to the internal track, and promotion
+  moves that version code to production without a rebuild. Maven candidates
+  stage once and promotion publishes the staged files to GitHub Packages.
+- Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
+  environment instead of per-product workflow revisions.
+- `release.yml` moves `v1` after CI passes on `main`. The pin updater is gone.
+
+### Acceptance
+
+No product has adopted the standard yet, and `v1` does not exist until the
+first release run. Each product needs its own acceptance: conformance passing
+on its repository, a candidate built by the shared pipeline, and, for shipping
+channels, a promotion with real credentials. The Play, Maven and emulator paths
+have only unit tests, and no product has exercised them with real credentials.
+
 ## Evidence
 
 Local Python behavior tests cover immutable manifests, failed prerequisites,
@@ -35,10 +72,10 @@ The release projects are `hypertext-studio-releases` for hosting and
 `hypertext-curfew-release` for Curfew workload identities and secrets.
 Product access uses a separate namespace and service accounts.
 
-The pin updater uses a repository-scoped SSH deploy key in Secret Manager.
-A separate workload identity can read that key. Candidate and promotion
-identities cannot read it. The updater creates a reviewable branch and never
-approves or promotes its own changes. A committed version override is consumed
+Until the standard retired it, the pin updater used a repository-scoped SSH
+deploy key in Secret Manager, readable only by a separate workload identity.
+The `pins` identity no longer exists in the product module, so that key can be
+deleted. A committed version override is consumed
 when that version reaches production, so the next push derives a new version.
 
 An independent review found that repository-wide impersonation grants defeated

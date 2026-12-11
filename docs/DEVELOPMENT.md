@@ -5,7 +5,7 @@
 These commands build and test a fresh clone with no accounts, sign-ins or
 package tokens.
 
-Install Python 3.11 or newer (the shared workflows use 3.14.5) and a Swift 6.0
+Install Python 3.11 or newer (CI uses the version in `studio/toolchains.json`) and a Swift 6.0
 or newer toolchain from Xcode on macOS 13 or newer. The native Sparkle test
 generates an Ed25519 key, which the LibreSSL that ships with macOS cannot do, so
 also install OpenSSL 3 or newer (`brew install openssl`) and put its `openssl` first on
@@ -32,3 +32,26 @@ Setup decides by the effective Git committer email. A maintainer runs
 `python3 scripts/setup.py` again. Setup then also installs the commit hooks and
 the pinned formatters, which download `@thehypertextstudio/format-config` from
 GitHub Packages with the maintainer's GitHub sign-in.
+
+## Changing the product standard
+
+Everything a product runs comes from this repository, so a change here reaches
+every product on its next run after `v1` moves. These files own each part:
+
+| Path | Owns |
+| --- | --- |
+| `studio/toolchains.json` | Every tool version for every product and for this repository's CI |
+| `studio/lint/` | The shared SwiftLint, SwiftFormat, ktlint, ESLint and Prettier rules |
+| `studio/config.py` | The closed `studio.yaml` schema |
+| `studio/lifecycle.py` | The checks each component kind runs |
+| `studio/conformance.py` | The gate that rejects anything a product may not contain |
+| `studio/plan.py` | The lanes, emulator matrix and release jobs a product's facts select |
+| `templates/run`, `templates/studio.yml` | The two files every product carries byte for byte |
+| `.github/workflows/product.yml` | Runners, concurrency, timeouts, caching and release jobs |
+| `.github/workflows/release.yml` | Moving `v1` after CI passes on `main` |
+
+To bump a tool, change its entry in `studio/toolchains.json`, including the
+SHA-256 for a downloaded binary, and run the tests. No workflow, template or
+module may repeat a version, and `tests/test_toolchains.py` fails if one does.
+To give products a new capability, add a `studio.yaml` fact that every product
+can use, never a per-product command or exception.
