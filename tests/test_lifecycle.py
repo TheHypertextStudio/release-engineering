@@ -53,6 +53,7 @@ def fake_eslint_config(kind, frameworks):
 @patch('studio.lifecycle.lint_config', fake_config)
 @patch('studio.lifecycle.eslint_config', fake_eslint_config)
 @patch('studio.lifecycle.toolchains.node_modules', lambda: '/tools/node_modules')
+@patch('studio.lifecycle.toolchains.prettier_plugins', lambda modules: ['--plugin', f'{modules}/astro.js'])
 class LifecycleTests(unittest.TestCase):
     def test_validation_build_does_not_require_a_signing_credential(self):
         command = native_command({'kind': 'macos', 'project': 'App.xcodeproj', 'scheme': 'App', 'build': {'configuration': 'Release'}}, 'build')
@@ -96,6 +97,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(web[0][:5], ['env', 'NODE_PATH=/tools/node_modules', '/tools/eslint', '--config',
                                           f'/standard/eslint.{kind}.next.config.mjs'])
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
+            self.assertEqual(web[1][web[1].index('--plugin') + 1], '/tools/node_modules/astro.js')
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
 
     def test_lint_skips_generated_directories_at_any_depth(self):

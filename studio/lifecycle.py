@@ -157,7 +157,8 @@ def _web_lint(skip, component):
               '--config', eslint_config(component['kind'], component.get('frameworks', ()))]
     return [[*eslint, '--no-warn-ignored',
              *(argument for pattern in skip for argument in ('--ignore-pattern', pattern)), '.'],
-            [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
+            [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'),
+             *toolchains.prettier_plugins(toolchains.node_modules()), '--ignore-unknown', '.',
              *(f'!{pattern}' for pattern in skip)]]
 
 

@@ -113,7 +113,7 @@ The shared rules leave out any rewrite that can turn valid code into code that d
 
 ## Formatting, hooks and commits
 
-`./run format` formats a product with one formatter per language: Prettier for JavaScript, TypeScript, JSON, CSS, HTML, Markdown and YAML, SwiftFormat for Swift, ktlint for Kotlin and Ruff for Python. It reads every formatter version and download digest from `studio/toolchains.json` and every style rule from `studio/lint/`. It formats in a private copy of the files, so no configuration a product carries can reach a formatter. Lock files, generated sources and anything `.gitattributes` marks `-format`, `linguist-generated` or `linguist-vendored` stay as they are.
+`./run format` formats a product with one formatter per language: Prettier for JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML and Astro components (with the pinned `prettier-plugin-astro`), SwiftFormat for Swift, ktlint for Kotlin and Ruff for Python. It reads every formatter version and download digest from `studio/toolchains.json` and every style rule from `studio/lint/`. It formats in a private copy of the files, so no configuration a product carries can reach a formatter. Lock files, generated sources and anything `.gitattributes` marks `-format`, `linguist-generated` or `linguist-vendored` stay as they are.
 
 | Command | What it does |
 | --- | --- |
