@@ -32,7 +32,7 @@ class EngineVerificationTests(unittest.TestCase):
         pattern = re.search(r"NATIVE: '([^']+)'", (ROOT / '.github/workflows/ci.yml').read_text()).group(1)
         for path in ('Package.swift', 'Package.resolved', 'Sources/DirectDistribution/DirectUpdater.swift',
                      'tests/DistributionTests/DistributionTests.swift', 'studio/macos.py', 'studio/tools.py',
-                     'tests/test_native_sparkle.py'):
+                     'tests/test_native_sparkle.py', 'studio/toolchains.json'):
             self.assertRegex(path, pattern)
         for path in ('studio/ci.py', 'docs/standard.md', '.github/workflows/product.yml'):
             self.assertNotRegex(path, pattern)
