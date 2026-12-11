@@ -111,6 +111,25 @@ class AcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'distribution'):
             config_for(self.root, '  - id: tooling\n    kind: scripts\n    path: scripts\n    distribution: npm\n')
 
+    def test_repository_scripts_lint_shell_and_python_and_run_python_tests(self):
+        import sys
+        config = config_for(self.root, '  - id: tooling\n    kind: scripts\n    path: scripts\n')
+        scripts = self.root / 'scripts'
+        (scripts / 'tests').mkdir(parents=True)
+        (scripts / 'vm.sh').write_text('#!/bin/sh\n')
+        (scripts / 'route.py').write_text('')
+        (scripts / 'tests/test_route.py').write_text('')
+        (scripts / 'capture_test.py').write_text('')
+        commands = check_commands(config.components[0], scripts)
+        self.assertIn(['/tools/shellcheck', '--rcfile', '/standard/shellcheckrc', '--', 'vm.sh'], commands)
+        self.assertIn(['/tools/ruff', 'check', '--config', '/standard/ruff.toml', '--', 'capture_test.py', 'route.py',
+                       'tests/test_route.py'], commands)
+        self.assertIn([sys.executable, '-m', 'unittest', 'capture_test.py', 'tests/test_route.py'], commands)
+
+    def test_repository_scripts_install_the_tools_their_checks_run(self):
+        from studio import toolchains
+        self.assertTrue({'shellcheck', 'ruff'} <= toolchains.required_tools({'scripts'}))
+
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from . import toolchains, workers
 from .config import IMAGE_PINS, ConfigError, channels
@@ -214,6 +215,16 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         tests = toolchains.sources(base, ('.test.mjs', '.test.js', '.test.cjs'), generated)
         if tests:
             commands.append(['node', '--test', *tests])
+        shell = toolchains.sources(base, '.sh', generated)
+        if shell:
+            commands.append([tool_path('shellcheck'), '--rcfile', lint_config('shellcheckrc'), '--', *shell])
+        python = toolchains.sources(base, '.py', generated)
+        if python:
+            commands.append([tool_path('ruff'), 'check', '--config', lint_config('ruff.toml'), '--', *python])
+            # The engine's own Python is the pinned one, so tests run on exactly that version.
+            python_tests = [path for path in python if Path(path).name.startswith('test_') or path.endswith('_test.py')]
+            if python_tests:
+                commands.append([sys.executable, '-m', 'unittest', *python_tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind == 'dotnet':
         # dotnet format reads the .editorconfig beside the project and has no option to name a shared one.

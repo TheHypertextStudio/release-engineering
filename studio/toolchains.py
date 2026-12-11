@@ -445,6 +445,8 @@ def required_tools(kinds):
         tools |= {'java', 'ktlint', 'detekt', 'android-sdk'}
     if kinds & WEB:
         tools |= {'node', 'pnpm', 'node-tools'}
+    if 'scripts' in kinds:
+        tools |= {'shellcheck', 'ruff'}
     if 'flatpak' in kinds:
         tools |= {'shellcheck', 'rust'}
     if 'dotnet' in kinds:
@@ -460,7 +462,7 @@ def ensure(kinds):
     if 'xcode' in tools:
         selected['DEVELOPER_DIR'] = str(_select_xcode())
         os.environ['DEVELOPER_DIR'] = selected['DEVELOPER_DIR']
-    for name in ('swiftformat', 'swiftlint', 'ktlint', 'detekt', 'shellcheck'):
+    for name in ('swiftformat', 'swiftlint', 'ktlint', 'detekt', 'shellcheck', 'ruff'):
         if name in tools:
             selected[name] = str(_install_binary(name))
     if 'rust' in tools:
