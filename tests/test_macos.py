@@ -29,8 +29,13 @@ class NativeRunner:
     def __init__(self, root, config, *, accepted=True):
         self.root, self.config, self.calls, self.accepted = root, config, [], accepted
 
+    def architectures(self, path):
+        return 'x86_64 arm64\n'
+
     def __call__(self, command, cwd, **kwargs):
         self.calls.append(command)
+        if command[:2] == ['lipo', '-archs']:
+            return self.architectures(command[2])
         if command[:2] == ['security', 'find-identity']:
             return self.config['release']['macos']['developer_id']
         if 'archive' in command and command[0] == 'xcodebuild':
@@ -96,12 +101,13 @@ class MacOSTests(unittest.TestCase):
     def test_direct_profiles_select_native_targets_and_export_bindings(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); config,component=fixture(root)
-            component['direct_provisioning_profiles']={'dev.williecubed.app':{'specifier':'Studio App Direct','build_setting':'STUDIO_APP_PROFILE'},'dev.williecubed.app.widget':{'specifier':'Studio Widget Direct','build_setting':'STUDIO_WIDGET_PROFILE'}}
+            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct','dev.williecubed.app.widget':'Studio Widget Direct'}
             runner=NativeRunner(root,config)
             macos.archive(config,component,root/'archive','1.2.3',42,runner=runner)
             command=next(c for c in runner.calls if 'archive' in c)
-            self.assertIn('STUDIO_APP_PROFILE=Studio App Direct',command)
-            self.assertIn('STUDIO_WIDGET_PROFILE=Studio Widget Direct',command)
+            # The engine names each build setting from its bundle, so no product picks one.
+            self.assertIn('STUDIO_PROFILE_DEV_WILLIECUBED_APP=Studio App Direct',command)
+            self.assertIn('STUDIO_PROFILE_DEV_WILLIECUBED_APP_WIDGET=Studio Widget Direct',command)
             options=plistlib.loads((root/'archive/ExportOptions.plist').read_bytes())
             self.assertEqual(options['provisioningProfiles'],{'dev.williecubed.app':'Studio App Direct','dev.williecubed.app.widget':'Studio Widget Direct'})
 
@@ -112,7 +118,7 @@ class MacOSTests(unittest.TestCase):
             (app/'Contents/MacOS/App').write_bytes(b'\xcf\xfa\xed\xfebinary')
             (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'dev.williecubed.app'}))
             (app/'Contents/embedded.provisionprofile').write_bytes(b'profile')
-            component['direct_provisioning_profiles']={'dev.williecubed.app':{'specifier':'Studio App Direct','build_setting':'STUDIO_APP_PROFILE'}}
+            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct'}
             resolved={'com.apple.security.get-task-allow':False,'com.apple.application-identifier':'TEAM.dev.williecubed.app','com.apple.developer.team-identifier':'TEAM'}
             current=dict(resolved); captured=[]
             def runner(command,cwd):
@@ -134,7 +140,7 @@ class MacOSTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); config,component=fixture(root); app=root/'App.app'; (app/'Contents').mkdir(parents=True)
             (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'dev.williecubed.app'}))
-            component['direct_provisioning_profiles']={'dev.williecubed.app':{'specifier':'Studio App Direct','build_setting':'STUDIO_APP_PROFILE'}}
+            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct'}
             calls=[]
             def runner(command,cwd):
                 calls.append(command)
@@ -193,11 +199,33 @@ class MacOSTests(unittest.TestCase):
                 with self.assertRaisesRegex(macos.MacOSError,'declared entitlements'):
                     macos.prepare(config,component,root/'out','1.2.3',42,runner=WrongEntitlements(root,config))
 
-    def test_export_architectures_must_match_product_facts(self):
+    def test_profile_build_setting_derives_from_the_bundle(self):
+        self.assertEqual(macos.profile_setting('studio.hypertext.apps.curfew'), 'STUDIO_PROFILE_STUDIO_HYPERTEXT_APPS_CURFEW')
+        self.assertEqual(macos.profile_setting('dev.williecubed.agent-guard'), 'STUDIO_PROFILE_DEV_WILLIECUBED_AGENT_GUARD')
+
+    def test_every_release_archive_is_universal(self):
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            config,component=fixture(root)
-            component['architectures']=['arm64','x86_64']
-            with patch.dict(os.environ, {'SPARKLE_PRIVATE_KEY':KEY}):
-                with self.assertRaisesRegex(macos.MacOSError,'architectures'):
-                    macos.prepare(config,component,root/'out','1.2.3',42,runner=NativeRunner(root,config))
+            root=Path(directory); config,component=fixture(root)
+            runner=NativeRunner(root,config)
+            macos.archive(config,component,root/'archive','1.2.3',42,runner=runner)
+            command=next(c for c in runner.calls if c[0]=='xcodebuild' and 'archive' in c)
+            self.assertIn('ARCHS=arm64 x86_64',command)
+            self.assertIn('ONLY_ACTIVE_ARCH=NO',command)
+
+    def test_every_executable_in_the_app_needs_both_slices(self):
+        class ThinHelper(NativeRunner):
+            def __call__(self, command, cwd, **kwargs):
+                result = super().__call__(command, cwd, **kwargs)
+                if '-exportArchive' in command:
+                    tool = Path(command[command.index('-exportPath') + 1]) / 'App.app/Contents/Resources/app-ctl'
+                    tool.parent.mkdir(parents=True)
+                    tool.write_bytes(b'\xcf\xfa\xed\xfe' + b'tool')
+                return result
+
+            def architectures(self, path):
+                return 'arm64\n' if path.endswith('app-ctl') else 'x86_64 arm64\n'
+
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); config,component=fixture(root)
+            with self.assertRaisesRegex(macos.MacOSError,'universal.*Contents/Resources/app-ctl'):
+                macos.archive(config,component,root/'archive','1.2.3',42,runner=ThinHelper(root,config))

@@ -43,6 +43,8 @@ RETIRED = {
     'legacy_files': 'legacy_files exceptions no longer exist; delete the legacy implementation',
     'channels': 'release channels moved to each component distribution',
     'dev': 'development commands are derived from the component kind; remove dev',
+    'architectures': 'every macOS release is universal (arm64 and x86_64); remove architectures',
+    'build_setting': 'the engine passes each direct profile as STUDIO_PROFILE_<BUNDLE>; declare only the profile name',
 }
 EXECUTABLE = {'argv', 'command', 'commands', 'script', 'scripts', 'run', 'shell', 'exec', 'tasks', 'hook', 'hooks',
               'release_hooks', 'pre_release', 'post_release'}
@@ -161,6 +163,11 @@ def _component(root, component):
     for key in ('test_plan', 'bundle_id', 'store_scheme', 'app_store_id'):
         if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
             raise ConfigError(f'{identifier}.{key} must be a value')
+    for key in ('direct_provisioning_profiles', 'store_provisioning_profiles'):
+        profiles = component.get(key, {})
+        if not isinstance(profiles, dict) or any(not isinstance(bundle, str) or not isinstance(name, str) or not name for bundle, name in profiles.items()):
+            raise ConfigError(f'{identifier}.{key} must map each bundle identifier to its profile name; '
+                              'the engine passes direct profiles as STUDIO_PROFILE_<BUNDLE>')
     if kind == 'gradle' and distribution == 'play':
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier} requires the Android application_id it publishes')

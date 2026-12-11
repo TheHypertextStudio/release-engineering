@@ -10,8 +10,8 @@ from studio.diagnostics import migrate_sparkle, report
 class CredentialReportTests(unittest.TestCase):
     def test_report_checks_declared_secret_manager_bindings_without_writing_values(self):
         config=Config(Path('.'),{'release':{'credential_bindings':{
-            'APPLE_CERTIFICATE_BASE64':'projects/studio/secrets/certificate/versions/latest',
-            'APPLE_PROVISIONING_PROFILES_BASE64':'projects/studio/secrets/profiles/versions/latest',
+            'APPLE_CERTIFICATE':'projects/studio/secrets/certificate/versions/latest',
+            'APPLE_PROVISIONING_PROFILES':'projects/studio/secrets/profiles/versions/latest',
         }}})
         def read_secret(argv,**kwargs):
             name=argv[argv.index('--secret')+1]
@@ -19,9 +19,9 @@ class CredentialReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{},clear=True), patch('studio.diagnostics.subprocess.run',side_effect=read_secret):
             path=Path(directory)/'prerequisites.json'
             data=report(path,config)
-            self.assertTrue(data['credentials']['APPLE_CERTIFICATE_BASE64'])
-            self.assertTrue(data['credentials']['APPLE_PROVISIONING_PROFILES_BASE64'])
-            self.assertEqual(data['sources']['APPLE_CERTIFICATE_BASE64'],'secret-manager')
+            self.assertTrue(data['credentials']['APPLE_CERTIFICATE'])
+            self.assertTrue(data['credentials']['APPLE_PROVISIONING_PROFILES'])
+            self.assertEqual(data['sources']['APPLE_CERTIFICATE'],'secret-manager')
             self.assertNotIn('private-certificate',path.read_text())
             self.assertNotIn('profile-bytes',path.read_text())
 

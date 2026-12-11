@@ -45,6 +45,10 @@ These parts are implemented and covered by this repository's tests:
 - Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
   environment instead of per-product workflow revisions.
 - `release.yml` moves `v1` after CI passes on `main`. The pin updater is gone.
+- Mac release archives are always universal and every Mach-O file in the app
+  is checked for both slices. Direct profiles use the engine-named
+  `STUDIO_PROFILE_<BUNDLE>` setting, and the pipeline reads one documented set
+  of secret names.
 - Lint and format checks skip generated trees at any depth, and the plan's
   Node and Java lane flags reach the candidate and promote jobs intact.
 - `./run format`, the commit policy and the Git hooks live here. Formatter

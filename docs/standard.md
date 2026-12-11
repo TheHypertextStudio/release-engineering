@@ -117,6 +117,23 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 
 A Mac app that cannot live in the App Sandbox, such as Curfew with its privileged helper, declares `distribution: direct`. Nothing else about its pipeline differs.
 
+## Credentials
+
+The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in `studio/credentials.py`. Each is a repository or environment secret with exactly this name, or a `release.credential_bindings` entry that names a Secret Manager version. The pipeline masks every value and never prints it. Cloud access uses workload identity through the `STUDIO_STAGING_*` and `STUDIO_PRODUCTION_*` variables.
+
+| Secret | Holds |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Base64 Developer ID or Apple Distribution `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Its import password |
+| `APPLE_PROVISIONING_PROFILES` | JSON list of base64 provisioning profiles |
+| `APPLE_API_PRIVATE_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect API key for notarization and the store |
+| `SPARKLE_PRIVATE_KEY` | Sparkle Ed25519 private key |
+| `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD` | Play upload key |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Workers deployment |
+| `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
+
+A Mac target never names its own provisioning setting. Its Release configuration sets `PROVISIONING_PROFILE_SPECIFIER` to `$(STUDIO_PROFILE_<BUNDLE>)`, where `<BUNDLE>` is the bundle identifier in upper case with every other character replaced by `_`. The component lists `direct_provisioning_profiles` as bundle identifier to profile name, and the engine passes each name in that setting. The conformance gate rejects any other variable. Every macOS release archive is universal, and the candidate fails if any Mach-O file in the app, including helpers and bundled command-line tools, lacks an `arm64` or `x86_64` slice.
+
 ## Monitoring
 
 The health lane runs on a schedule for every product that declares a `health_url`. It probes each production deployment over HTTPS and keeps one open issue per failing component in the product repository. It closes that issue when the probe recovers. Every product uses the same probe and the same alert route.
