@@ -57,6 +57,22 @@ class ProductPipelineTests(unittest.TestCase):
                 continue
             self.assertIn('plan', needs(job), name)
 
+    def test_conformance_job_checks_formatting_and_commits_of_the_change(self):
+        plan = self.jobs['plan']
+        self.assertEqual(plan['runs-on'], 'ubuntu-latest')
+        self.assertIn('timeout-minutes', plan)
+        product = next(step for step in plan['steps'] if step.get('with', {}).get('path') == 'product')
+        # The commit range needs the base commit, which a shallow checkout lacks.
+        self.assertEqual(product['with']['fetch-depth'], '0')
+        changed = "github.event_name == 'pull_request' || github.event_name == 'push'"
+        formatting = next(step for step in plan['steps'] if 'format --check' in step.get('run', ''))
+        policy = next(step for step in plan['steps'] if ' commits' in step.get('run', ''))
+        for step in (formatting, policy):
+            self.assertEqual(step['if'], changed)
+            self.assertEqual(step['working-directory'], 'product')
+        runs = [step.get('run', '') for step in plan['steps']]
+        self.assertLess(runs.index(formatting['run']), next(i for i, run in enumerate(runs) if 'studio.plan' in run))
+
     def test_every_job_has_a_timeout_and_hosted_runner(self):
         for name, job in self.jobs.items():
             self.assertIn('timeout-minutes', job, name)

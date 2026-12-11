@@ -19,6 +19,10 @@ def parser():
         command = commands.add_parser(name)
         command.add_argument('--component')
     commands.add_parser('conform', help='Run the conformance gate alone')
+    # These pass their own arguments through; each module documents its usage.
+    commands.add_parser('format', help='Format files with the standard formatters', add_help=False)
+    commands.add_parser('commits', help='Check a range of commits against the commit policy', add_help=False)
+    commands.add_parser('hook', help='Run one standard Git hook (installed by setup)', add_help=False)
     commands.add_parser('health', help='Probe production and keep one issue per failing component')
     provision = commands.add_parser('provision')
     provision.add_argument('mode', choices=('plan', 'apply'))
@@ -31,11 +35,28 @@ def parser():
     return result
 
 
+PASSTHROUGH = {'format', 'commits', 'hook'}
+
+
 def main(argv=None):
-    arguments = parser().parse_args(argv)
+    arguments, extra = parser().parse_known_args(argv)
+    if extra and arguments.command not in PASSTHROUGH:
+        parser().error('unrecognized arguments: ' + ' '.join(extra))
     try:
         root = arguments.root.resolve()
-        config = load_config(arguments.config if arguments.config.is_absolute() else root / arguments.config)
+        path = arguments.config if arguments.config.is_absolute() else root / arguments.config
+        if arguments.command == 'format':
+            from .formatting import main as format_main
+            return format_main(extra, root=root)
+        if arguments.command == 'hook':
+            from .hooks import run as hook
+            if not extra:
+                raise ValueError('Name the hook to run')
+            return hook(root, extra[0], extra[1:], lambda: load_config(path))
+        config = load_config(path)
+        if arguments.command == 'commits':
+            from .commits import main as commits_main
+            return commits_main(config, extra)
         if arguments.command == 'release':
             if __import__('re').fullmatch(r'[1-9][0-9]*-[1-9][0-9]*',arguments.candidate):
                 from .ci import download

@@ -1,0 +1,6 @@
+# The Studio Ruff standard, applied by ./run format to every Python file.
+line-length = 88
+
+[format]
+quote-style = "double"
+indent-style = "space"

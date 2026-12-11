@@ -164,6 +164,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         raise ConfigError(f'Unknown component: {selected_component}')
     results = []
     if action == 'setup':
+        from . import hooks
+        hooks.install(config.root)
         toolchains.ensure({item['kind'] for item in selected})
         if any(item['kind'] == 'macos' for item in selected) and 'direct' in channels(config):
             from .tools import prepare_sparkle

@@ -16,9 +16,14 @@ FORBIDDEN = [re.compile(pattern) for pattern in (
     r'\.swiftlint(?:-[\w-]+)?\.ya?ml', r'\.swiftformat',
     r'\.eslintrc(?:\.\w+)?', r'eslint\.config\.\w+',
     r'\.prettierrc(?:\.\w+)?', r'prettier\.config\.\w+', r'\.prettierignore',
+    r'\.?ruff\.toml',
     r'studio\.lock\.json',
 )]
 POLICY = re.compile(r'\bcodesign\b|\bnotarytool\b|\bstapler\b|\bgenerate_appcast\b|\bsign_update\b|\bappStoreVersionReleaseRequests\b|\bhdiutil\s+create\b|\bproductbuild\b|\baltool\b.*--upload|\bgcloud\s+run\s+(?:deploy|services\s+update-traffic)\b|\bwrangler\s+(?:deploy|publish|pages\s+deploy)\b|\bcf\s+deploy\b|\bvercel\s+deploy\b|\bpublishReleaseBundle\b|\bpromoteReleaseArtifact\b')
+# Copies of standard code that product-standards once installed into products.
+# ./run now formats, installs the Git hooks and checks commits itself.
+VENDORED = re.compile(r'(?:\.hypertext|\.githooks)/.+|scripts/hypertext\.py'
+                      r'|core/(?:format|git_policy|git_setup|gate|setup_files|runner|formatting)\.py')
 SKIPPED = {'node_modules', '.git', 'build', '.build', 'DerivedData', 'dist', '.gradle', '.turbo', '.wrangler'}
 
 
@@ -102,6 +107,8 @@ def check(config):
         path = root / name
         if not path.is_file() or SKIPPED & set(Path(name).parts):
             continue
+        if VENDORED.fullmatch(name):
+            raise ValueError(f'{name} is vendored standard code; delete it, because ./run formats, installs hooks and checks commits')
         if _forbidden(name):
             raise ValueError(f'{name} is forbidden: the standard owns toolchain pins and lint configuration')
         if path.name == 'package.json':
