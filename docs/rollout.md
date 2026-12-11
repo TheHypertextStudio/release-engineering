@@ -47,11 +47,20 @@ These parts are implemented and covered by this repository's tests:
 - `release.yml` moves `v1` after CI passes on `main`. The pin updater is gone.
 - Lint and format checks skip generated trees at any depth, and the plan's
   Node and Java lane flags reach the candidate and promote jobs intact.
+- `./run format`, the commit policy and the Git hooks live here. Formatter
+  versions and digests come from `studio/toolchains.json`, style from
+  `studio/lint/`, and commit scopes from `commit_scopes` in `studio.yaml`. The
+  conformance job checks formatting and commits on every pull request and push,
+  and the gate rejects the `.hypertext/`, `.githooks/` and
+  `scripts/hypertext.py` copies that `product-standards` used to install. This
+  repository dropped its own `.hypertext/` copy at the same time.
 
 ### Acceptance
 
 No product has adopted the standard yet, and `v1` does not exist until the
-first release run. Each product needs its own acceptance: conformance passing
+first release run. Each migrating product must also delete its copied
+`.hypertext/` and `.githooks/` files, move its scope registry into
+`commit_scopes`, copy the new `run` and rerun `./run setup` to replace its hooks. Each product needs its own acceptance: conformance passing
 on its repository, a candidate built by the shared pipeline, and, for shipping
 channels, a promotion with real credentials. The Play, Maven and emulator paths
 have only unit tests, and no product has exercised them with real credentials.

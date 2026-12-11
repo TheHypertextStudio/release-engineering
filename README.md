@@ -77,7 +77,7 @@ terraform -chdir=infra/modules/product validate
 .venv/bin/python scripts/build-release.py
 ```
 
-The CLI requires Python 3.11 or newer. The release zip application includes the
+The `run` launcher requires the Python minor version that `studio/toolchains.json` pins. The release zip application includes the
 pure Python YAML reader. It does not depend on a globally installed Python
 package. Shared native tools also verify their published checksums.
 
@@ -89,19 +89,13 @@ It mints an audience-bound Google ID token for each repository's dedicated cache
 untrusted refs local-only, and preserves client artifact signatures. This small composite action
 is independent of candidate/promotion workflows and never deploys a website.
 
-## Local commit formatting
+## Formatting, Git hooks and the commit policy
 
-Maintainers prepare the pinned formatting tools and local Git hooks from this
-repository's root. Contributors need neither; their pull request checks decide
-formatting. [The development guide](docs/DEVELOPMENT.md) describes both paths.
-
-```sh
-python3 scripts/setup.py
-```
-
-Repeat this command after updating formatter pins or creating a checkout. Commits
-format staged source and configuration while retaining unstaged edits. Setup
-prepares dependencies; committing never downloads tools or starts build services.
+Every product formats with `./run format`, gets its Git hooks from `./run setup`
+and checks its commits with `./run commits`. This repository owns all three and
+the formatter pins they use. [The standard](docs/standard.md#formatting-hooks-and-commits)
+describes the rules. To work on this repository itself, follow
+[the development guide](docs/DEVELOPMENT.md).
 
 ## License
 

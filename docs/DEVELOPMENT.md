@@ -20,18 +20,9 @@ swift test --jobs 2
 ```
 
 `scripts/setup.py` creates `.venv`, installs the Python package into it and
-resolves the Swift package dependencies that the native Sparkle test reads. It
-skips the maintainers' commit hooks and formatters and prints each step it
-skipped. The pull request checks decide formatting and commit messages for
-outside contributions.
-
-## Maintainers
-
-Setup decides by the effective Git committer email. A maintainer runs
-`git config --local user.email YOU@hypertext.studio` and then
-`python3 scripts/setup.py` again. Setup then also installs the commit hooks and
-the pinned formatters, which download `@thehypertextstudio/format-config` from
-GitHub Packages with the maintainer's GitHub sign-in.
+resolves the Swift package dependencies that the native Sparkle test reads.
+Setup is the same for maintainers and outside contributors, and it needs no
+account or package token. The pull request checks decide everything else.
 
 ## Changing the product standard
 
@@ -41,7 +32,10 @@ every product on its next run after `v1` moves. These files own each part:
 | Path | Owns |
 | --- | --- |
 | `studio/toolchains.json` | Every tool version for every product and for this repository's CI |
-| `studio/lint/` | The shared SwiftLint, SwiftFormat, ktlint, ESLint and Prettier rules |
+| `studio/lint/` | The shared SwiftLint, SwiftFormat, ktlint, ESLint, Prettier and Ruff rules |
+| `studio/formatting.py` | `./run format`, which every product's pre-commit hook and conformance job runs |
+| `studio/commits.py` | The commit policy and the `commit_scopes` registry facts |
+| `studio/hooks.py` | The Git hooks `./run setup` installs |
 | `studio/config.py` | The closed `studio.yaml` schema |
 | `studio/lifecycle.py` | The checks each component kind runs |
 | `studio/conformance.py` | The gate that rejects anything a product may not contain |
