@@ -65,6 +65,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
+| .NET | .NET SDK 10, installed by `actions/setup-dotnet` at the pinned version |
 | Linux desktop | GNOME runtime 51 on Freedesktop SDK 26.08, Rust 1.99.1 through rustup, ShellCheck |
 | Tooling | Python 3.14, Ruff |
 
@@ -90,6 +91,7 @@ The component kind decides the checks. No product lists commands.
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 | `flatpak` | ShellCheck on every `.sh`, then inside the Flatpak SDK: `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test` under Xvfb, `cargo doc` with warnings denied and `blueprint-compiler format` on every `.blp`. `./run build` runs `flatpak-builder` on the manifest with its tests, validates every exported desktop file and AppStream metainfo, and writes a `.flatpak` bundle. |
 | `homebrew-tap` | `brew style` on every cask in `Casks/`, then `brew ruby` on every `*_test.rb`. Every cask must pin an exact `version` and `sha256`. |
+| `dotnet` | `dotnet format --verify-no-changes`, then `dotnet test` in Release with warnings as errors. `./run setup` runs `dotnet restore`, and `./run build` runs `dotnet build` in Release with warnings as errors. |
 
 The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
 
@@ -129,6 +131,10 @@ The shared lint and format configurations live in `studio/lint/`, and each lane 
 The shared ESLint configuration needs no product configuration. It declares runtime globals by file: Node for `.mjs` and `.cjs` files, `scripts/`, `bin/`, config files and tests, the browser for `public/`, `static/`, `assets/`, `client/`, `browser/` and JSX files, and the Workers runtime for `worker/` and `workers/` and for every file of a `cloudflare-worker` component. TypeScript files rely on the compiler for undefined names. An unused variable, argument, caught error or array element is allowed when its name starts with `_`, and so is a property dropped by destructuring into a rest object. A web component that lists `frameworks` in `studio.yaml` also gets those rule sets. `react` adds `@eslint-react` and JSX accessibility rules, `next` adds those plus the Next.js and Core Web Vitals rules, and `astro` adds the Astro and Astro accessibility rules. Every plugin version is pinned in `studio/toolchains.json`.
 
 The shared rules leave out any rewrite that can turn valid code into code that does not compile or warns. SwiftFormat skips `trailingClosures`, which cannot tell when a trailing closure would match a different parameter, and `conditionalAssignment`, which leaves a `var` that is never mutated. SwiftLint skips `redundant_sendable`, whose correction deletes a `Sendable` that a conformance in another file needs. SwiftFormat 0.64.8 is the first release that parses a closure such as `{ (x: T) throws in #expect(throws:) ... }` and that does not nest one `#require` inside another.
+
+### .NET and Windows
+
+A `dotnet` component is a directory with one .NET solution or project, such as a Windows client or a decoder that proves a wire format on .NET. Its lane runs on `windows-latest`, where Actions installs the pinned SDK, and every lane step runs in Git Bash, so `./run` and the engine behave as they do on Linux and macOS. The launcher looks for `python3.14`, then `python3`, then `python`, because Windows names its Python `python`. A `global.json` may configure the test runner, but it may not pin another SDK. `dotnet format` reads the product's `.editorconfig`, because the tool cannot take a shared one by path. A .NET test is an MSTest, xUnit or NUnit project that `dotnet test` runs, so a console program that only checks a fixture becomes a test project.
 
 ### Flatpak apps
 

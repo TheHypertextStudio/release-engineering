@@ -12,7 +12,7 @@ fail() { printf '%s\n' "studio: $*" >&2; exit 1; }
 # too, so an older python3 earlier on PATH never runs them.
 want='3.14'
 python=''
-for candidate in "python$want" python3; do
+for candidate in "python$want" python3 python; do
     if "$candidate" -c 'import sys; sys.exit("%d.%d" % sys.version_info[:2] != sys.argv[1])' "$want" >/dev/null 2>&1; then
         python=$candidate
         break

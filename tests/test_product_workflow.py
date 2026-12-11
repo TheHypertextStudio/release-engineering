@@ -118,7 +118,14 @@ class ProductPipelineTests(unittest.TestCase):
         # runner, so a kind that needs another architecture never edits this workflow.
         self.assertEqual(lane['runs-on'], '${{ matrix.apple && needs.plan.outputs.xcode_runner || matrix.runner }}')
         from studio import plan
-        self.assertEqual({plan.LINUX, *plan.FLATPAK_ARCHITECTURES.values()}, {'ubuntu-latest', 'ubuntu-24.04-arm'})
+        self.assertEqual({plan.LINUX, plan.WINDOWS, *plan.FLATPAK_ARCHITECTURES.values()},
+                         {'ubuntu-latest', 'ubuntu-24.04-arm', 'windows-latest'})
+        # Windows lanes run ./run and the engine steps through Git Bash.
+        self.assertEqual(lane['defaults']['run']['shell'], 'bash')
+        dotnet = next(step for step in lane['steps'] if 'actions/setup-dotnet@' in step.get('uses', ''))
+        self.assertEqual(dotnet['if'], 'matrix.dotnet')
+        self.assertEqual(dotnet['with']['dotnet-version'], '${{ needs.plan.outputs.dotnet }}')
+        self.assertEqual(self.jobs['plan']['outputs']['dotnet'], '${{ steps.toolchain.outputs.dotnet }}')
         steps = lane['steps']
         node = next(step for step in steps if 'actions/setup-node@' in step.get('uses', ''))
         self.assertEqual(node['with']['node-version'], '${{ needs.plan.outputs.node }}')

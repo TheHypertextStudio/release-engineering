@@ -87,6 +87,16 @@ def _gradle_wrapper(path, name):
         raise ValueError(f'{name} must use the standard Gradle {gradle}')
 
 
+def _global_json(path, name):
+    try:
+        sdk = json.loads(path.read_text()).get('sdk', {})
+    except (OSError, ValueError, AttributeError):
+        return
+    expected = toolchains.load()['dotnet']
+    if isinstance(sdk, dict) and 'version' in sdk and sdk['version'] != expected:
+        raise ValueError(f'{name} pins the .NET SDK {sdk["version"]}; the standard is {expected}')
+
+
 def _version_catalog(path, name):
     pins = toolchains.load()
     expected = {'kotlin': pins['kotlin'], 'agp': pins['android_gradle_plugin'], 'android-gradle-plugin': pins['android_gradle_plugin']}
@@ -140,6 +150,8 @@ def check(config):
             _package_manifest(path, name, path.resolve() in web_roots)
         elif path.name == 'gradle-wrapper.properties':
             _gradle_wrapper(path, name)
+        elif path.name == 'global.json':
+            _global_json(path, name)
         elif path.name == 'libs.versions.toml':
             _version_catalog(path, name)
         elif path.name == 'project.pbxproj':
