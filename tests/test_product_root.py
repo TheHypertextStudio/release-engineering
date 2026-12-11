@@ -14,7 +14,6 @@ class ProductRootTests(unittest.TestCase):
             for root in (checkout, checkout / 'landing'):
                 root.mkdir(exist_ok=True)
                 (root / 'studio.yaml').write_text('product: test\n')
-                (root / 'studio.lock.json').write_text('{}\n')
             self.assertEqual(resolve_product_root(checkout, 'landing'), checkout / 'landing')
             self.assertEqual(resolve_product_root(checkout), checkout)
 
@@ -29,20 +28,20 @@ class ProductRootTests(unittest.TestCase):
             actual = checkout / 'actual'
             actual.mkdir()
             (actual / 'studio.yaml').write_text('product: test\n')
-            (actual / 'studio.lock.json').write_text('{}\n')
             (checkout / 'link').symlink_to(actual, target_is_directory=True)
             with self.assertRaises(CandidateError):
                 resolve_product_root(checkout, 'link')
             (checkout / 'product').mkdir()
             (checkout / 'product' / 'studio.yaml').symlink_to(actual / 'studio.yaml')
-            (checkout / 'product' / 'studio.lock.json').write_text('{}\n')
             with self.assertRaises(CandidateError):
                 resolve_product_root(checkout, 'product')
 
-    def test_requires_both_regular_product_manifests(self):
+    def test_requires_a_regular_declaration_and_no_tooling_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(CandidateError):
                 resolve_product_root(temporary)
+            (Path(temporary) / 'studio.yaml').write_text('product: test\n')
+            self.assertEqual(resolve_product_root(temporary), Path(temporary).absolute())
 
     def test_repository_identity_is_relative_to_the_checkout_root(self):
         with tempfile.TemporaryDirectory() as temporary:

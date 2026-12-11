@@ -18,6 +18,7 @@ class ReconciliationTests(unittest.TestCase):
             with patch('studio.ci.api',return_value=[release]),patch('studio.ci._restore_asset',side_effect=restore),patch('studio.ci.download',return_value=candidate),patch('studio.ci.execute') as dispatch:
                 ci.reconcile(configuration)
                 command=dispatch.call_args.args[0]
-                self.assertIn('release_action=reconcile-one',command)
-                self.assertIn('manifest_sha256='+'a'*64,command)
-                self.assertIn('candidate_id=12-1',command)
+                self.assertEqual(command[:4],['gh','workflow','run','studio.yml'])
+                self.assertIn('action=reconcile-one',command)
+                self.assertIn('evidence={"manifest_sha256": "'+'a'*64+'"}',command)
+                self.assertIn('promote=12-1',command)

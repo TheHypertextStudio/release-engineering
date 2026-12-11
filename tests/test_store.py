@@ -44,7 +44,7 @@ class StoreTests(unittest.TestCase):
             with self.assertRaisesRegex(store.StoreError, 'direct-only'):
                 store.preflight(config, component)
             config.data['product'] = 'app'
-            config.data['release']['channels'] = ['app-store']
+            component['distribution'] = 'app-store'
             component['macos']['store_entitlements'] = 'app.entitlements'
             with self.assertRaisesRegex(store.StoreError, 'app-sandbox'):
                 store.preflight(config, component)
@@ -54,7 +54,7 @@ class StoreTests(unittest.TestCase):
             root = Path(directory)
             config, component = fixture(root)
             config.data.update(repository='studio/app', owner_repository='studio/app')
-            config.data['release']['channels'] = ['app-store']
+            component['distribution'] = 'app-store'
             config.data['release']['macos']['store'] = {'app_id':'123'}
             artifact = candidate(root)
             with self.assertRaisesRegex(store.StoreError, 'authorized'):
@@ -69,7 +69,7 @@ class StoreTests(unittest.TestCase):
             root = Path(directory)
             config, component = fixture(root)
             config.data.update(repository='studio/app', owner_repository='studio/app')
-            config.data['release']['channels'] = ['app-store']
+            component['distribution'] = 'app-store'
             config.data['release']['macos']['store'] = {'app_id':'123'}
             artifact = candidate(root)
             apple = AppleAPI()
@@ -93,7 +93,7 @@ class StoreTests(unittest.TestCase):
             root = Path(directory)
             config, component = fixture(root)
             config.data.update(repository='studio/app', owner_repository='studio/app')
-            config.data['release']['channels'] = ['app-store']
+            component['distribution'] = 'app-store'
             config.data['release']['macos']['store'] = {'app_id':'123'}
             artifact = candidate(root)
             api = PendingAPI()
@@ -149,7 +149,7 @@ class StoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             config,component=fixture(root)
-            config.data['release']['channels']=['app-store']
+            component['distribution']='app-store'
             config.data['release']['macos']['store']={'app_id':'123','application_identity':'Apple Distribution: Studio (TEAM)','installer_identity':'3rd Party Mac Developer Installer: Studio (TEAM)'}
             (root/'store.entitlements').write_bytes(plistlib.dumps({'com.apple.security.app-sandbox':True}))
             component['macos'].update(store_entitlements='store.entitlements',store_provisioning_profiles={'dev.williecubed.app':'profile'})
@@ -166,7 +166,7 @@ class StoreTests(unittest.TestCase):
             root=Path(directory)
             config,component=fixture(root)
             config.data.update(repository='studio/app',owner_repository='studio/app')
-            config.data['release']['channels']=['app-store']
+            component['distribution']='app-store'
             config.data['release']['macos']['store']={'app_id':'123'}
             artifact=candidate(root)
             api=AppleAPI(state='REJECTED')
@@ -179,7 +179,7 @@ class StoreTests(unittest.TestCase):
             root=Path(directory)
             config,component=fixture(root)
             config.data.update(repository='studio/app',owner_repository='studio/app')
-            config.data['release']['channels']=['app-store']
+            component['distribution']='app-store'
             config.data['release']['macos']['store']={'app_id':'123'}
             artifact=candidate(root)
             api=AppleAPI(state='PENDING_DEVELOPER_RELEASE')
@@ -192,7 +192,7 @@ class StoreTests(unittest.TestCase):
             root=Path(directory)
             config,component=fixture(root)
             config.data.update(repository='studio/app',owner_repository='studio/app')
-            config.data['release']['channels']=['app-store']
+            component['distribution']='app-store'
             config.data['release']['macos']['store']={'app_id':'123'}
             artifact=candidate(root)
             api=AppleAPI(state='PENDING_DEVELOPER_RELEASE')
@@ -211,7 +211,7 @@ class StoreTests(unittest.TestCase):
             root=Path(directory)
             config,component=fixture(root)
             config.data.update(repository='studio/app',owner_repository='studio/app')
-            config.data['release']['channels']=['app-store']
+            component['distribution']='app-store'
             config.data['release']['macos']['store']={'app_id':'123'}
             artifact=candidate(root)
             native=[]

@@ -147,7 +147,7 @@ def _sparkle(policy, root=None):
 def preflight(config, component, *, channel='direct', runner=None):
     runner = runner or execute
     policy, facts = _settings(config, component)
-    if channel != 'direct' or channel not in config['release'].get('channels', []):
+    if channel != 'direct' or component.get('distribution') != 'direct':
         raise MacOSError('Direct distribution channel is not authorized')
     _sparkle(policy, config.root)
     entitlements(config, facts['entitlements'])

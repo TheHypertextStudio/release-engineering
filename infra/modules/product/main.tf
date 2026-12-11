@@ -9,11 +9,13 @@ terraform {
 }
 
 locals {
-  phases = setunion(toset(["candidate", "promote"]), length(var.pin_update_credential_names) > 0 ? toset(["pins"]) : toset([]))
+  phases   = toset(["candidate", "promote"])
+  pipeline = "${var.tooling_repository}/.github/workflows/product.yml@refs/tags/${var.tooling_channel}"
+  # Every product runs the same shared pipeline, so the GitHub environment
+  # claim, not a workflow file name, separates staging from production.
   workflow_conditions = {
-    candidate = "(((assertion.event_name == 'push' || assertion.event_name == 'repository_dispatch') && assertion.job_workflow_ref == '${var.tooling_repository}/.github/workflows/candidate.yml@${var.tooling_revision}') || (assertion.event_name == 'workflow_dispatch' && assertion.job_workflow_ref == '${var.tooling_repository}/.github/workflows/diagnose.yml@${var.tooling_revision}'))"
-    promote   = "((assertion.event_name == 'workflow_dispatch' && assertion.job_workflow_ref == '${var.tooling_repository}/.github/workflows/promote.yml@${var.tooling_revision}') || ((assertion.event_name == 'schedule' || assertion.event_name == 'workflow_dispatch') && assertion.job_workflow_ref == '${var.tooling_repository}/.github/workflows/reconcile-store.yml@${var.tooling_revision}'))"
-    pins      = "(assertion.event_name == 'schedule' || assertion.event_name == 'workflow_dispatch') && assertion.job_workflow_ref == '${var.tooling_repository}/.github/workflows/update-pins.yml@${var.tooling_revision}'"
+    candidate = "assertion.job_workflow_ref == '${local.pipeline}' && assertion.environment == 'staging' && (assertion.event_name == 'push' || assertion.event_name == 'repository_dispatch' || assertion.event_name == 'workflow_dispatch')"
+    promote   = "assertion.job_workflow_ref == '${local.pipeline}' && assertion.environment == 'production' && assertion.event_name == 'workflow_dispatch'"
   }
 }
 
@@ -70,19 +72,11 @@ resource "google_secret_manager_secret" "bindings" {
 }
 
 resource "google_secret_manager_secret_iam_member" "candidate" {
-  for_each  = setsubtract(var.credential_names, var.pin_update_credential_names)
+  for_each  = var.credential_names
   project   = var.project_id
   secret_id = google_secret_manager_secret.bindings[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.lifecycle["candidate"].email}"
-}
-
-resource "google_secret_manager_secret_iam_member" "pins" {
-  for_each  = var.pin_update_credential_names
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.bindings[each.key].secret_id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.lifecycle["pins"].email}"
 }
 
 resource "google_secret_manager_secret_iam_member" "promotion" {

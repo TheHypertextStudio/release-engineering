@@ -15,11 +15,12 @@ variable "tooling_repository" {
   type    = string
   default = "TheHypertextStudio/release-engineering"
 }
-variable "tooling_revision" {
-  type = string
+variable "tooling_channel" {
+  type    = string
+  default = "v1"
   validation {
-    condition     = can(regex("^[0-9a-f]{40}$", var.tooling_revision))
-    error_message = "Workload identity must bind the reviewed reusable workflow commit."
+    condition     = can(regex("^v[0-9]+$", var.tooling_channel))
+    error_message = "Workload identity binds a major release tag of the shared pipeline."
   }
 }
 variable "credential_names" {
@@ -37,12 +38,4 @@ variable "promotion_credential_names" {
 variable "runtime_service_accounts" {
   type    = map(string)
   default = {}
-}
-variable "pin_update_credential_names" {
-  type    = set(string)
-  default = []
-  validation {
-    condition     = length(setsubtract(var.pin_update_credential_names, var.credential_names)) == 0
-    error_message = "Pin credentials must name declared product secrets."
-  }
 }

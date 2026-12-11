@@ -13,7 +13,7 @@ from studio.credentials import install_profiles
 
 class ProvisioningProfileTests(unittest.TestCase):
     def fixture(self, root):
-        return Config(root, {'components':[{'direct_provisioning_profiles':{'studio.hypertext.app':{'specifier':'Studio App Direct','build_setting':'STUDIO_APP_PROFILE'}}}], 'release':{'macos':{'team_id':'TEAM'}}})
+        return Config(root, {'components':[{'kind':'macos','distribution':'direct','direct_provisioning_profiles':{'studio.hypertext.app':{'specifier':'Studio App Direct','build_setting':'STUDIO_APP_PROFILE'}}}], 'release':{'macos':{'team_id':'TEAM'}}})
 
     def test_matching_profile_installs_and_records_only_owned_file(self):
         with tempfile.TemporaryDirectory() as directory:
