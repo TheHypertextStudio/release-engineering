@@ -30,6 +30,12 @@
     "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
     "binary": "ktlint"
   },
+  "detekt": {
+    "version": "2.0.0-alpha.8",
+    "url": "https://github.com/detekt/detekt/releases/download/v2.0.0-alpha.8/detekt-cli-2.0.0-alpha.8-all.jar",
+    "sha256": "ccd64e300167dea08270c51b67d5aee0cf1d5f89b1be9f03da8a9dfd4f7dcc4c",
+    "binary": "detekt-cli.jar"
+  },
   "ruff": {
     "version": "0.17.7",
     "binary": "ruff",

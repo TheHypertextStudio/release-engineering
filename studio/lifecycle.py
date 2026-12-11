@@ -137,7 +137,11 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     if kind == 'gradle':
         return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
                  *(f'!{pattern}' for pattern in skip)],
-                _gradle('check', wrapper=wrapper)]
+                # Full analysis without a classpath resolves each file's own declarations, which the
+                # unused-declaration rules need; unresolved library symbols are never reported as unused.
+                ['java', '-jar', tool_path('detekt'), '--config', lint_config('detekt.yml'), '--analysis-mode', 'full',
+                 '--excludes', ','.join(skip)],
+                _gradle('check', '--init-script', lint_config('verification.init.gradle'), wrapper=wrapper)]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()
         commands = _web_lint(skip, component)

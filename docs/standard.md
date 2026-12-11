@@ -63,7 +63,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Platform | Pinned tools |
 | --- | --- |
 | Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
-| Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, the accepted Android SDK licenses |
+| Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
 | Tooling | Python 3.14, Ruff |
 
@@ -81,7 +81,7 @@ The component kind decides the checks. No product lists commands.
 | --- | --- |
 | `macos` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan, then `build` |
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
-| `gradle` | ktlint, then `./gradlew check`, which includes Android lint and unit tests. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
+| `gradle` | ktlint, detekt, then `./gradlew check` with the shared verification script, which includes Android lint, unit tests and every coverage and API verification the build defines. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 
@@ -98,6 +98,10 @@ The `scripts` kind holds a product's own repository tooling, such as release or 
 The lane uploads UI test screenshots even when the tests fail. The engine trims them to 20 MB in name order, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
 
 The signed installer job uses only the candidate's reviewed bytes. It checks the DMG digest against the candidate manifest and copies the app into `/Applications` with `ditto`. It then runs `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. It requires `CFBundleIdentifier` to equal `bundle_id`, and `SUFeedURL` and `SUPublicEDKey` to equal the declared Sparkle feed and key. Last, it launches the app by bundle identifier and fails if the app exits within five seconds.
+
+Kotlin static analysis has two layers. ktlint owns formatting and style. detekt runs from `studio/lint/detekt.yml` and checks only size limits (60 lines per function outside `@Composable` functions, 600 lines per class) and unused imports, parameters, private declarations and variables. Every other detekt rule is listed and switched off, so a detekt upgrade cannot turn on a new default. detekt runs in full analysis mode without the build's classpath, which resolves each file's own declarations and never reports an unresolved library symbol as unused. detekt 2 is still an alpha, and the standard pins it because no stable release reads Kotlin 2.4. Products keep no detekt baseline, because a baseline is a per-product exception.
+
+`./gradlew check` runs with `studio/lint/verification.init.gradle`, which makes `check` depend on `apiCheck`, `checkLegacyAbi`, `koverVerify` and `jacocoTestCoverageVerification` in every project that defines them. A product turns a gate on by applying the plugin and setting its thresholds in its own build, and the lane then enforces it the same way it enforces unit tests.
 
 A Gradle build gets three things from the lanes, the emulator jobs and the candidate job. `GITHUB_ACTOR` and `GITHUB_TOKEN` hold the run's own identity and token with `packages: read`, so a build reads GitHub Packages Maven repositories through those two variables. A package in another repository must grant this repository read access in its package settings. `./run setup` writes the Android SDK license digests pinned in `studio/toolchains.json` into the runner's SDK, the Android Studio SDK, or a standard SDK in the tools cache when the machine has none, and it points `ANDROID_HOME` at that SDK. The Android Gradle Plugin then installs the platform, build tools and platform tools that the project's own `compileSdk` names, so no product file and no engine file repeats the SDK level. Accepting the pinned licenses is the same decision the old per-product workflows made with `sdkmanager --licenses`, which no longer writes them.
 

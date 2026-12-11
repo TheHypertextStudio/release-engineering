@@ -75,6 +75,8 @@ These parts are implemented and covered by this repository's tests:
   components ship phone and Wear OS, TV or Automotive bundles under one
   application id by `form_factor`, and `hold: true` keeps any component's
   candidate from being delivered.
+- Gradle lanes run the pinned detekt with `studio/lint/detekt.yml`, and
+  `./gradlew check` runs every API and coverage verification the build defines.
 
 ### Acceptance
 
