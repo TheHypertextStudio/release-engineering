@@ -91,6 +91,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +104,10 @@ jobs:
       NODE_AUTH_TOKEN: ${{ github.token }}
       # Gradle builds read GitHub Packages as GITHUB_ACTOR, which Actions sets, with GITHUB_TOKEN.
       GITHUB_TOKEN: ${{ github.token }}
+      # Only a push to main signs and uploads to the shared Turbo cache; every other run stays local-only.
+      TURBO_REMOTE_CACHE_SIGNATURE_KEY: >-
+        ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+        secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -146,6 +151,14 @@ jobs:
       - run: ./run setup --component "$STUDIO_COMPONENT"
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
+      - name: Authenticate the Studio Turbo cache
+        if: matrix.node
+        uses: ./engine/actions/turbo-cache
+        with:
+          workload-identity-provider: ${{ vars.GCP_TURBO_CACHE_WIF_PROVIDER }}
+          service-account: ${{ vars.GCP_TURBO_CACHE_SERVICE_ACCOUNT }}
+          api: ${{ vars.TURBO_API }}
+          team: ${{ vars.TURBO_TEAM }}
       - run: ./run check --component "$STUDIO_COMPONENT"
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
@@ -290,6 +303,10 @@ jobs:
       NODE_AUTH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       STUDIO_ENGINE_ROOT: ${{ github.workspace }}/engine
+      # Only a push to main signs and uploads to the shared Turbo cache; every other run stays local-only.
+      TURBO_REMOTE_CACHE_SIGNATURE_KEY: >-
+        ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+        secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -351,6 +368,14 @@ jobs:
         run: python -I -m studio.diagnostics --root . --output "$RUNNER_TEMP/studio/prerequisites.json"
       - name: Prepare dependencies
         run: ./run setup
+      - name: Authenticate the Studio Turbo cache
+        if: needs.plan.outputs.node_lanes == 'true'
+        uses: ./engine/actions/turbo-cache
+        with:
+          workload-identity-provider: ${{ vars.GCP_TURBO_CACHE_WIF_PROVIDER }}
+          service-account: ${{ vars.GCP_TURBO_CACHE_SERVICE_ACCOUNT }}
+          api: ${{ vars.TURBO_API }}
+          team: ${{ vars.TURBO_TEAM }}
       - name: Assemble and stage the immutable candidate
         env:
           STUDIO_TOOLING_REVISION: ${{ needs.plan.outputs.tooling_revision }}

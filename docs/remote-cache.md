@@ -6,8 +6,11 @@ cache-client service-account numeric subject, exact-main WIF binding and client 
 cache Worker enforces that identity-to-namespace relationship. Never reuse another product's
 identity or signing key to enable a new consumer.
 
-Use this composite action independently of the release engine. Pin a reviewed commit, grant only
-`contents: read` and `id-token: write` to the cacheable job, and keep untrusted refs local-only:
+Every Studio product gets this action from `product.yml`: its web lanes and its candidate run it on
+a push to `main` once the product sets the variables and secret below, so a product writes no
+workflow for it. The example shows the same wiring for a repository outside the product pipeline.
+Pin a reviewed commit, grant only `contents: read` and `id-token: write` to the cacheable job, and
+keep untrusted refs local-only:
 
 ```yaml
 permissions:
