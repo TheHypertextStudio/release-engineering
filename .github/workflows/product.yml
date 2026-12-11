@@ -175,7 +175,7 @@ jobs:
       - run: ./run acceptance --component "$STUDIO_COMPONENT"
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
-      - name: Keep UI test screenshots
+      - name: Keep UI test screenshots and flow videos
         if: always() && matrix.apple
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

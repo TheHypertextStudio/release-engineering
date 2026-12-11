@@ -236,8 +236,8 @@ def _component(root, component):
         for key in ('project', 'workspace'):
             if key in component:
                 _relative_path(root, component[key], key)
-    if 'ui_test_plan' in component and kind != 'macos':
-        raise ConfigError(f'{identifier}.ui_test_plan applies only to macos components')
+    if 'ui_test_plan' in component and kind not in XCODE:
+        raise ConfigError(f'{identifier}.ui_test_plan applies only to Xcode app components')
     for key in ('test_plan', 'ui_test_plan', 'bundle_id', 'store_scheme', 'app_store_id', 'app_name'):
         if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
             raise ConfigError(f'{identifier}.{key} must be a value')
