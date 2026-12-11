@@ -15,9 +15,11 @@ def parser():
     result.add_argument('--root', type=Path, default=Path.cwd())
     result.add_argument('--config', type=Path, default=Path('studio.yaml'))
     commands = result.add_subparsers(dest='command', required=True)
-    for name in ('setup', 'doctor', 'dev', 'check', 'build'):
+    for name in ('setup', 'doctor', 'dev', 'check', 'build', 'connected'):
         command = commands.add_parser(name)
         command.add_argument('--component')
+    commands.add_parser('conform', help='Run the conformance gate alone')
+    commands.add_parser('health', help='Probe production and keep one issue per failing component')
     provision = commands.add_parser('provision')
     provision.add_argument('mode', choices=('plan', 'apply'))
     provision.add_argument('--env', required=True)
@@ -54,14 +56,23 @@ def main(argv=None):
             evidence_path = arguments.evidence if arguments.evidence.is_absolute() else root / arguments.evidence
             review = json.loads(evidence_path.read_text())
             validate_promotion(candidate, config, review)
-            product_root = candidate.data.get('product_root', '.')
-            command = ['gh', 'workflow', 'run', 'promote.yml', '--repo', config['owner_repository'], '-f', f'candidate_id={candidate.data["id"]}', '-f', f'manifest_sha256={candidate.digest}', '-f', f'evidence={evidence_path.read_text()}', '-f', f'product_root={product_root}']
+            # The evidence binds the manifest digest, which promotion re-verifies against the downloaded candidate.
+            command = ['gh', 'workflow', 'run', 'studio.yml', '--repo', config['owner_repository'], '-f', 'action=promote', '-f', f'promote={candidate.data["id"]}', '-f', f'evidence={evidence_path.read_text()}']
             def dispatch():
                 subprocess.run(command, cwd=root, check=True)
                 return {'state': 'completed', 'dispatched': True}
             dispatch()
             print(json.dumps({'candidate_id': candidate.data['id'], 'manifest_sha256': candidate.digest, 'status': 'dispatched'}))
             return 0
+        if arguments.command == 'conform':
+            from .conformance import check
+            print(json.dumps(check(config)))
+            return 0
+        if arguments.command == 'health':
+            from .health import check
+            result = check(config)
+            print(json.dumps(result))
+            return 1 if result['failing'] else 0
         result = run(config, arguments.command, component=getattr(arguments, 'component', None), env=getattr(arguments, 'env', None), apply=getattr(arguments, 'mode', None) == 'apply')
         if arguments.command == 'doctor':
             print(json.dumps(result, indent=2))

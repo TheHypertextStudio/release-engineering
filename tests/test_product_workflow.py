@@ -166,3 +166,15 @@ class RepositoryWorkflowTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WorkloadIdentityTests(unittest.TestCase):
+    def test_product_identities_bind_the_shared_pipeline_and_its_environment(self):
+        module = (ROOT / 'infra/modules/product').glob('*.tf')
+        text = '\n'.join(path.read_text() for path in module)
+        self.assertIn(".github/workflows/product.yml@refs/tags/${var.tooling_channel}", text)
+        self.assertIn("assertion.environment == 'staging'", text)
+        self.assertIn("assertion.environment == 'production'", text)
+        for retired in ('candidate.yml', 'promote.yml', 'reconcile-store.yml', 'diagnose.yml', 'update-pins.yml',
+                        'tooling_revision', 'pin_update_credential_names'):
+            self.assertNotIn(retired, text)

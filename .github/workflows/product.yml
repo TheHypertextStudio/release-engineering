@@ -1,0 +1,566 @@
+# The one pipeline every Studio product runs. Products call it from the
+# canonical templates/studio.yml and declare facts in studio.yaml; runner
+# selection, concurrency, timeouts, caching and release states live here.
+# docs/standard.md explains the design.
+name: Studio product pipeline
+on:
+  workflow_call: {}
+permissions:
+  contents: read
+concurrency:
+  # Pull requests share one group per PR, so a newer push or the PR closing
+  # cancels the run in progress. Everything else queues one pending run.
+  group: studio-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  plan:
+    name: Conformance
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tooling_revision: ${{ steps.engine.outputs.tooling_revision }}
+      lanes: ${{ steps.plan.outputs.lanes }}
+      emulators: ${{ steps.plan.outputs.emulators }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      apple: ${{ steps.plan.outputs.apple }}
+      node_lanes: ${{ steps.plan.outputs.node }}
+      java_lanes: ${{ steps.plan.outputs.java }}
+      app_store: ${{ steps.plan.outputs.app_store }}
+      health: ${{ steps.plan.outputs.health }}
+      python: ${{ steps.engine.outputs.python }}
+      node: ${{ steps.toolchain.outputs.node }}
+      java: ${{ steps.toolchain.outputs.java }}
+      java_distribution: ${{ steps.toolchain.outputs.java_distribution }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - name: Check out the current v1 standard
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: v1
+          path: engine
+          persist-credentials: false
+      - name: Resolve the standard for this run
+        id: engine
+        # Every later job checks out this commit, so a v1 move mid-run cannot mix standards.
+        run: |
+          echo "tooling_revision=$(git -C engine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "python=$(jq -r .python engine/studio/toolchains.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ steps.engine.outputs.python }}
+      - name: Install the engine
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Conformance gate
+        working-directory: product
+        run: python -I -m studio --root . conform
+      - name: Read the toolchain pin
+        id: toolchain
+        run: python -I -m studio.toolchains --github-output
+      - name: Plan lanes from studio.yaml
+        id: plan
+        working-directory: product
+        run: python -I -m studio.plan --root .
+
+  lane:
+    name: ${{ matrix.component }} (${{ matrix.kind }})
+    needs: plan
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ${{ matrix.apple && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.node
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        if: matrix.java
+        with:
+          distribution: ${{ needs.plan.outputs.java_distribution }}
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Restore the standard tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/hypertext-studio/tools
+          key: studio-tools-${{ runner.os }}-${{ matrix.kind }}-${{ hashFiles('engine/studio/toolchains.json') }}
+      - run: ./run setup --component "$STUDIO_COMPONENT"
+        env:
+          STUDIO_COMPONENT: ${{ matrix.component }}
+      - run: ./run check --component "$STUDIO_COMPONENT"
+        env:
+          STUDIO_COMPONENT: ${{ matrix.component }}
+      - run: ./run build --component "$STUDIO_COMPONENT"
+        env:
+          STUDIO_COMPONENT: ${{ matrix.component }}
+      - name: Keep failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diagnostics-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            product/build/*.xcresult
+            product/**/build/reports
+          if-no-files-found: ignore
+          retention-days: 3
+
+  emulator:
+    name: ${{ matrix.component }} on Android ${{ matrix.api_level }}
+    needs: plan
+    if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.plan.outputs.emulators != '[]'
+    # Android emulators need x86 KVM, which only GitHub-hosted Linux provides.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.emulators) }}
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: ${{ needs.plan.outputs.java_distribution }}
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: ./run setup --component "$STUDIO_COMPONENT"
+        env:
+          STUDIO_COMPONENT: ${{ matrix.component }}
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api_level }}
+          arch: x86_64
+          target: google_apis
+          working-directory: product
+          script: ./run connected --component ${{ matrix.component }}
+
+  candidate:
+    name: Candidate
+    needs: [plan, lane, emulator]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.lane.result == 'success' &&
+      contains(fromJSON('["success","skipped"]'), needs.emulator.result) &&
+      needs.plan.outputs.candidate == 'true' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'repository_dispatch')
+    runs-on: ${{ needs.plan.outputs.apple == 'true' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    environment: staging
+    permissions:
+      contents: write
+      actions: read
+      packages: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ github.token }}
+      STUDIO_ENGINE_ROOT: ${{ github.workspace }}/engine
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: needs.plan.outputs.node_lanes == 'true'
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        if: needs.plan.outputs.java_lanes == 'true'
+        with:
+          distribution: ${{ needs.plan.outputs.java_distribution }}
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Prepare the standard toolchain
+        run: python -I -m studio.ci_setup --source .
+      - name: Authenticate the product workload identity
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
+      - name: Install the provider CLI
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
+      - name: Prepare the declared credential bindings
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_PROVISIONING_PROFILES_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILES_BASE64 }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python -I -m studio.credentials --signing --root .
+      - name: Record release prerequisites
+        run: python -I -m studio.diagnostics --root . --output "$RUNNER_TEMP/studio/prerequisites.json"
+      - name: Prepare dependencies
+        run: ./run setup
+      - name: Assemble and stage the immutable candidate
+        env:
+          STUDIO_TOOLING_REVISION: ${{ needs.plan.outputs.tooling_revision }}
+        run: python -I -m studio.ci create --root . --output "$RUNNER_TEMP/studio/candidate" --tooling-revision "$STUDIO_TOOLING_REVISION"
+      - name: Save candidate and review artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/studio/candidate
+          if-no-files-found: error
+          # The readiness release keeps the durable copy; this one only needs to outlive review.
+          retention-days: 3
+          overwrite: false
+      - name: Record readiness and notify the product owner
+        env:
+          STUDIO_DISPATCH_TOKEN: ${{ secrets.STUDIO_DISPATCH_TOKEN }}
+        run: python -I -m studio.ci ready --root . --output "$RUNNER_TEMP/studio/candidate"
+      - name: Remove ephemeral signing credentials
+        if: always()
+        run: python -I -m studio.credentials cleanup --root .
+      - name: Keep release prerequisites and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-prerequisites-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/studio/prerequisites.json
+            product/build/*.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  promote:
+    name: Promote
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.event.inputs.promote != '' &&
+      contains(fromJSON('["promote","withdraw","reconcile-one"]'), github.event.inputs.action)
+    runs-on: ${{ needs.plan.outputs.apple == 'true' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    environment: production
+    concurrency:
+      group: studio-production-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ github.token }}
+      STUDIO_ENGINE_ROOT: ${{ github.workspace }}/engine
+      STUDIO_CANDIDATE_ID: ${{ github.event.inputs.promote }}
+      STUDIO_RELEASE_ACTION: ${{ github.event.inputs.action }}
+      STUDIO_REVIEW_EVIDENCE: ${{ github.event.inputs.evidence }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Read the manifest digest the review binds
+        id: review
+        run: python -I -c 'import json,os,re; d=json.loads(os.environ["STUDIO_REVIEW_EVIDENCE"] or "{}").get("manifest_sha256",""); assert re.fullmatch("[0-9a-f]{64}",d), "Evidence must bind the manifest SHA-256"; open(os.environ["GITHUB_OUTPUT"],"a").write(f"manifest_sha256={d}\n")'
+      - name: Fetch and verify the exact reviewed artifact
+        id: candidate
+        env:
+          STUDIO_MANIFEST_SHA256: ${{ steps.review.outputs.manifest_sha256 }}
+        run: python -I -m studio.ci download --root . --product-root . --output "$RUNNER_TEMP/studio/candidate" --candidate-id "$STUDIO_CANDIDATE_ID" --manifest-sha256 "$STUDIO_MANIFEST_SHA256"
+      - name: Check out the reviewed source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.candidate.outputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - name: Restore the candidate implementation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ steps.candidate.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - name: Validate reviewed policy and toolchain before credentials
+        working-directory: source
+        run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source . --validate-only
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: needs.plan.outputs.node_lanes == 'true'
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+      - name: Install the exact candidate runtime
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check --force-reinstall ./engine
+      - name: Prepare the reviewed toolchain
+        working-directory: source
+        run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source .
+      - name: Authenticate the product workload identity
+        if: vars.STUDIO_PRODUCTION_WIF_PROVIDER != '' && vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_PRODUCTION_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT }}
+      - name: Install the provider CLI
+        if: vars.STUDIO_PRODUCTION_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
+      - name: Prepare the declared credential bindings
+        working-directory: source
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python -I -m studio.credentials --root .
+      - name: Promote the reviewed bytes without rebuilding
+        working-directory: source
+        env:
+          STUDIO_MANIFEST_SHA256: ${{ steps.review.outputs.manifest_sha256 }}
+        run: python -I -m studio.ci "$STUDIO_RELEASE_ACTION" --root . --output "$RUNNER_TEMP/studio/candidate" --manifest-sha256 "$STUDIO_MANIFEST_SHA256"
+
+  health:
+    name: Production health
+    needs: plan
+    if: >-
+      needs.plan.outputs.health == 'true' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'health'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - run: ./run health
+
+  reconcile:
+    name: App Store reconciliation
+    needs: plan
+    if: github.event_name == 'schedule' && needs.plan.outputs.app_store == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Dispatch reconciliation for Apple-pending promotions
+        run: python -I -m studio.ci reconcile --root .
+
+  diagnose:
+    name: Credential prerequisites
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'diagnose'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Authenticate the product workload identity
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
+      - name: Install the provider CLI
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
+      - name: Report which credentials are configured
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python -I -m studio.diagnostics --root . --output "$RUNNER_TEMP/studio/prerequisites.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-prerequisites-${{ github.run_id }}
+          path: ${{ runner.temp }}/studio/prerequisites.json
+          if-no-files-found: error
+          retention-days: 7
+
+  studio:
+    name: studio
+    needs: [plan, lane, emulator, candidate, promote, health, reconcile, diagnose]
+    if: always() && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job that ran to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 -c '
+          import json, os, sys
+          results = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
+          print(json.dumps(results, indent=2))
+          failed = [name for name, result in results.items() if result not in ("success", "skipped")]
+          sys.exit(1 if failed or results["plan"] != "success" else 0)
+          '
