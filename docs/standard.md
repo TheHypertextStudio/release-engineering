@@ -24,7 +24,7 @@ We turned down three alternatives:
 | `.github/workflows/studio.yml` | The only workflow file. Its bytes are identical in every product. |
 | Source, tests, native projects | Owned by the product. Test selection lives in the native test plan, scheme or Gradle source set, never in CI. |
 
-A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint, Prettier or Ruff configuration), `studio.lock.json`, or release, signing or deployment script. It may not contain copied standard code either: anything under `.hypertext/` (including the retired `.hypertext/commits.json` scope registry) or `.githooks/`, `scripts/hypertext.py`, or the `core/format.py`, `core/git_policy.py`, `core/git_setup.py` and `core/gate.py` copies of `product-standards`. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
+A product repository may not contain any other workflow, composite action, toolchain pin (`.nvmrc`, `.node-version`, `.tool-versions`, `.java-version`, `.xcode-version`, `.python-version`, `.swift-version`, `.sdkmanrc`, a `devEngines.packageManager` field in `package.json`), lint or format configuration (`.swiftlint.yml`, `.swiftformat`, ESLint, Prettier or Ruff configuration), `studio.lock.json`, or release, signing or deployment script. It may not contain copied standard code either: anything under `.hypertext/` (including the retired `.hypertext/commits.json` scope registry) or `.githooks/`, `scripts/hypertext.py`, or the `core/format.py`, `core/git_policy.py`, `core/git_setup.py` and `core/gate.py` copies of `product-standards`. A Gradle wrapper, Kotlin or Android Gradle Plugin version that differs from the pin, and an Xcode team that differs from `release.macos.team_id`, also fail. The conformance gate (`./run conform`, and the first job of every run) fails the build when any of these exists.
 
 ## The pipeline
 
@@ -68,6 +68,8 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Tooling | Python 3.14, Ruff |
 
 The exact versions are in `studio/toolchains.json`. A version bump changes that file once, and every product picks it up on its next run.
+
+Turbo refuses to run a workspace whose `package.json` names no package manager, so the engine owns that field. The `package.json` of every web component declares `packageManager: pnpm@<pnpm pin>`, and any other `package.json` that declares the field uses the same value. `./run setup` writes it, and the gate fails on a missing or different value. When the pnpm pin changes, `./run setup` writes the new value and the product commits it with its next change.
 
 Every tool the engine downloads has a URL and a SHA-256 for each platform in that file, and the engine refuses bytes with another digest. The JDK is the Temurin release archive from `adoptium/temurin21-binaries`, so setup asks no API which build to fetch. Every HTTPS request goes through `studio/network.py`, which names the engine in its user agent and falls back to the operating system's certificate bundle when Python ships none. python.org's macOS build is such a Python until its certificate installer runs.
 

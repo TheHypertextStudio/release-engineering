@@ -180,6 +180,10 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         from . import hooks
         hooks.install(config.root)
         toolchains.ensure({item['kind'] for item in selected})
+        for item in selected:
+            manifest = config.root / item['path'] / 'package.json'
+            if item['kind'] in WEB and manifest.is_file() and toolchains.write_package_manager(manifest):
+                print(f'Set packageManager in {manifest.relative_to(config.root)} to {toolchains.package_manager()}')
         if any(item['kind'] == 'macos' for item in selected) and 'direct' in channels(config):
             from .tools import prepare_sparkle
             prepare_sparkle()

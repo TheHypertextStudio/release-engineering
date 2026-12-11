@@ -170,6 +170,21 @@ class LifecycleTests(unittest.TestCase):
                 run(config, 'setup', runner=lambda argv, cwd: calls.append(argv) or 0)
             self.assertNotIn([str(bootstrap), 'worktree', 'prepare'], calls)
 
+    def test_setup_writes_the_standard_package_manager_into_each_web_component(self):
+        from studio import toolchains
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            (root / 'package.json').write_text('{\n    "name": "web",\n    "packageManager": "pnpm@9.0.0",\n    "private": true\n}\n')
+            (root / 'packages/tokens/package.json').write_text('{\n  "name": "tokens"\n}\n')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: 0)
+            expected = toolchains.package_manager()
+            self.assertEqual((root / 'package.json').read_text(),
+                             '{\n    "name": "web",\n    "packageManager": "' + expected + '",\n    "private": true\n}\n')
+            self.assertEqual((root / 'packages/tokens/package.json').read_text(),
+                             '{\n  "name": "tokens",\n  "packageManager": "' + expected + '"\n}\n')
+
     def test_provision_requires_environment(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'studio.yaml'

@@ -64,13 +64,19 @@ def _forbidden(name):
     return any(pattern.fullmatch(Path(name).name) for pattern in FORBIDDEN)
 
 
-def _package_manifest(path, name):
+def _package_manifest(path, name, web_root):
     try:
         manifest = json.loads(path.read_text())
     except (OSError, ValueError):
         return
-    if isinstance(manifest, dict) and 'packageManager' in manifest:
-        raise ValueError(f'{name} pins its own package manager; remove packageManager because the standard installs pnpm')
+    if not isinstance(manifest, dict):
+        return
+    expected = toolchains.package_manager()
+    if isinstance(manifest.get('devEngines'), dict) and 'packageManager' in manifest['devEngines']:
+        raise ValueError(f'{name} pins a package manager in devEngines; remove it, because packageManager is the one pin')
+    if 'packageManager' in manifest or web_root:
+        if manifest.get('packageManager') != expected:
+            raise ValueError(f'{name} must declare packageManager {expected}, the standard pnpm; run ./run setup to write it')
 
 
 def _gradle_wrapper(path, name):
@@ -108,6 +114,7 @@ def check(config):
     load_config(root / 'studio.yaml')
     _canonical_files(root)
     paths = _tracked(root)
+    web_roots = {(root / item['path'] / 'package.json').resolve() for item in config.components if item['kind'] in toolchains.WEB}
     _workflows(root, paths)
     for name in paths:
         path = root / name
@@ -118,7 +125,7 @@ def check(config):
         if _forbidden(name):
             raise ValueError(f'{name} is forbidden: the standard owns toolchain pins and lint configuration')
         if path.name == 'package.json':
-            _package_manifest(path, name)
+            _package_manifest(path, name, path.resolve() in web_roots)
         elif path.name == 'gradle-wrapper.properties':
             _gradle_wrapper(path, name)
         elif path.name == 'libs.versions.toml':
