@@ -7,7 +7,7 @@ import subprocess
 
 from . import toolchains, workers
 from .config import ConfigError, channels
-from .toolchains import lint_config, tool_path
+from .toolchains import eslint_config, lint_config, tool_path
 
 WEB = toolchains.WEB
 
@@ -140,18 +140,22 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
                 _gradle('check', wrapper=wrapper)]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()
-        commands = _web_lint(skip)
+        commands = _web_lint(skip, component)
         tests = toolchains.sources(base, ('.test.mjs', '.test.js', '.test.cjs'), generated)
         if tests:
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind in WEB:
-        return _web_lint(skip) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
+        return _web_lint(skip, component) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
     raise ConfigError(f'Unsupported kind {kind}')
 
 
-def _web_lint(skip):
-    return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored',
+def _web_lint(skip, component):
+    # eslint-plugin-astro loads jsx-a11y and the TypeScript parser from the working
+    # directory, so Node's fallback path points it at the engine's own packages.
+    eslint = ['env', f'NODE_PATH={toolchains.node_modules()}', tool_path('eslint'),
+              '--config', eslint_config(component['kind'], component.get('frameworks', ()))]
+    return [[*eslint, '--no-warn-ignored',
              *(argument for pattern in skip for argument in ('--ignore-pattern', pattern)), '.'],
             [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
              *(f'!{pattern}' for pattern in skip)]]

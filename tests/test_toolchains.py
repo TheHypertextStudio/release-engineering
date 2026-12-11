@@ -124,3 +124,72 @@ class ToolchainPinTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EslintStandardTests(unittest.TestCase):
+    def test_every_eslint_plugin_is_pinned_once(self):
+        pins = toolchains.load()
+        dependencies = toolchains._node_tools_manifest(pins)['dependencies']
+        for package, key in (('globals', 'eslint_globals'), ('@eslint-react/eslint-plugin', 'eslint_react'),
+                             ('eslint-plugin-jsx-a11y-x', 'eslint_jsx_a11y'), ('@next/eslint-plugin-next', 'eslint_next'),
+                             ('eslint-plugin-astro', 'eslint_astro')):
+            self.assertEqual(dependencies[package], pins[key])
+            self.assertRegex(pins[key], r'^\d+\.\d+\.\d+$')
+
+    def test_each_component_gets_a_config_for_its_kind_and_frameworks(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'XDG_CACHE_HOME': folder}):
+            toolchains._node_tools_dir().mkdir(parents=True)
+            path = Path(toolchains.eslint_config('cloudflare-worker', ['react', 'next']))
+            self.assertEqual(path.parent, toolchains._node_tools_dir())
+            self.assertTrue((path.parent / 'eslint.config.mjs').is_file())
+            text = path.read_text()
+            self.assertIn("from './eslint.config.mjs'", text)
+            self.assertIn('"kind": "cloudflare-worker"', text)
+            self.assertIn('"frameworks": ["next", "react"]', text)
+            self.assertEqual(toolchains.eslint_config('cloudflare-worker', ['next', 'react']), str(path))
+
+
+ESLINT_FIXTURES = {
+    'scripts/build.mjs': "import { readFileSync } from 'node:fs';\nconsole.log(process.env.HOME, Buffer.from(readFileSync('x')));\n",
+    'public/design/menu.js': "document.querySelector('nav')?.addEventListener('click', () => window.scrollTo(0, 0));\n",
+    'worker/src/index.js': "export default { async fetch(request) { return new Response(String(await caches.default.match(request))); } };\n",
+    'src/omit.ts': ("export function omit(record: { secret: string; name: string }, _unused: number) {\n"
+                    "  const { secret, ...rest } = record;\n  try { return rest; } catch (_error) { return null; }\n}\n"),
+    'app/page.tsx': ("import { useState } from 'react';\nexport default function Page({ flag }: { flag: boolean }) {\n"
+                     "  if (flag) { useState(0); }\n  return <img src=\"/a.png\" />;\n}\n"),
+    'pages/index.astro': "---\nconst title: string = 'Hi';\n---\n<h1>{title}</h1>\n<img src=\"/a.png\" />\n",
+}
+
+
+def _installed_eslint():
+    try:
+        toolchains.tool_path('eslint')
+        return all((toolchains._node_tools_dir() / 'node_modules' / name).is_dir()
+                   for name in toolchains._node_tools_manifest(toolchains.load())['dependencies'])
+    except ValueError:
+        return False
+
+
+@unittest.skipUnless(_installed_eslint(), 'needs the standard web tools from ./run setup')
+class EslintBehaviorTests(unittest.TestCase):
+    def lint(self, kind, frameworks):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in ESLINT_FIXTURES.items():
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).write_text(text)
+            result = subprocess.run(['env', 'NODE_PATH=' + toolchains.node_modules(), toolchains.tool_path('eslint'),
+                                     '--config', toolchains.eslint_config(kind, frameworks), '--format', 'json', '.'],
+                                    cwd=folder, capture_output=True, text=True, env=toolchains.environment())
+            self.assertIn(result.returncode, (0, 1), result.stderr)
+            return {(Path(item['filePath']).relative_to(Path(folder).resolve()).as_posix(), message['ruleId'])
+                    for item in json.loads(result.stdout) for message in item['messages']}
+
+    def test_runtime_globals_and_unused_conventions_need_no_product_config(self):
+        self.assertEqual(self.lint('cloudflare-worker', []), set())
+
+    def test_declared_frameworks_add_their_rules(self):
+        found = self.lint('static-site', ['astro', 'next'])
+        self.assertIn(('app/page.tsx', '@eslint-react/rules-of-hooks'), found)
+        self.assertIn(('app/page.tsx', 'jsx-a11y-x/alt-text'), found)
+        self.assertIn(('app/page.tsx', '@next/next/no-img-element'), found)
+        self.assertIn(('pages/index.astro', 'astro/jsx-a11y/alt-text'), found)

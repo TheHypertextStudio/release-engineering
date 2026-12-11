@@ -135,7 +135,11 @@ def _node_tools_dir():
 def _node_tools_manifest(pins):
     return {'name': 'studio-standard-tools', 'private': True, 'type': 'module',
             'dependencies': {'eslint': pins['eslint'], '@eslint/js': pins['eslint_js'],
-                             'typescript-eslint': pins['typescript_eslint'], 'prettier': pins['prettier'],
+                             'typescript-eslint': pins['typescript_eslint'], 'globals': pins['eslint_globals'],
+                             '@eslint-react/eslint-plugin': pins['eslint_react'],
+                             'eslint-plugin-jsx-a11y-x': pins['eslint_jsx_a11y'],
+                             '@next/eslint-plugin-next': pins['eslint_next'], 'eslint-plugin-astro': pins['eslint_astro'],
+                             'prettier': pins['prettier'],
                              'turbo': pins['turbo'], 'wrangler': pins['wrangler'], 'cf': pins['cf']}}
 
 
@@ -176,6 +180,24 @@ def lint_config(name):
         if target.parent.is_dir() and (not target.is_file() or target.read_bytes() != data):
             target.write_bytes(data)
         return str(target)
+    return str(path)
+
+
+def node_modules():
+    """The engine's web packages, which ESLint plugins that resolve from the working directory fall back to."""
+    return str(_node_tools_dir() / 'node_modules')
+
+
+def eslint_config(kind, frameworks=()):
+    """The shared ESLint config, specialised for one component's kind and declared frameworks."""
+    shared = Path(lint_config('eslint.config.mjs'))
+    frameworks = sorted(set(frameworks))
+    options = json.dumps({'kind': kind, 'frameworks': frameworks})
+    text = f"import {{ studio }} from './eslint.config.mjs';\n\nexport default studio({options});\n"
+    path = shared.with_name(f'eslint.{kind}.{"-".join(frameworks) or "plain"}.config.mjs')
+    # Like the shared file, it lives beside the installed packages once ./run setup made them.
+    if path.parent.is_dir() and (not path.is_file() or path.read_text() != text):
+        path.write_text(text)
     return str(path)
 
 

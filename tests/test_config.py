@@ -46,6 +46,15 @@ class ConfigTests(unittest.TestCase):
             path.write_text(content)
             return load_config(path)
 
+    def test_web_components_declare_their_frameworks(self):
+        site = CONFIG.replace('kind: swiftpm', 'kind: static-site').replace('    build:\n      configuration: release\n', '    frameworks: [astro, react]\n')
+        self.assertEqual(self.load(site).components[0]['frameworks'], ['astro', 'react'])
+        for value in ('[vue]', 'next', '[next, next]', '[]'):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigError, 'frameworks'):
+                self.load(site.replace('[astro, react]', value))
+        with self.assertRaisesRegex(ConfigError, 'frameworks'):
+            self.load(CONFIG.replace('    build:\n', '    frameworks: [react]\n    build:\n'))
+
     def test_generated_paths_are_repository_relative_facts(self):
         config = self.load(CONFIG.replace('release:', 'generated: [src/generated, "public/*.js"]\nrelease:'))
         self.assertEqual(config.data['generated'], ['src/generated', 'public/*.js'])

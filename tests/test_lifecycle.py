@@ -45,8 +45,14 @@ def fake_config(name):
     return f'/standard/{name}'
 
 
+def fake_eslint_config(kind, frameworks):
+    return f'/standard/eslint.{kind}.{"-".join(sorted(frameworks)) or "plain"}.config.mjs'
+
+
 @patch('studio.lifecycle.tool_path', fake_tool)
 @patch('studio.lifecycle.lint_config', fake_config)
+@patch('studio.lifecycle.eslint_config', fake_eslint_config)
+@patch('studio.lifecycle.toolchains.node_modules', lambda: '/tools/node_modules')
 class LifecycleTests(unittest.TestCase):
     def test_validation_build_does_not_require_a_signing_credential(self):
         command = native_command({'kind': 'macos', 'project': 'App.xcodeproj', 'scheme': 'App', 'build': {'configuration': 'Release'}}, 'build')
@@ -84,8 +90,11 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(gradle[0][:3], ['/tools/ktlint', '--editorconfig', '/standard/ktlint.editorconfig'])
         self.assertEqual(gradle[1], ['./gradlew', 'check', '--max-workers=2', '--no-daemon'])
         for kind in ('pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'):
-            web = check_commands({'id': 'web', 'kind': kind})
-            self.assertEqual(web[0][:3], ['/tools/eslint', '--config', '/standard/eslint.config.mjs'])
+            web = check_commands({'id': 'web', 'kind': kind, 'frameworks': ['next']})
+            # eslint-plugin-astro finds jsx-a11y and the TypeScript parser from the working
+            # directory, so the engine's own packages must be on Node's fallback path.
+            self.assertEqual(web[0][:5], ['env', 'NODE_PATH=/tools/node_modules', '/tools/eslint', '--config',
+                                          f'/standard/eslint.{kind}.next.config.mjs'])
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
 
