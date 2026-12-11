@@ -8,12 +8,11 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import ssl
 import subprocess
 import tarfile
-from urllib.error import URLError
-from urllib.request import urlopen
 import zipfile
+
+from .network import urlopen
 
 APPLE = {'macos', 'swiftpm'}
 WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'}
@@ -39,19 +38,8 @@ def cache_root():
 
 
 def _download(url):
-    try:
-        with urlopen(url, timeout=120) as response:
-            return response.read(512 * 1024 * 1024)
-    except URLError as error:
-        if not isinstance(error.reason, ssl.SSLError):
-            raise
-    # python.org's macOS Python has no CA certificates until its installer script
-    # runs; curl uses the system trust store. The pinned digest still decides.
-    result = subprocess.run(['curl', '--fail', '--location', '--silent', '--show-error', '--max-time', '300', url],
-                            capture_output=True, check=False)
-    if result.returncode:
-        raise ValueError(f'Could not download {url}: {result.stderr.decode(errors="replace").strip()}')
-    return result.stdout
+    with urlopen(url, timeout=300) as response:
+        return response.read(512 * 1024 * 1024)
 
 
 def fetch_verified(url, digest):
@@ -234,17 +222,12 @@ def _install_node():
 
 def _install_java():
     pin = load()['java']
-    system, machine = _platform()
-    system = {'darwin': 'mac', 'linux': 'linux'}[system]
-    machine = {'arm64': 'aarch64', 'x64': 'x64'}[machine]
     directory = cache_root() / 'java' / pin['version']
     homes = list(directory.glob('*/Contents/Home')) + list(directory.glob('*/bin/..'))
     if homes and (homes[0] / 'bin/java').is_file():
         return homes[0].resolve()
-    release = 'jdk-' + pin['version'].replace('+', '%2B')
-    assets = json.loads(_download(f'https://api.adoptium.net/v3/assets/release_name/eclipse/{release}?architecture={machine}&image_type=jdk&os={system}&vendor=eclipse'))
-    package = next(binary['package'] for binary in assets['binaries'] if binary['package']['link'].endswith('.tar.gz'))
-    data = fetch_verified(package['link'], package['checksum'])
+    selected = asset('java')
+    data = fetch_verified(selected['url'], selected['sha256'])
     directory.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         archive.extractall(directory, filter='data')

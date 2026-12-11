@@ -1,7 +1,9 @@
 """Google Play: build a signed bundle, ship it to internal testing, promote it to production."""
 import json
 import subprocess
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from .network import urlopen
 
 API = 'https://androidpublisher.googleapis.com'
 

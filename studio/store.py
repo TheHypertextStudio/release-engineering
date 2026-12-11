@@ -10,9 +10,10 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from . import macos
+from .network import urlopen
 from .candidate import load_candidate, CandidateError
 
 

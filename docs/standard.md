@@ -67,6 +67,8 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 The exact versions are in `studio/toolchains.json`. A version bump changes that file once, and every product picks it up on its next run.
 
+Every tool the engine downloads has a URL and a SHA-256 for each platform in that file, and the engine refuses bytes with another digest. The JDK is the Temurin release archive from `adoptium/temurin21-binaries`, so setup asks no API which build to fetch. Every HTTPS request goes through `studio/network.py`, which names the engine in its user agent and falls back to the operating system's certificate bundle when Python ships none. python.org's macOS build is such a Python until its certificate installer runs.
+
 ## Checks
 
 The component kind decides the checks. No product lists commands.

@@ -8,6 +8,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from . import network
+
 
 def execute(command, *, cwd=None, capture=False):
     result = subprocess.run(command, cwd=cwd, check=True, text=True, capture_output=capture)
@@ -69,7 +71,7 @@ def probe(url, *, expected_sha=None, attempts=8, interval=3):
         raise ValueError("Release probes require an HTTPS URL without credentials")
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={
+            with network.urlopen(urllib.request.Request(url, headers={
                     "Accept": "application/json", "User-Agent": "Studio-Release-Probe/1.0"}), timeout=20) as response:
                 if response.geturl().split(":", 1)[0] != "https":
                     raise ValueError("Release probes cannot downgrade HTTPS")
@@ -138,7 +140,7 @@ def verify_download(bucket,destination,expected):
     url='https://storage.googleapis.com/'+urllib.parse.quote(bucket,safe='')+'/'+urllib.parse.quote(destination,safe='/')
     request=urllib.request.Request(url,headers={'Cache-Control':'no-cache'})
     digest=hashlib.sha256()
-    with urllib.request.urlopen(request,timeout=30) as response:
+    with network.urlopen(request,timeout=30) as response:
         for block in iter(lambda:response.read(128*1024),b''):
             digest.update(block)
     if digest.hexdigest()!=expected:
