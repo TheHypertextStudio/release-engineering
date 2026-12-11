@@ -145,7 +145,10 @@ Curfew remains direct-only. Other products must explicitly declare the
 provisioning profiles and Store signing identities. The Store adapter creates a
 separate archive and export. It rejects embedded Sparkle and Sparkle feed keys.
 It checks sandbox entitlements on the exported app and each nested executable
-bundle, verifies signatures and creates a signed PKG with `productbuild`.
+bundle. It then compares each signed bundle with its declared entitlement file,
+and every declared key, such as associated domains or Keychain groups, must
+carry its declared value. It verifies signatures and creates a signed PKG with
+`productbuild`.
 
 `store.upload` validates that immutable PKG with `altool` before uploading it.
 On resume, it queries the exact app, semantic version and build number. A VALID

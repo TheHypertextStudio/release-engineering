@@ -88,14 +88,21 @@ def _validate_app(config, component, app, *, runner):
         raise StoreError('App Store app cannot contain Sparkle configuration')
     runner(['codesign','--verify','--deep','--strict',str(app)],config.root)
     _, facts = _settings(config,component)
+    nested = facts.get('nested_entitlements',{})
     for target in [app, *[p for p in macos._code_targets(app) if p.suffix in {'.app','.xpc','.appex'}]]:
         actual = runner(['codesign','-d','--entitlements',':-',str(target)],config.root)
         try:
-            macos.validate_entitlements(plistlib.loads(actual.encode()),store=component['kind']=='macos')
+            values = plistlib.loads(actual.encode())
+            macos.validate_entitlements(values,store=component['kind']=='macos')
         except (plistlib.InvalidFileException,macos.MacOSError) as error:
             raise StoreError(f'Exported Store executable has invalid sandbox entitlements: {target.name}') from error
-        if target != app and str(target.relative_to(app)) not in facts.get('nested_entitlements',{}):
+        relative = str(target.relative_to(app))
+        if target != app and relative not in nested:
             raise StoreError('Store nested helper lacks declared entitlements')
+        # Xcode can drop or rewrite a capability, so the signed values must equal the declared ones.
+        declared = macos.entitlements(config, facts['store_entitlements'] if target == app else nested[relative])
+        if any(values.get(key) != value for key, value in declared.items()):
+            raise StoreError(f'Exported Store bundle does not carry its declared entitlements: {target.name}')
 
 
 def prepare(config, component, output, version, build_number, channel='app-store', *, runner=None):

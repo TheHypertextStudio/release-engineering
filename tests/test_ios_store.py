@@ -117,6 +117,14 @@ class IOSDistributionTests(unittest.TestCase):
             with patch.dict(os.environ, APPLE_ENV), self.assertRaisesRegex(macos.MacOSError, 'bundle identifier'):
                 store.prepare(config, component, root / 'out', '1.2.3', 42, runner=IOSRunner())
 
+    def test_store_package_must_carry_the_declared_entitlement_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, component = ios_fixture(root)
+            runner = IOSRunner(entitlements={'aps-environment': 'development'})
+            with patch.dict(os.environ, APPLE_ENV), self.assertRaisesRegex(store.StoreError, 'declared entitlements'):
+                store.prepare(config, component, root / 'out', '1.2.3', 42, runner=runner)
+
     def test_upload_sends_the_ipa_as_an_ios_build(self):
         class Missing(AppleAPI):
             def request(self, method, path, data=None):
