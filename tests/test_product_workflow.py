@@ -163,6 +163,10 @@ class ProductPipelineTests(unittest.TestCase):
         health = self.jobs['health']
         self.assertIn("github.event_name == 'schedule'", health['if'])
         self.assertEqual(health['permissions']['issues'], 'write')
+        # Play vitals use the staging identity that already uploads to Play's internal track.
+        self.assertEqual(health['environment'], 'staging')
+        self.assertEqual(health['permissions']['id-token'], 'write')
+        self.assertIn('vars.STUDIO_STAGING_WIF_PROVIDER', str(health['steps']))
         self.assertIn('./run health', ' '.join(step.get('run', '') for step in health['steps']))
 
     def test_aggregate_check_fails_when_any_job_failed(self):
