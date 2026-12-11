@@ -180,6 +180,15 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(declaration=declaration), self.assertRaises(ConfigError):
                 self.load(declaration)
 
+    def test_ios_apps_declare_the_same_xcode_facts_as_mac_apps(self):
+        ios = MACOS.replace('kind: macos', 'kind: ios').replace('    distribution: direct\n', '')
+        self.assertEqual(self.load(ios).components[0]['kind'], 'ios')
+        for declaration in (ios.replace('    scheme: Curfew\n', ''), ios.replace('    project: Curfew.xcodeproj\n', '')):
+            with self.subTest(declaration=declaration), self.assertRaises(ConfigError):
+                self.load(declaration)
+        with self.assertRaisesRegex(ConfigError, 'distribution'):
+            self.load(ios.replace('    path: .', '    path: .\n    distribution: direct'))
+
     def test_required_checks_name_declared_components(self):
         with self.assertRaisesRegex(ConfigError, 'required_checks'):
             self.load(CONFIG.replace('required_checks: [app]', 'required_checks: [lint-only]'))

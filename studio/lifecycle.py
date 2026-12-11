@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from . import toolchains, workers
-from .config import IMAGE_PINS, ConfigError, channels
+from .config import IMAGE_PINS, XCODE, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
 WEB = toolchains.WEB
@@ -56,6 +56,16 @@ def gradle_wrapper(root, cwd):
         return './gradlew'
     relative = os.path.relpath(directory / 'gradlew', Path(cwd).resolve())
     return relative if relative.startswith('..') else f'./{relative}'
+
+
+def _destination(component, action):
+    """Where xcodebuild runs a component: the Mac itself, or the pinned iOS simulator."""
+    if component['kind'] == 'ios':
+        if action == 'test':
+            # OS=latest follows the pinned Xcode, so the runtime moves with the Xcode pin.
+            return f'platform=iOS Simulator,name={toolchains.load()["ios_simulator"]},OS=latest'
+        return 'generic/platform=iOS Simulator'
+    return 'platform=macOS' if action == 'test' else 'generic/platform=macOS'
 
 
 def uses_node(component, directory):
@@ -140,7 +150,7 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
     if action == 'setup':
         if kind == 'swiftpm':
             return ['swift', 'package', 'resolve']
-        if kind == 'macos':
+        if kind in XCODE:
             return ['xcodebuild', '-resolvePackageDependencies', *_xcode_target(component)]
         if kind in WEB:
             return _pnpm_install(component)
@@ -166,8 +176,8 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
             if configuration not in {'debug', 'release'}:
                 raise ConfigError('Swift build configuration must be debug or release')
             return ['swift', 'build', '-c', configuration, '--jobs', '2']
-        if kind == 'macos':
-            return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', 'generic/platform=macOS', '-jobs', '2', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
+        if kind in XCODE:
+            return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', _destination(component, 'build'), '-jobs', '2', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
         if kind == 'gradle':
             return _gradle({'play': 'bundleRelease', 'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'), wrapper=wrapper)
         if kind in WEB:
@@ -183,7 +193,7 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     kind = component['kind']
     generated = toolchains.component_generated(generated, component.get('path', '.'))
     skip = toolchains.skip_patterns(generated)
-    if kind in {'macos', 'swiftpm'}:
+    if kind in toolchains.APPLE:
         # Tools resolve excludes written in a shared config against the config's own
         # directory, so the product-relative exclusions travel on the command line.
         excluded = [*(f'**/{name}' for name in toolchains.GENERATED),
@@ -196,7 +206,7 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if kind == 'swiftpm':
             return commands + [['swift', 'test', '--jobs', '2'], ['swift', 'build', '-c', 'release', '--jobs', '2']]
         plan = ['-testPlan', str(component['test_plan'])] if component.get('test_plan') else []
-        test = ['xcodebuild', 'test', *_xcode_target(component), *plan, '-destination', 'platform=macOS', '-jobs', '2',
+        test = ['xcodebuild', 'test', *_xcode_target(component), *plan, '-destination', _destination(component, 'test'), '-jobs', '2',
                 '-resultBundlePath', 'build/test.xcresult', 'CODE_SIGNING_ALLOWED=NO']
         return commands + [test, native_command(component, 'build')]
     if kind == 'gradle':

@@ -54,6 +54,13 @@ class PlanTests(unittest.TestCase):
         (config.root / 'server' / 'package.json').write_text('{}')
         self.assertTrue(plan(config)['lanes'][1]['node'])
 
+    def test_ios_lanes_run_on_the_apple_image(self):
+        ios = PRODUCT.split('  - id: android')[0] + '  - id: phone\n    kind: ios\n    path: .\n    project: App.xcodeproj\n    scheme: App\nrelease: {}\n'
+        result = plan(self.load(ios))
+        self.assertEqual(result['lanes'][0]['kind'], 'ios')
+        self.assertTrue(result['lanes'][0]['apple'])
+        self.assertTrue(result['apple'])
+
     def test_emulator_matrix_expands_declared_api_levels(self):
         self.assertEqual(plan(self.load())['emulators'], [{'component': 'android', 'api_level': 34, 'variant': '', 'device': ''},
                                                           {'component': 'android', 'api_level': 36, 'variant': '', 'device': ''}])

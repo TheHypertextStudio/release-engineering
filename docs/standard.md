@@ -62,7 +62,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 | Platform | Pinned tools |
 | --- | --- |
-| Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
+| Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, the iOS simulator device that tests run on, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
 | .NET | .NET SDK 10, installed by `actions/setup-dotnet` at the pinned version |
@@ -75,6 +75,8 @@ Turbo refuses to run a workspace whose `package.json` names no package manager, 
 
 Every tool the engine downloads has a URL and a SHA-256 for each platform in that file, and the engine refuses bytes with another digest. The JDK is the Temurin release archive from `adoptium/temurin21-binaries`, so setup asks no API which build to fetch. Every HTTPS request goes through `studio/network.py`, which names the engine in its user agent and falls back to the operating system's certificate bundle when Python ships none. python.org's macOS build is such a Python until its certificate installer runs.
 
+An `ios` component is an iPhone and iPad app. It declares the same `project` or `workspace`, `scheme` and `test_plan` facts as a `macos` component. A multiplatform Xcode target that ships on the Mac and on iPhone declares one component of each kind with the same scheme, so each platform gets its own lane. Tests run on the `ios_simulator` device that `studio/toolchains.json` pins, on the newest runtime of the pinned Xcode.
+
 The Apple pin names both the Xcode version and the hosted image that carries it, `xcode_runner`, because GitHub ships one Xcode major per image. Every Apple job runs on that image and selects the pinned Xcode from it. On 2026-12-11 the standard moved every Apple product from Xcode 26.6 on `macos-26` to Xcode 27.2 on `xcode-27` in one change. LogDate's project uses object version 110, which only Xcode 27 opens, and `xcode-27` became generally available on 2026-10-15, so one pin can serve every product. The next Xcode major moves every product the same way.
 
 ## Checks
@@ -84,6 +86,7 @@ The component kind decides the checks. No product lists commands.
 | Kind | `./run check` runs |
 | --- | --- |
 | `macos` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan, then `build` |
+| `ios` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan on the pinned iPhone simulator, then an unsigned simulator `build` |
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
 | `gradle` | ktlint, detekt, then `./gradlew check` with the shared verification script, which includes Android lint, unit tests and every coverage and API verification the build defines. Device tests run as `./run connected` on each declared emulator API level and Gradle Managed Device, once per declared variant. |
 | `pnpm`, `cloudflare-worker`, `static-site` | ESLint, Prettier check, `turbo run typecheck test build`, then `pnpm audit --prod --audit-level high` |
