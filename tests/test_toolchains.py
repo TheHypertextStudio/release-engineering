@@ -15,11 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class ToolchainPinTests(unittest.TestCase):
     def test_one_file_pins_every_standard_tool_exactly(self):
         pins = toolchains.load()
-        self.assertEqual(pins['xcode'], '26.6')
-        self.assertEqual(pins['swiftformat']['version'], '0.64.1')
-        self.assertEqual(pins['node'], '24.20.0')
-        self.assertEqual(pins['pnpm'], '12.11.2')
-        self.assertEqual(pins['python'], '3.14.5')
+        # Versions change only in studio/toolchains.json; these checks hold the shape.
+        self.assertRegex(pins['xcode'], r'^\d+\.\d+$')
+        for value in (pins['swiftformat']['version'], pins['node'], pins['pnpm'], pins['python']):
+            self.assertRegex(value, r'^\d+\.\d+\.\d+$')
         self.assertEqual(pins['java']['distribution'], 'temurin')
         self.assertTrue(pins['java']['version'].startswith('21.'))
         for name in ('swiftlint', 'turbo', 'wrangler', 'ktlint', 'gradle', 'kotlin', 'android_gradle_plugin', 'eslint', 'prettier'):
@@ -79,10 +78,11 @@ class ToolchainPinTests(unittest.TestCase):
 
     def test_github_outputs_flatten_versions_for_workflow_setup_actions(self):
         outputs = toolchains.github_outputs()
-        self.assertEqual(outputs['node'], '24.20.0')
-        self.assertEqual(outputs['python'], '3.14.5')
-        self.assertEqual(outputs['java_distribution'], 'temurin')
-        self.assertEqual(outputs['xcode'], '26.6')
+        pins = toolchains.load()
+        self.assertEqual(outputs['node'], pins['node'])
+        self.assertEqual(outputs['python'], pins['python'])
+        self.assertEqual(outputs['java_distribution'], pins['java']['distribution'])
+        self.assertEqual(outputs['xcode'], pins['xcode'])
 
     def test_doctor_rejects_any_version_other_than_the_pin(self):
         def fake(command):
