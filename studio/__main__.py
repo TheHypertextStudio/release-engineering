@@ -15,7 +15,7 @@ def parser():
     result.add_argument('--root', type=Path, default=Path.cwd())
     result.add_argument('--config', type=Path, default=Path('studio.yaml'))
     commands = result.add_subparsers(dest='command', required=True)
-    for name in ('setup', 'doctor', 'dev', 'check', 'build', 'connected'):
+    for name in ('setup', 'doctor', 'dev', 'check', 'build', 'connected', 'acceptance'):
         command = commands.add_parser(name)
         command.add_argument('--component')
     commands.add_parser('conform', help='Run the conformance gate alone')
@@ -23,6 +23,8 @@ def parser():
     commands.add_parser('format', help='Format files with the standard formatters', add_help=False)
     commands.add_parser('commits', help='Check a range of commits against the commit policy', add_help=False)
     commands.add_parser('hook', help='Run one standard Git hook (installed by setup)', add_help=False)
+    install = commands.add_parser('installer', help='Install the candidate DMG on this Mac and verify it')
+    install.add_argument('--candidate', type=Path, required=True)
     commands.add_parser('health', help='Probe production and keep one issue per failing component')
     provision = commands.add_parser('provision')
     provision.add_argument('mode', choices=('plan', 'apply'))
@@ -88,6 +90,10 @@ def main(argv=None):
         if arguments.command == 'conform':
             from .conformance import check
             print(json.dumps(check(config)))
+            return 0
+        if arguments.command == 'installer':
+            from .installer import accept
+            print(json.dumps(accept(config, arguments.candidate.resolve())))
             return 0
         if arguments.command == 'health':
             from .health import check

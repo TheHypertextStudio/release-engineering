@@ -180,6 +180,25 @@ class RepositoryWorkflowTests(unittest.TestCase):
         self.assertIn('github.event.workflow_run.head_sha', text)
 
 
+class AcceptanceLaneTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = load(WORKFLOWS / 'product.yml')['jobs']
+
+    def test_every_lane_runs_acceptance_and_keeps_screenshots_briefly(self):
+        steps = self.jobs['lane']['steps']
+        runs = [step.get('run', '') for step in steps]
+        self.assertTrue(any(command.startswith('./run acceptance') for command in runs))
+        upload = next(step for step in steps if step.get('name') == 'Keep UI test screenshots')
+        self.assertLessEqual(int(upload['with']['retention-days']), 3)
+
+    def test_signed_installer_acceptance_runs_on_a_fresh_hosted_mac_after_the_candidate(self):
+        job = self.jobs['installer']
+        self.assertEqual(job['runs-on'], 'macos-26')
+        self.assertIn('candidate', needs(job))
+        self.assertIn('timeout-minutes', job)
+        self.assertIn("needs.plan.outputs.direct == 'true'", job['if'])
+        self.assertIn('installer', needs(self.jobs['studio']))
+
 if __name__ == '__main__':
     unittest.main()
 

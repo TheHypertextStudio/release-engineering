@@ -33,8 +33,11 @@ def _gradle(*tasks):
 def native_command(component, action):
     kind = component['kind']
     build = component.get('build', {})
+    if kind == 'scripts' and action in {'setup', 'build'}:
+        # Repository tooling installs only what its own lockfile pins and builds nothing.
+        return ['pnpm', 'install', '--frozen-lockfile'] if action == 'setup' and component.get('_locked') else None
     if action == 'dev':
-        if kind in WEB:
+        if kind in WEB and kind != 'scripts':
             return ['pnpm', 'run', 'dev']
         raise ConfigError(f'{component.get("id", kind)} has no development server; open it in its native IDE')
     if action == 'setup':
@@ -99,13 +102,23 @@ def check_commands(component, root=None):
         return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
                  *(f'!**/{name}/**' for name in generated)],
                 _gradle('check')]
+    if kind == 'scripts':
+        base = root if root is not None else os.getcwd()
+        commands = _web_lint(generated)
+        tests = toolchains.sources(base, ('.test.mjs', '.test.js', '.test.cjs'))
+        if tests:
+            commands.append(['node', '--test', *tests])
+        return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh')]
     if kind in WEB:
-        return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored',
-                 *(argument for name in generated for argument in ('--ignore-pattern', f'**/{name}/**')), '.'],
-                [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
-                 *(f'!**/{name}/**' for name in generated)],
-                [tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
+        return _web_lint(generated) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
     raise ConfigError(f'Unsupported kind {kind}')
+
+
+def _web_lint(generated):
+    return [[tool_path('eslint'), '--config', lint_config('eslint.config.mjs'), '--no-warn-ignored',
+             *(argument for name in generated for argument in ('--ignore-pattern', f'**/{name}/**')), '.'],
+            [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'), '--ignore-unknown', '.',
+             *(f'!**/{name}/**' for name in generated)]]
 
 
 def doctor(config, runner=execute):
@@ -175,6 +188,12 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         cwd = (config.root / item['path']).resolve()
         if not cwd.is_relative_to(config.root) or not cwd.is_dir():
             raise ConfigError(f'Component directory does not exist: {item["id"]}')
+        if action == 'acceptance':
+            from . import acceptance
+            acceptance.run(config.root, item, runner)
+            continue
+        if item['kind'] == 'scripts':
+            item = {**item, '_locked': (cwd / 'pnpm-lock.yaml').is_file()}
         if action == 'build' and item.get('build', {}).get('profile') == 'static-copy':
             source = (cwd / item['build']['source']).resolve()
             target = (cwd / item['build']['output']).resolve()
@@ -189,7 +208,7 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
                 results.append(command)
             continue
         commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
-        for command in commands:
+        for command in filter(None, commands):
             if runner(command, cwd):
                 raise RuntimeError(f'{action} failed for component {item["id"]}')
             results.append(command)

@@ -11,7 +11,7 @@ import yaml
 
 from . import commits
 
-KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site'}
+KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
     'swiftpm': set(),
@@ -20,6 +20,7 @@ DISTRIBUTIONS = {
     'cloudflare-worker': {'workers'},
     'static-site': {'workers'},
     'cloud-run': {'cloud-run'},
+    'scripts': set(),
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
@@ -31,7 +32,7 @@ RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
 COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
              # Apple facts
-             'project', 'workspace', 'scheme', 'test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
+             'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
@@ -160,7 +161,9 @@ def _component(root, component):
         for key in ('project', 'workspace'):
             if key in component:
                 _relative_path(root, component[key], key)
-    for key in ('test_plan', 'bundle_id', 'store_scheme', 'app_store_id'):
+    if 'ui_test_plan' in component and kind != 'macos':
+        raise ConfigError(f'{identifier}.ui_test_plan applies only to macos components')
+    for key in ('test_plan', 'ui_test_plan', 'bundle_id', 'store_scheme', 'app_store_id'):
         if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
             raise ConfigError(f'{identifier}.{key} must be a value')
     for key in ('direct_provisioning_profiles', 'store_provisioning_profiles'):

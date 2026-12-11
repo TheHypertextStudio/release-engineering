@@ -49,6 +49,10 @@ These parts are implemented and covered by this repository's tests:
   is checked for both slices. Direct profiles use the engine-named
   `STUDIO_PROFILE_<BUNDLE>` setting, and the pipeline reads one documented set
   of secret names.
+- Every lane runs `./run acceptance`: Mac UI test plans with retained
+  screenshots, a link check for static sites and Playwright where a component
+  declares it. A direct Mac candidate is installed and launched on a clean Mac.
+- The `scripts` kind owns repository tooling tests.
 - Direct Mac promotion creates the GitHub Release with notes from
   `release-notes/<version>.md`, updates the shared Homebrew tap and publishes
   the Sparkle feed through the update host. Workers components build and deploy

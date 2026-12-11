@@ -27,6 +27,7 @@ def plan(config):
         'node_lanes': any(lane['node'] for lane in lanes),
         'java_lanes': any(lane['java'] for lane in lanes),
         'app_store': any(item.get('distribution') == 'app-store' for item in components),
+        'direct': any(item.get('distribution') == 'direct' for item in components),
         'health': any(item.get('health_url') for item in components),
     }
 
