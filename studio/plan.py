@@ -7,6 +7,9 @@ from pathlib import Path
 from . import toolchains
 from .config import load_config
 
+# CodeQL languages it analyzes without building, by component kind. Swift and
+# Kotlin need a traced build, so they stay out until a lane can afford one.
+CODEQL = {kind: 'javascript-typescript' for kind in toolchains.WEB}
 DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-run'}
 
 
@@ -30,6 +33,7 @@ def plan(config):
         'direct': any(item.get('distribution') == 'direct' for item in components),
         'health': any(item.get('health_url') for item in components),
         'health_access': any(item.get('health_access') for item in components),
+        'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),
     }
 
 

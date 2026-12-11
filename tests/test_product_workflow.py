@@ -30,6 +30,11 @@ class CallerTemplateTests(unittest.TestCase):
         self.assertIn('promote', inputs)
         self.assertIn('evidence', inputs)
 
+    def test_caller_grants_code_scanning_and_attestations(self):
+        permissions = self.caller['permissions']
+        self.assertEqual(permissions['security-events'], 'write')
+        self.assertEqual(permissions['attestations'], 'write')
+
     def test_caller_only_delegates_to_the_moving_v1_pipeline(self):
         jobs = self.caller['jobs']
         self.assertEqual(list(jobs), ['studio'])
@@ -154,6 +159,36 @@ class ProductPipelineTests(unittest.TestCase):
     def test_secrets_reach_only_release_jobs(self):
         for name in ('plan', 'lane', 'emulator'):
             self.assertNotIn('secrets.', str(self.jobs[name]), name)
+
+    def test_codeql_scans_public_products_on_every_change(self):
+        codeql = self.jobs['codeql']
+        self.assertIn('github.event.repository.private == false', codeql['if'])
+        self.assertIn("needs.plan.outputs.codeql != '[]'", codeql['if'])
+        self.assertEqual(codeql['runs-on'], 'ubuntu-latest')
+        self.assertEqual(codeql['permissions']['security-events'], 'write')
+        self.assertIn('fromJSON(needs.plan.outputs.codeql)', str(codeql['strategy']['matrix']))
+        init = next(step for step in codeql['steps'] if 'codeql-action/init@' in step.get('uses', ''))
+        self.assertEqual(init['with']['build-mode'], 'none')
+        self.assertTrue(any('codeql-action/analyze@' in step.get('uses', '') for step in codeql['steps']))
+        self.assertIn('codeql', needs(self.jobs['studio']))
+        self.assertEqual(self.jobs['plan']['outputs']['codeql'], '${{ steps.plan.outputs.codeql }}')
+
+    def test_public_candidates_carry_provenance_and_an_sbom(self):
+        candidate = self.jobs['candidate']
+        self.assertEqual(candidate['permissions']['attestations'], 'write')
+        steps = candidate['steps']
+        sbom = next(step for step in steps if 'anchore/sbom-action@' in step.get('uses', ''))
+        self.assertEqual(sbom['with']['upload-artifact'], 'false')
+        provenance = next(step for step in steps if 'attest-build-provenance@' in step.get('uses', ''))
+        attest_sbom = next(step for step in steps if 'actions/attest-sbom@' in step.get('uses', ''))
+        for step in (provenance, attest_sbom):
+            self.assertIn('github.event.repository.private == false', step['if'])
+        save = next(i for i, step in enumerate(steps) if step.get('name') == 'Save candidate and review artifacts')
+        self.assertLess(steps.index(provenance), save)
+
+    def test_every_job_has_a_timeout(self):
+        for name, job in self.jobs.items():
+            self.assertIn('timeout-minutes', job, name)
 
     def test_health_runs_on_schedule_and_may_file_issues(self):
         health = self.jobs['health']

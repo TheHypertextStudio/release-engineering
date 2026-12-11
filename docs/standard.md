@@ -84,7 +84,7 @@ The component kind decides the checks. No product lists commands.
 | `macos` | SwiftFormat lint, SwiftLint strict, `xcodebuild test` on the declared scheme's test plan, then `build` |
 | `swiftpm` | SwiftFormat lint, SwiftLint strict, `swift test`, `swift build -c release` |
 | `gradle` | ktlint, detekt, then `./gradlew check` with the shared verification script, which includes Android lint, unit tests and every coverage and API verification the build defines. Emulator tests run as `./run connected` on each declared `emulator.api_levels` entry. |
-| `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
+| `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, `turbo run typecheck test build`, then `pnpm audit --prod --audit-level high` |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 
 The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
@@ -118,6 +118,14 @@ The shared lint and format configurations live in `studio/lint/`, and each lane 
 The shared ESLint configuration needs no product configuration. It declares runtime globals by file: Node for `.mjs` and `.cjs` files, `scripts/`, `bin/`, config files and tests, the browser for `public/`, `static/`, `assets/`, `client/`, `browser/` and JSX files, and the Workers runtime for `worker/` and `workers/` and for every file of a `cloudflare-worker` component. TypeScript files rely on the compiler for undefined names. An unused variable, argument, caught error or array element is allowed when its name starts with `_`, and so is a property dropped by destructuring into a rest object. A web component that lists `frameworks` in `studio.yaml` also gets those rule sets. `react` adds `@eslint-react` and JSX accessibility rules, `next` adds those plus the Next.js and Core Web Vitals rules, and `astro` adds the Astro and Astro accessibility rules. Every plugin version is pinned in `studio/toolchains.json`.
 
 The shared rules leave out any rewrite that can turn valid code into code that does not compile or warns. SwiftFormat skips `trailingClosures`, which cannot tell when a trailing closure would match a different parameter, and `conditionalAssignment`, which leaves a `var` that is never mutated. SwiftLint skips `redundant_sendable`, whose correction deletes a `Sendable` that a conformance in another file needs. SwiftFormat 0.64.8 is the first release that parses a closure such as `{ (x: T) throws in #expect(throws:) ... }` and that does not nest one `#require` inside another.
+
+## Supply chain
+
+Every product gets the same supply-chain checks, and no product configures them.
+
+- The web lanes end with `pnpm audit --prod --audit-level high`, so a known high or critical advisory in a production dependency fails the change.
+- The `codeql` job analyzes JavaScript and TypeScript on every pull request and push of a public product that has a web component. It uses `build-mode: none` on a hosted runner. Swift and Kotlin need a traced build, so CodeQL does not cover them yet. GitHub charges for code scanning on private repositories, so the job skips them.
+- The candidate job writes an SPDX SBOM of the product checkout. On a public product it attests the build provenance and the SBOM of every candidate file through GitHub artifact attestations, which `gh attestation verify` checks. GitHub stores attestations for private repositories only on Enterprise Cloud, so a private product's candidate carries neither. The SBOM never becomes a workflow artifact, so it costs no artifact storage.
 
 ## Formatting, hooks and commits
 
