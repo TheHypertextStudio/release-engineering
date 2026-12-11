@@ -94,6 +94,9 @@ class ProductPipelineTests(unittest.TestCase):
             if action.startswith('TheHypertextStudio/release-engineering/'):
                 self.assertTrue(action.endswith('@v1'), action)
                 continue
+            if action.startswith('./engine/actions/'):
+                # The engine checkout is the run's resolved tooling revision, so its actions are pinned too.
+                continue
             self.assertRegex(action, r'@[0-9a-f]{40}$')
 
     def test_concurrency_cancels_superseded_pull_requests_and_queues_main(self):
@@ -165,8 +168,30 @@ class ProductPipelineTests(unittest.TestCase):
                 self.assertNotEqual(permissions.get('packages'), 'write', name)
 
     def test_secrets_reach_only_release_jobs(self):
-        for name in ('plan', 'lane', 'emulator'):
+        for name in ('plan', 'emulator'):
             self.assertNotIn('secrets.', str(self.jobs[name]), name)
+        # The lane's only secret is the Turbo cache signing key, and only a main push receives it.
+        lane = dict(self.jobs['lane'])
+        key = lane.pop('env')['TURBO_REMOTE_CACHE_SIGNATURE_KEY']
+        self.assertNotIn('secrets.', str(lane))
+        self.assertIn("github.ref == 'refs/heads/main'", key)
+        self.assertIn("github.event_name == 'push'", key)
+        self.assertTrue(key.strip().endswith("secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY || '' }}"), key)
+
+    def test_main_web_lanes_and_candidates_share_the_studio_turbo_cache(self):
+        for name in ('lane', 'candidate'):
+            job = self.jobs[name]
+            with self.subTest(job=name):
+                self.assertEqual(job['permissions']['id-token'], 'write')
+                self.assertIn('secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY', job['env']['TURBO_REMOTE_CACHE_SIGNATURE_KEY'])
+                steps = job['steps']
+                cache = next(i for i, step in enumerate(steps) if step.get('uses') == './engine/actions/turbo-cache')
+                self.assertEqual(steps[cache]['with'], {
+                    'workload-identity-provider': '${{ vars.GCP_TURBO_CACHE_WIF_PROVIDER }}',
+                    'service-account': '${{ vars.GCP_TURBO_CACHE_SERVICE_ACCOUNT }}',
+                    'api': '${{ vars.TURBO_API }}', 'team': '${{ vars.TURBO_TEAM }}'})
+                check = next(i for i, step in enumerate(steps) if './run check' in step.get('run', '') or 'studio.ci create' in step.get('run', ''))
+                self.assertLess(cache, check)
 
     def test_codeql_scans_public_products_on_every_change(self):
         codeql = self.jobs['codeql']

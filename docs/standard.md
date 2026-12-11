@@ -142,6 +142,10 @@ Every product gets the same supply-chain checks, and no product configures them.
 
 A `cloud-run` component is a container image, whatever builds inside it. `./run build` and the candidate both run `docker build` with the repository root as the context, so a Dockerfile can copy shared modules, Gradle build logic or a pnpm workspace from anywhere in the repository. `build.dockerfile` names the Dockerfile relative to the component directory. The engine passes `NODE_VERSION` and `PNPM_VERSION` from `studio/toolchains.json` as build arguments to every image, so a Dockerfile that declares `ARG NODE_VERSION` builds with the pinned Node. `build.arguments` adds other build arguments, and it cannot set those two names. A service written with Gradle or any other non-Node build declares only the `cloud-run` component, and its lane installs no Node tools.
 
+## Turbo remote cache
+
+Every web lane and every candidate on a push to `main` authenticates to the shared Studio Turbo cache through `actions/turbo-cache`, from the same engine revision as the rest of the run. The action mints a short-lived Google ID token through workload identity, so no static cache token exists. Pull requests and every other event stay on the local cache, because they never receive the signing key or a token. The candidate therefore reuses what the `main` lanes of the same commit built. A product enables the cache with four repository variables, `GCP_TURBO_CACHE_WIF_PROVIDER`, `GCP_TURBO_CACHE_SERVICE_ACCOUNT`, `TURBO_API` and `TURBO_TEAM`, and the `TURBO_REMOTE_CACHE_SIGNATURE_KEY` secret, as `docs/remote-cache.md` describes. A product without them runs with the local cache and nothing fails.
+
 ## Formatting, hooks and commits
 
 `./run format` formats a product with one formatter per language: Prettier for JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML and Astro components (with the pinned `prettier-plugin-astro`), SwiftFormat for Swift, ktlint for Kotlin and Ruff for Python. It reads every formatter version and download digest from `studio/toolchains.json` and every style rule from `studio/lint/`. It formats in a private copy of the files, so no configuration a product carries can reach a formatter. Lock files, generated sources and anything `.gitattributes` marks `-format`, `linguist-generated` or `linguist-vendored` stay as they are.
@@ -220,6 +224,7 @@ The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in
 | `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
 | `HOMEBREW_TAP_TOKEN` | Contents write on `TheHypertextStudio/homebrew-tap`, read only by the promotion step |
 | `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET` | A Cloudflare Access service token in the `production` environment, read only by the health probe of a component that declares `health_access` |
+| `TURBO_REMOTE_CACHE_SIGNATURE_KEY` | The product's Turbo cache HMAC key, read only by web lanes and the candidate on a push to `main` |
 
 A Mac target never names its own provisioning setting. Its Release configuration sets `PROVISIONING_PROFILE_SPECIFIER` to `$(STUDIO_PROFILE_<BUNDLE>)`, where `<BUNDLE>` is the bundle identifier in upper case with every other character replaced by `_`. The component lists `direct_provisioning_profiles` as bundle identifier to profile name, and the engine passes each name in that setting. The conformance gate rejects any other variable. Every macOS release archive is universal, and the candidate fails if any Mach-O file in the app, including helpers and bundled command-line tools, lacks an `arm64` or `x86_64` slice.
 
