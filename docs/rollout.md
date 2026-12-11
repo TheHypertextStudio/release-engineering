@@ -49,6 +49,10 @@ These parts are implemented and covered by this repository's tests:
   is checked for both slices. Direct profiles use the engine-named
   `STUDIO_PROFILE_<BUNDLE>` setting, and the pipeline reads one documented set
   of secret names.
+- Direct Mac promotion creates the GitHub Release with notes from
+  `release-notes/<version>.md`, updates the shared Homebrew tap and publishes
+  the Sparkle feed through the update host. Workers components build and deploy
+  from their `cloudflare.config.ts` or Wrangler configuration without build facts.
 - Lint and format checks skip generated trees at any depth, and the plan's
   Node and Java lane flags reach the candidate and promote jobs intact.
 - `./run format`, the commit policy and the Git hooks live here. Formatter

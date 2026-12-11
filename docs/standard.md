@@ -112,7 +112,7 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 
 | Kind | `distribution` | Beta | Production |
 | --- | --- | --- | --- |
-| `macos` | `direct` | Sparkle beta feed | Developer ID DMG, notarized, Sparkle production feed, Homebrew cask |
+| `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host, Homebrew cask |
 | `macos` | `app-store` | TestFlight | App Store |
 | `gradle` application | `play` | Play internal track | Play production track |
 | `cloudflare-worker`, `static-site` | `workers` | Workers staging | Workers production |
@@ -120,6 +120,27 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 | `pnpm` package | `npm` | none | npm or GitHub Packages |
 
 A Mac app that cannot live in the App Sandbox, such as Curfew with its privileged helper, declares `distribution: direct`. Nothing else about its pipeline differs.
+
+### Direct Mac releases
+
+Promotion of a `direct` app runs three steps in order, and the journal records each one so a retry resumes where the last run stopped.
+
+1. It creates the GitHub Release `v<version>` at the candidate's commit. The notes are `release-notes/<version>.md` at the product root, the one release notes convention for every product. The candidate copies that file when it exists, and promotion fails before any production step when it does not. The release carries the DMG as `<App>-v<version>.dmg` and the Sparkle ZIP, and promotion downloads both over HTTPS and compares their SHA-256 to the reviewed bytes. A retry that finds the release must find the same bytes.
+2. It updates `Casks/<product>.rb` in `TheHypertextStudio/homebrew-tap`. It changes only the `version` and `sha256` lines, and it fails unless the cask's `url` resolves to the released DMG.
+3. It deploys the update host. `release.macos.sparkle.host` names the `distribution: workers` component that serves the feed, and the engine adds the candidate's `appcast.xml` to that Worker's production assets at the path of `feed_url`. The host deploys after the release exists, so the feed never names a missing download.
+
+`release.macos.sparkle.download_url` defaults to the GitHub Release, so the feed's enclosures point at `https://github.com/<repository>/releases/download/v<version>/`. A product that declares `release.hosting.bucket` keeps the older Cloud Storage feed instead.
+
+### Workers components
+
+A `cloudflare-worker` or `static-site` component needs no build facts. The engine finds its configuration by name in the component directory, in this order: `cloudflare.config.ts`, `wrangler.jsonc`, `wrangler.json`, `wrangler.toml`, `wrangler.config.ts`. `deploy.config` names a configuration in another directory, such as `hosting/cloudflare.config.ts`. A `build` script in the component's `package.json` runs first when it exists, so a site builds its pages before the Worker output.
+
+| Configuration | Build, once per environment | Promotion |
+| --- | --- | --- |
+| `cloudflare.config.ts` | `cf build --mode <environment>`, which writes a self-contained `.cloudflare/output` with the static assets | `cf deploy --prebuilt --mode <environment> --provision=false` |
+| Any Wrangler configuration | `wrangler deploy --dry-run --env <environment> --outdir .studio/worker/<environment>` | `wrangler deploy --no-bundle --env <environment>` with the reviewed configuration |
+
+The environments are always `staging` and `production`. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
 
 ## Credentials
 
@@ -135,6 +156,7 @@ The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in
 | `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD` | Play upload key |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Workers deployment |
 | `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
+| `HOMEBREW_TAP_TOKEN` | Contents write on `TheHypertextStudio/homebrew-tap`, read only by the promotion step |
 
 A Mac target never names its own provisioning setting. Its Release configuration sets `PROVISIONING_PROFILE_SPECIFIER` to `$(STUDIO_PROFILE_<BUNDLE>)`, where `<BUNDLE>` is the bundle identifier in upper case with every other character replaced by `_`. The component lists `direct_provisioning_profiles` as bundle identifier to profile name, and the engine passes each name in that setting. The conformance gate rejects any other variable. Every macOS release archive is universal, and the candidate fails if any Mach-O file in the app, including helpers and bundled command-line tools, lacks an `arm64` or `x86_64` slice.
 

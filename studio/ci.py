@@ -17,6 +17,7 @@ from .lifecycle import run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
 from .product_root import repository_relative_root, validate_product_root
 from .versioning import build_number, version_from_git
+from . import direct, workers
 
 
 def api(route, *, method=None, payload=None):
@@ -45,9 +46,10 @@ def verify_hosted(candidate):
     verify_run(candidate.data, record, metadata['default_branch'])
 
 
-def promotion_order(components):
+def promotion_order(components, host=None):
     rank = {'cloud-run':0, 'cloudflare-worker':0, 'swiftpm':1, 'pnpm':1, 'gradle':1, 'macos':2, 'static-site':3}
-    return sorted(components, key=lambda component: rank[component['kind']])
+    # The update host serves the feed, so it deploys only after the app's release exists.
+    return sorted(components, key=lambda component: (component['id'] == host, rank[component['kind']]))
 
 
 def candidate_build_number(offset, run_number, attempt):
@@ -156,6 +158,17 @@ def create(config, output, tooling_revision):
     from . import bindings
     resolved,files=bindings.snapshot(config,output,source_sha,api)
     artifacts=[artifact(path,output,'_bindings','policy') for path in files]
+    if any(item['kind']=='macos' and item.get('distribution')=='direct' for item in config.components):
+        update_host=direct.host(config)
+        if not update_host and not config['release'].get('hosting',{}).get('bucket'):
+            raise CandidateError('Direct distribution needs release.macos.sparkle.host, the Workers component that serves its feed')
+        if update_host and not any(item['id']==update_host and item.get('distribution')=='workers' for item in config.components):
+            raise CandidateError('release.macos.sparkle.host must name a component with distribution: workers')
+    notes=direct.release_notes(config.root,version)
+    if notes:
+        # Promotion publishes the notes reviewed with these bytes, never a newer branch's.
+        shutil.copyfile(notes,output/'release-notes.md')
+        artifacts.append(artifact(output/'release-notes.md',output,'_policy','release-notes'))
     for component in resolved:
         kind = component['kind']
         directory = output / component['id']
@@ -171,7 +184,8 @@ def create(config, output, tooling_revision):
                     import copy
                     from .config import Config
                     policy=copy.deepcopy(config.data)
-                    policy['release']['macos']['sparkle']['download_url']=policy['release']['macos']['sparkle']['download_url'].replace('{candidate_id}',identifier)
+                    sparkle=policy['release']['macos']['sparkle']
+                    sparkle['download_url']=(sparkle.get('download_url') or direct.download_url(config,version)).replace('{candidate_id}',identifier)
                     prepared=Config(config.root,policy)
                 paths = adapter.prepare(prepared, component, directory / channel, version, number, channel)
                 artifacts += [artifact(path, output, component['id'], channel) for path in paths]
@@ -188,6 +202,8 @@ def create(config, output, tooling_revision):
                                       revision=f'{component["deploy"]["environments"]["production"]["service"]}-{identifier}',source_sha=source_sha))
         elif kind == 'gradle':
             artifacts += _gradle_candidate(config, component, directory, output, version, number)
+        elif workers.derived(config.root, component):
+            artifacts += _worker_candidate(config, component, directory, output, source_sha)
         else:
             run(config, 'build', component=component['id'])
             source = config.root / component['path'] / component['build']['output']
@@ -240,6 +256,25 @@ def create(config, output, tooling_revision):
             _play_beta(candidate, component)
     write_review(candidate, output)
     return candidate
+
+
+def _worker_candidate(config, component, directory, output, source_sha):
+    """Build each environment's Worker output once; promotion deploys these files as they are."""
+    configuration = workers.config_path(config.root, component)
+    kind = workers.flavor(configuration)
+    metadata = {'flavor': kind, 'source_sha': source_sha}
+    if kind == 'wrangler':
+        binding = directory / configuration.name
+        shutil.copyfile(configuration, binding)
+        metadata['config'] = binding.relative_to(output).as_posix()
+    entries = []
+    for environment in workers.ENVIRONMENTS:
+        for command, cwd in workers.build_steps(config.root, component, environment):
+            execute(command, cwd=cwd)
+        target = directory / f'{environment}.zip'
+        pack_tree(workers.output_directory(config.root, component, environment), target)
+        entries.append(artifact(target, output, component['id'], environment, **metadata))
+    return entries
 
 
 def _gradle_candidate(config, component, directory, output, version, number):
@@ -381,6 +416,17 @@ def promote_component(config, candidate, component, environment):
         with tempfile.TemporaryDirectory() as staging:
             unpack(candidate.path.parent / matches[0]['path'], staging)
             return maven.publish(staging, config['owner_repository'])
+    if any(item['channel'] in workers.ENVIRONMENTS for item in matches):
+        entry = next((item for item in matches if item['channel'] == environment), None)
+        if entry is None: raise CandidateError(f'Candidate holds no {environment} Worker output')
+        with tempfile.TemporaryDirectory() as staging:
+            root = Path(staging)
+            unpack(candidate.path.parent/entry['path'], root/workers.CF_OUTPUT if entry['flavor']=='cf' else root)
+            if environment == 'production':
+                files = direct.host_files(config, candidate, component['id'])
+                if files: workers.add_assets(root, files)
+            binding = candidate.path.parent/entry['config'] if entry.get('config') else None
+            return workers.deploy(component, root, environment, entry['flavor'], source_sha=entry['source_sha'], config=binding)
     if component['kind'] in {'cloudflare-worker','static-site','pnpm'}:
         if len(matches)!=1: raise CandidateError('Component must select one immutable archive')
         with tempfile.TemporaryDirectory() as staging:
@@ -398,6 +444,9 @@ def promote_component(config, candidate, component, environment):
         from . import store
         result = {}
         hosting = config['release'].get('hosting',{})
+        if not hosting.get('bucket'):
+            # The GitHub Release holds the downloads and the update host serves the feed.
+            return {'state':'completed','hosting':'github-release'}
         for entry in matches:
             if entry['channel'] == 'direct':
                 source = candidate.path.parent / entry['path']
@@ -476,7 +525,7 @@ def _publish_record(config,candidate,journal,*,publish_hosting=True,state_overri
     if existing is None:
         execute(['gh','release','create',tag,'--repo',repository,'--target',candidate.data['source_sha'],
                  '--title',f'{config.product} {candidate.data["version"]} ({candidate.data["build_number"]})',
-                 '--notes',json.dumps(metadata,sort_keys=True)])
+                 '--notes',json.dumps(metadata,sort_keys=True),'--latest=false'])
     else:
         api(f'repos/{repository}/releases/{existing["id"]}',method='PATCH',payload={'body':json.dumps(metadata,sort_keys=True)})
     execute(['gh','release','upload',tag,str(path),str(candidate.path),str(candidate.path.with_suffix('.json.sha256')),'--repo',repository,'--clobber'])
@@ -512,11 +561,13 @@ def promote(config,candidate,review,journal_path):
                 _authorization_check(config,candidate)
                 result=journal.perform(f'dependency:{dependency["id"]}:{component["id"]}',lambda c=component,d=declared,m=dependent:promote_component(d,m,c,'production'))
                 require_completed(result)
-        for component in promotion_order([item for item in config.components if 'distribution' in item]):
+        for component in promotion_order([item for item in config.components if 'distribution' in item],host=direct.host(config)):
             _authorization_check(config,candidate)
             if component['kind']=='macos':
                 if component['distribution']=='direct':
-                    journal.perform(component['id']+':direct',lambda c=component:promote_component(config,candidate,c,'production'))
+                    require_completed(journal.perform(component['id']+':direct',lambda c=component:promote_component(config,candidate,c,'production')))
+                    release=require_completed(journal.perform(component['id']+':release',lambda:direct.github_release(config,candidate)))
+                    require_completed(journal.perform(component['id']+':homebrew',lambda r=release:direct.update_tap(config,candidate.data['version'],r['dmg_sha256'],r['dmg'])))
                 if component['distribution']=='app-store':
                     from . import store
                     journal.perform(component['id']+':store-upload',lambda c=component:store.upload(config,candidate,c,authorized_digest=candidate.digest))

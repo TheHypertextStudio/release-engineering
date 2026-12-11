@@ -426,6 +426,7 @@ jobs:
         working-directory: source
         env:
           STUDIO_MANIFEST_SHA256: ${{ steps.review.outputs.manifest_sha256 }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: python -I -m studio.ci "$STUDIO_RELEASE_ACTION" --root . --output "$RUNNER_TEMP/studio/candidate" --manifest-sha256 "$STUDIO_MANIFEST_SHA256"
 
   health:

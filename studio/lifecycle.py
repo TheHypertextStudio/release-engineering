@@ -3,7 +3,7 @@ import os
 import shutil
 import subprocess
 
-from . import toolchains
+from . import toolchains, workers
 from .config import ConfigError, channels
 from .toolchains import lint_config, tool_path
 
@@ -181,6 +181,12 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
             if not source.is_relative_to(config.root) or not target.is_relative_to(config.root) or source == target or target.is_relative_to(source):
                 raise ConfigError('Static copy paths must be distinct repository directories')
             shutil.copytree(source, target, dirs_exist_ok=True)
+            continue
+        if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
+            for command, directory in workers.build_steps(config.root, item, 'staging'):
+                if runner(command, directory):
+                    raise RuntimeError(f'{action} failed for component {item["id"]}')
+                results.append(command)
             continue
         commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
         for command in commands:
