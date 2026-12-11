@@ -45,7 +45,14 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([lane['component'] for lane in result['lanes']], ['android', 'server', 'protocol'])
         android = result['lanes'][0]
         self.assertEqual((android['kind'], android['java'], android['node'], android['apple']), ('gradle', True, False, False))
-        self.assertEqual((result['lanes'][1]['node'], result['lanes'][1]['java']), (True, False))
+        # The server has no package.json, so its lane needs neither Node nor its linters.
+        self.assertEqual((result['lanes'][1]['node'], result['lanes'][1]['java']), (False, False))
+
+    def test_a_node_cloud_run_service_gets_node(self):
+        config = self.load()
+        (config.root / 'server').mkdir()
+        (config.root / 'server' / 'package.json').write_text('{}')
+        self.assertTrue(plan(config)['lanes'][1]['node'])
 
     def test_emulator_matrix_expands_declared_api_levels(self):
         self.assertEqual(plan(self.load())['emulators'], [{'component': 'android', 'api_level': 34}, {'component': 'android', 'api_level': 36}])

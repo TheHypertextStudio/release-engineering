@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 from . import toolchains, workers
-from .config import ConfigError, channels
+from .config import IMAGE_PINS, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
 WEB = toolchains.WEB
@@ -56,16 +56,47 @@ def gradle_wrapper(root, cwd):
     return relative if relative.startswith('..') else f'./{relative}'
 
 
+def uses_node(component, directory):
+    """Whether a component's lane needs Node: every web kind, and a Cloud Run service with a package.json."""
+    if component['kind'] == 'cloud-run':
+        return (Path(directory) / 'package.json').is_file()
+    return component['kind'] in WEB
+
+
+def image_build_command(component, *, tag=None, labels=None):
+    """Build a service image from the repository root with the pinned Node and pnpm.
+
+    The command runs in the component directory, like every lifecycle command, so
+    the context climbs back to the root and a Dockerfile can copy shared modules.
+    """
+    build = component.get('build', {})
+    pins = toolchains.load()
+    arguments = {**{name: pins[key] for name, key in IMAGE_PINS.items()}, **build.get('arguments', {})}
+    command = ['docker', 'build', '--file', build.get('dockerfile', 'Dockerfile')]
+    for name, value in arguments.items():
+        command += ['--build-arg', f'{name}={value}']
+    for name, value in (labels or {}).items():
+        command += ['--label', f'{name}={value}']
+    if tag:
+        command += ['--tag', tag]
+    return [*command, os.path.relpath('.', component['path'])]
+
+
 def _gradle(*tasks, wrapper='./gradlew'):
     return [wrapper, *tasks, '--max-workers=2', '--no-daemon']
 
 
-def native_command(component, action, wrapper='./gradlew'):
+def native_command(component, action, wrapper='./gradlew', root=None):
     kind = component['kind']
     build = component.get('build', {})
     if kind == 'scripts' and action in {'setup', 'build'}:
         # Repository tooling installs only what its own lockfile pins and builds nothing.
         return ['pnpm', 'install', '--frozen-lockfile'] if action == 'setup' and component.get('_locked') else None
+    if kind == 'cloud-run' and action in {'setup', 'build'}:
+        if action == 'build':
+            return image_build_command(component)
+        if not uses_node(component, root if root is not None else os.getcwd()):
+            return ['docker', 'version']
     if action == 'dev':
         if kind in WEB and kind != 'scripts':
             return ['pnpm', 'run', 'dev']
@@ -150,6 +181,8 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind in WEB:
+        if not uses_node(component, root if root is not None else os.getcwd()):
+            return []
         return _web_lint(skip, component) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2'],
                                              ['pnpm', 'audit', '--prod', '--audit-level', 'high']]
     raise ConfigError(f'Unsupported kind {kind}')
@@ -208,7 +241,7 @@ def _component_commands(config, item, action, cwd, runner):
     else:
         wrapper = gradle_wrapper(config.root, cwd) if item['kind'] == 'gradle' else './gradlew'
         commands = (check_commands(item, cwd, config.data.get('generated', ()), wrapper) if action == 'check'
-                    else [native_command(item, action, wrapper)])
+                    else [native_command(item, action, wrapper, root=cwd)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
     for command, directory in steps:
@@ -243,7 +276,9 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         from .ci_setup import sign_in_to_packages
         hooks.install(config.root)
         sign_in_to_packages()
-        toolchains.ensure({item['kind'] for item in selected})
+        # An image-only service builds inside Docker, so it needs none of the Node tools.
+        toolchains.ensure({item['kind'] for item in selected
+                           if item['kind'] != 'cloud-run' or uses_node(item, config.root / item['path'])})
         for item in selected:
             manifest = config.root / item['path'] / 'package.json'
             if item['kind'] in WEB and manifest.is_file() and toolchains.write_package_manager(manifest):

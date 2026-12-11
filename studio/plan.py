@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import toolchains
 from .config import load_config
+from .lifecycle import uses_node
 
 # CodeQL languages it analyzes without building, by component kind. Swift and
 # Kotlin need a traced build, so they stay out until a lane can afford one.
@@ -18,7 +19,7 @@ def plan(config):
     lanes = [{'component': item['id'], 'kind': item['kind'],
               'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
               'java': item['kind'] == 'gradle',
-              'node': item['kind'] in toolchains.WEB,
+              'node': uses_node(item, config.root / item['path']),
               'services': bool(item.get('services'))} for item in components]
     emulators = [{'component': item['id'], 'api_level': level}
                  for item in components for level in item.get('emulator', {}).get('api_levels', [])]

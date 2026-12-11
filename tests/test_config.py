@@ -167,6 +167,13 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'distribution'):
             self.load(CONFIG.replace('    path: .', '    path: .\n    distribution: direct'))
 
+    def test_image_arguments_cannot_override_the_toolchain_pin(self):
+        service = CONFIG.replace('kind: swiftpm', 'kind: cloud-run').replace('    path: .', '    path: .\n    distribution: cloud-run').replace('    build:\n      configuration: release\n', '    build:\n      arguments:\n        SERVICE: api\n')
+        self.assertEqual(self.load(service).components[0]['build']['arguments'], {'SERVICE': 'api'})
+        for name in ('NODE_VERSION', 'PNPM_VERSION'):
+            with self.subTest(name=name), self.assertRaisesRegex(ConfigError, name):
+                self.load(service.replace('SERVICE: api', f'{name}: "22"'))
+
     def test_macos_requires_scheme_and_one_project_or_workspace(self):
         for declaration in (MACOS.replace('    scheme: Curfew\n', ''), MACOS.replace('    project: Curfew.xcodeproj\n', ''),
                             MACOS.replace('    project: Curfew.xcodeproj\n', '    project: Curfew.xcodeproj\n    workspace: Curfew.xcworkspace\n')):
