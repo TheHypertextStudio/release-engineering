@@ -119,6 +119,8 @@ A `gradle` component declares its device suites under `emulator`. `api_levels` l
 
 `./run dev` also depends only on the kind. A web component runs its `dev` script. A `gradle` component with an `application_id` installs its first declared device variant, or `debug`, on the connected device or emulator, and any other `gradle` component runs Gradle's `run` task, such as a server built with the `application` plugin. `./run setup` has already started the component's declared test services.
 
+A `gradle` component that uses Firebase sets `google_services` to the path of its `google-services.json` inside the component, such as `src/release/google-services.json`, and also declares its `application_id`. The candidate writes the `staging` environment's `GOOGLE_SERVICES_JSON_BASE64` secret to that path before it builds. It fails first when the secret is missing, is not a `google-services.json`, or has no Android client for the component's `application_id`. Products with several Firebase apps put every client in one file, which is the format Firebase already downloads. Pull request lanes and emulator jobs get no secrets, so a product's debug build must still build without the real file, for example with a placeholder its own build writes.
+
 Kotlin static analysis has two layers. ktlint owns formatting and style. detekt runs from `studio/lint/detekt.yml` and checks only size limits (60 lines per function outside `@Composable` functions, 600 lines per class) and unused imports, parameters, private declarations and variables. A private function that carries a Compose preview annotation, such as `@Preview` or `@PreviewLightDark`, is never reported as unused, because Android Studio and the screenshot tests call it. Every other detekt rule is listed and switched off, so a detekt upgrade cannot turn on a new default. detekt runs in full analysis mode without the build's classpath, which resolves each file's own declarations and never reports an unresolved library symbol as unused. detekt 2 is still an alpha, and the standard pins it because no stable release reads Kotlin 2.4. Products keep no detekt baseline, because a baseline is a per-product exception.
 
 `./gradlew check` runs with `studio/lint/verification.init.gradle`, which makes `check` depend on `apiCheck`, `checkLegacyAbi`, `koverVerify` and `jacocoTestCoverageVerification` in every project that defines them. A product turns a gate on by applying the plugin and setting its thresholds in its own build, and the lane then enforces it the same way it enforces unit tests.
@@ -243,6 +245,7 @@ The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in
 | `APPLE_API_PRIVATE_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect API key for notarization and the store |
 | `SPARKLE_PRIVATE_KEY` | Sparkle Ed25519 private key |
 | `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD` | Play upload key |
+| `GOOGLE_SERVICES_JSON_BASE64` | Base64 `google-services.json` for the environment's Firebase project |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Workers deployment |
 | `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
 | `HOMEBREW_TAP_TOKEN` | Contents write on `TheHypertextStudio/homebrew-tap`, read only by the promotion step |

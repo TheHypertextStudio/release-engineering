@@ -238,6 +238,10 @@ class ProductPipelineTests(unittest.TestCase):
         for name, job in self.jobs.items():
             self.assertIn('timeout-minutes', job, name)
 
+    def test_candidate_receives_the_environment_firebase_config(self):
+        prepare = next(step for step in self.jobs['candidate']['steps'] if 'studio.credentials --signing' in step.get('run', ''))
+        self.assertEqual(prepare['env']['GOOGLE_SERVICES_JSON_BASE64'], '${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}')
+
     def test_health_runs_on_schedule_and_may_file_issues(self):
         health = self.jobs['health']
         self.assertIn("github.event_name == 'schedule'", health['if'])
