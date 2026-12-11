@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from . import toolchains
-from .config import load_config
+from .config import load_config, packaged
 from .lifecycle import uses_node
 
 # CodeQL languages it analyzes without building, by component kind. Swift and
@@ -52,11 +52,11 @@ def plan(config):
     return {
         'lanes': lanes,
         'emulators': emulators,
-        'candidate': any(item.get('distribution') in DELIVERED for item in components),
+        'candidate': any(packaged(item) and item['distribution'] in DELIVERED for item in components),
         'apple': any(lane['apple'] for lane in lanes),
         'node_lanes': any(lane['node'] for lane in lanes),
         'java_lanes': any(lane['java'] for lane in lanes),
-        'app_store': any(item.get('distribution') == 'app-store' for item in components),
+        'app_store': any(packaged(item) and item['distribution'] == 'app-store' for item in components),
         'direct': any(item.get('distribution') == 'direct' for item in components),
         'health': any(item.get('health_url') for item in components),
         'health_access': any(item.get('health_access') for item in components),

@@ -12,7 +12,7 @@ import zipfile
 
 from .candidate import CandidateError, PromotionJournal, load_candidate, sha256, validate_promotion, write_candidate
 from . import toolchains
-from .config import load_config
+from .config import XCODE, load_config, packaged
 from .lifecycle import image_build_command, inputs, run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
 from .product_root import repository_relative_root, validate_product_root
@@ -47,7 +47,7 @@ def verify_hosted(candidate):
 
 
 def promotion_order(components, host=None):
-    rank = {'cloud-run':0, 'cloudflare-worker':0, 'swiftpm':1, 'pnpm':1, 'gradle':1, 'macos':2, 'static-site':3}
+    rank = {'cloud-run':0, 'cloudflare-worker':0, 'swiftpm':1, 'pnpm':1, 'gradle':1, 'macos':2, 'ios':2, 'static-site':3}
     # The update host serves the feed, so it deploys only after the app's release exists.
     return sorted(components, key=lambda component: (component['id'] == host, rank[component['kind']]))
 
@@ -92,7 +92,7 @@ def production_baseline(repository):
 
 def delivered(components):
     """Components that leave the candidate. A held component still builds and records its artifact."""
-    return [item for item in components if 'distribution' in item and not item.get('hold')]
+    return [item for item in components if packaged(item) and not item.get('hold')]
 
 
 def require_completed(result):
@@ -179,9 +179,9 @@ def create(config, output, tooling_revision):
         kind = component['kind']
         directory = output / component['id']
         directory.mkdir()
-        if 'distribution' not in component:
+        if not packaged(component):
             continue
-        if kind == 'macos':
+        if kind in XCODE:
             from . import macos, store
             for channel in [component['distribution']]:
                 adapter = macos if channel == 'direct' else store
@@ -261,6 +261,7 @@ def create(config, output, tooling_revision):
             promote_component(config, candidate, component, 'staging')
         elif component.get('distribution') == 'play':
             _play_beta(candidate, component)
+    testflight(config, candidate)
     write_review(candidate, output)
     return candidate
 
@@ -283,6 +284,14 @@ def _worker_candidate(config, component, directory, output, source_sha):
         pack_tree(workers.output_directory(config.root, component, environment), target)
         entries.append(artifact(target, output, component['id'], environment, **metadata))
     return entries
+
+
+def testflight(config, candidate):
+    """Deliver each App Store build to TestFlight, the beta channel. Promotion later finds it there."""
+    from . import store
+    return {component['id']: store.upload(config, candidate, component, authorized_digest=candidate.digest)
+            for component in delivered(config.components)
+            if component['distribution'] == 'app-store'}
 
 
 def _gradle_candidate(config, component, directory, output, version, number):
@@ -449,7 +458,7 @@ def promote_component(config, candidate, component, environment):
                 packages=list(root.glob('*.tgz'))
                 if len(packages)!=1: raise CandidateError('Package candidate must contain exactly one native package tarball')
                 return publish_npm(component,packages[0])
-    if component['kind'] == 'macos':
+    if component['kind'] in XCODE:
         if environment != 'production':
             raise CandidateError('Shipping identities do not deploy to staging')
         from . import store
@@ -574,7 +583,7 @@ def promote(config,candidate,review,journal_path):
                 require_completed(result)
         for component in promotion_order(delivered(config.components),host=direct.host(config)):
             _authorization_check(config,candidate)
-            if component['kind']=='macos':
+            if component['kind'] in XCODE:
                 if component['distribution']=='direct':
                     require_completed(journal.perform(component['id']+':direct',lambda c=component:promote_component(config,candidate,c,'production')))
                     release=require_completed(journal.perform(component['id']+':release',lambda:direct.github_release(config,candidate)))
@@ -631,8 +640,8 @@ def reconcile_one(config,candidate,journal_path):
     journal=PromotionJournal(journal_path,candidate.digest,on_save=save)
     def authorized(value): return _authorization_check(config,value)
     try:
-        for component in config.components:
-            if component['kind']!='macos' or component.get('distribution')!='app-store': continue
+        for component in delivered(config.components):
+            if component['kind'] not in XCODE or component['distribution']!='app-store': continue
             authorized(candidate)
             reviewed=journal.perform(component['id']+':store-review',lambda:store.submit(config,candidate,component,authorized_digest=candidate.digest))
             if reviewed.get('state')=='failed': continue

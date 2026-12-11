@@ -15,7 +15,7 @@ KINDS = {'macos', 'ios', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-w
          'homebrew-tap', 'dotnet'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
-    'ios': set(),
+    'ios': {'app-store'},
     'swiftpm': set(),
     'gradle': {'play', 'maven'},
     'pnpm': {'npm'},
@@ -47,7 +47,8 @@ RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset
 COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
              'health_access', 'services',
              # Apple facts
-             'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
+             'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_name', 'app_store_id',
+             'min_system_version', 'store_configuration', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
@@ -114,6 +115,13 @@ class Config:
 
     def __getitem__(self, key):
         return self.data[key]
+
+
+def packaged(component):
+    """Whether a candidate packages this component. An App Store app is packaged once its store record exists."""
+    if component.get('distribution') is None:
+        return False
+    return component['distribution'] != 'app-store' or 'app_store_id' in component
 
 
 def channels(config):
@@ -208,7 +216,7 @@ def _component(root, component):
                 _relative_path(root, component[key], key)
     if 'ui_test_plan' in component and kind != 'macos':
         raise ConfigError(f'{identifier}.ui_test_plan applies only to macos components')
-    for key in ('test_plan', 'ui_test_plan', 'bundle_id', 'store_scheme', 'app_store_id'):
+    for key in ('test_plan', 'ui_test_plan', 'bundle_id', 'store_scheme', 'app_store_id', 'app_name'):
         if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
             raise ConfigError(f'{identifier}.{key} must be a value')
     for key in ('direct_provisioning_profiles', 'store_provisioning_profiles'):
@@ -216,6 +224,8 @@ def _component(root, component):
         if not isinstance(profiles, dict) or any(not isinstance(bundle, str) or not isinstance(name, str) or not name for bundle, name in profiles.items()):
             raise ConfigError(f'{identifier}.{key} must map each bundle identifier to its profile name; '
                               'the engine passes direct profiles as STUDIO_PROFILE_<BUNDLE>')
+    if 'app_store_id' in component and not re.fullmatch(r'\d+', str(component['app_store_id'])):
+        raise ConfigError(f'{identifier}.app_store_id must be the numeric App Store Connect app identifier')
     if kind == 'gradle' and distribution == 'play':
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier} requires the Android application_id it publishes')
