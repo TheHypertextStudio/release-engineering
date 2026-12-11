@@ -1,66 +1,119 @@
 import json
-from pathlib import Path
+import shutil
 import tempfile
 import unittest
-from studio.conformance import check
-from studio.config import Config
+from pathlib import Path
+
+from studio.config import load_config
+from studio.conformance import FORBIDDEN, check, template
+from test_config import MACOS
+
+ROOT = Path(__file__).resolve().parents[1]
+
 
 class ConformanceTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name)
-        self.config=Config(self.root,{'product':'app','repository':'Studio/app','components':[],'release':{}})
-        (self.root/'studio.lock.json').write_text(json.dumps({'repository':'TheHypertextStudio/release-engineering','revision':'a'*40,'version':'v0.1.0','sha256':'b'*64}))
-        (self.root/'run').write_text("version='v0.1.0'\nexpected='"+'b'*64+"'\n")
-    def test_rejects_product_signing_and_moving_workflow_refs(self):
-        workflows=self.root/'.github/workflows'; workflows.mkdir(parents=True)
-        (workflows/'candidate.yml').write_text('jobs:\n  build:\n    uses: TheHypertextStudio/release-engineering/.github/workflows/candidate.yml@main\n')
-        with self.assertRaises(ValueError): check(self.config)
-        (workflows/'candidate.yml').write_text('jobs:\n  build:\n    uses: TheHypertextStudio/release-engineering/.github/workflows/candidate.yml@'+'a'*40+'\n')
-        check(self.config)
-        (self.root/'release.sh').write_text('codesign --force app.app')
-        with self.assertRaises(ValueError): check(self.config)
-    def test_legacy_exception_requires_identical_disabled_file(self):
-        workflows=self.root/'.github/workflows'; workflows.mkdir(parents=True)
-        legacy=workflows/'release.yml'; legacy.write_text('on: [push]\njobs: {}\n')
-        self.config.data['release']['legacy_files']=['.github/workflows/release.yml']
-        with self.assertRaises(ValueError): check(self.config)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / 'studio.yaml').write_text(MACOS)
+        workflows = self.root / '.github/workflows'
+        workflows.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'templates/studio.yml', workflows / 'studio.yml')
+        shutil.copyfile(ROOT / 'templates/run', self.root / 'run')
+        (self.root / 'run').chmod(0o755)
 
-    def test_placeholder_pins_are_not_releases(self):
-        path=self.root/'studio.lock.json'
-        original=json.loads(path.read_text())
-        for key,length in [('revision',40),('sha256',64)]:
-            path.write_text(json.dumps({**original,key:'0'*length}))
-            with self.assertRaises(ValueError): check(self.config)
+    def config(self):
+        return load_config(self.root / 'studio.yaml')
 
-    def test_sdk_and_workflow_input_must_match_lock(self):
-        workflow=self.root/'.github/workflows/candidate.yml'
-        workflow.parent.mkdir(parents=True)
-        workflow.write_text("tooling_revision: '"+'c'*40+"'\n")
-        with self.assertRaises(ValueError): check(self.config)
+    def test_canonical_product_passes_and_reports_no_pin(self):
+        result = check(self.config())
+        self.assertEqual(result['status'], 'passed')
+        self.assertNotIn('tooling_revision', result)
 
-        workflow.unlink()
-        project=self.root/'App.xcodeproj/project.pbxproj'
-        project.parent.mkdir()
-        project.write_text('repositoryURL = "https://github.com/TheHypertextStudio/release-engineering.git"; requirement = {kind = revision; revision = "'+'c'*40+'";};')
-        with self.assertRaises(ValueError): check(self.config)
+    def test_templates_are_what_products_must_copy(self):
+        self.assertEqual(template('studio.yml'), (ROOT / 'templates/studio.yml').read_bytes())
+        self.assertEqual(template('run'), (ROOT / 'templates/run').read_bytes())
+
+    def test_any_other_workflow_fails(self):
+        (self.root / '.github/workflows/release.yml').write_text('on: workflow_dispatch\njobs: {}\n')
+        with self.assertRaisesRegex(ValueError, 'release.yml'):
+            check(self.config())
+
+    def test_local_composite_actions_fail(self):
+        action = self.root / '.github/actions/setup/action.yml'
+        action.parent.mkdir(parents=True)
+        action.write_text('runs: {using: composite, steps: []}\n')
+        with self.assertRaisesRegex(ValueError, 'action'):
+            check(self.config())
+
+    def test_caller_workflow_and_launcher_bytes_must_match(self):
+        workflow = self.root / '.github/workflows/studio.yml'
+        workflow.write_bytes(workflow.read_bytes() + b'\n# local tweak\n')
+        with self.assertRaisesRegex(ValueError, 'studio.yml'):
+            check(self.config())
+        shutil.copyfile(ROOT / 'templates/studio.yml', workflow)
+        launcher = self.root / 'run'
+        launcher.write_bytes(launcher.read_bytes().replace(b'v1', b'v2'))
+        with self.assertRaisesRegex(ValueError, 'run'):
+            check(self.config())
+
+    def test_launcher_must_be_executable(self):
+        (self.root / 'run').chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'executable'):
+            check(self.config())
+
+    def test_missing_caller_workflow_fails(self):
+        (self.root / '.github/workflows/studio.yml').unlink()
+        with self.assertRaisesRegex(ValueError, 'studio.yml'):
+            check(self.config())
+
+    def test_every_forbidden_toolchain_lint_and_pin_file_fails(self):
+        for name in ('.nvmrc', '.node-version', '.tool-versions', '.java-version', '.xcode-version', '.swiftlint.yml',
+                     '.swiftformat', '.eslintrc.json', 'eslint.config.mjs', '.prettierrc', 'prettier.config.js', 'studio.lock.json'):
+            with self.subTest(name=name):
+                self.assertTrue(any(pattern.match(name) for pattern in FORBIDDEN), name)
+                path = self.root / 'web' / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text('{}')
+                with self.assertRaisesRegex(ValueError, 'forbidden'):
+                    check(self.config())
+                path.unlink()
+
+    def test_package_manager_pins_fail(self):
+        (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'packageManager': 'pnpm@11.9.0'}))
+        with self.assertRaisesRegex(ValueError, 'packageManager'):
+            check(self.config())
+
+    def test_gradle_wrapper_must_use_the_standard_gradle(self):
+        properties = self.root / 'gradle/wrapper/gradle-wrapper.properties'
+        properties.parent.mkdir(parents=True)
+        properties.write_text('distributionUrl=https\\://services.gradle.org/distributions/gradle-9.7.1-bin.zip\n')
+        with self.assertRaisesRegex(ValueError, 'Gradle'):
+            check(self.config())
+
+    def test_release_and_signing_scripts_fail(self):
+        (self.root / 'scripts').mkdir()
+        (self.root / 'scripts/release.sh').write_text('xcrun notarytool submit app.zip --wait\n')
+        with self.assertRaisesRegex(ValueError, 'shared release policy'):
+            check(self.config())
+
+    def test_invalid_declaration_fails(self):
+        (self.root / 'studio.yaml').write_text(MACOS.replace('components:', 'toolchain:\n  node: "22"\ncomponents:'))
+        from studio.config import ConfigError
+        with self.assertRaises(ConfigError):
+            check(self.config())
 
     def test_declared_apple_team_rejects_a_personal_debug_override(self):
-        project=self.root/'App.xcodeproj/project.pbxproj'
+        (self.root / 'studio.yaml').write_text(MACOS + '  macos:\n    team_id: T95VDD3A4W\n')
+        project = self.root / 'Curfew.xcodeproj/project.pbxproj'
         project.parent.mkdir()
-        self.config.data['components']=[{'id':'app','kind':'macos','path':'.','project':'App.xcodeproj'}]
-        self.config.data['release']['macos']={'team_id':'T95VDD3A4W'}
         project.write_text('DEVELOPMENT_TEAM = T95VDD3A4W;\n"DEVELOPMENT_TEAM" = "39AB9DY3K8";\n')
-        with self.assertRaisesRegex(ValueError,'team'): check(self.config)
+        with self.assertRaisesRegex(ValueError, 'team'):
+            check(self.config())
         project.write_text('DEVELOPMENT_TEAM = T95VDD3A4W;\n')
-        self.assertEqual(check(self.config)['status'],'passed')
+        self.assertEqual(check(self.config())['status'], 'passed')
 
-    def test_declared_apple_team_rejects_unbound_or_empty_project_team(self):
-        project=self.root/'App.xcodeproj/project.pbxproj'
-        project.parent.mkdir()
-        self.config.data['components']=[{'id':'app','kind':'macos','path':'.','project':'App.xcodeproj'}]
-        self.config.data['release']['macos']={'team_id':'T95VDD3A4W'}
-        for content in ('CODE_SIGN_STYLE = Automatic;\n','DEVELOPMENT_TEAM = "";\n'):
-            with self.subTest(content=content):
-                project.write_text(content)
-                with self.assertRaisesRegex(ValueError,'team'): check(self.config)
+
+if __name__ == '__main__':
+    unittest.main()

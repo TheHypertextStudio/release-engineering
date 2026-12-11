@@ -1,0 +1,168 @@
+"""The shared product pipeline and its canonical caller."""
+from pathlib import Path
+import re
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / '.github/workflows'
+
+
+def load(path):
+    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+
+
+def needs(job):
+    value = job.get('needs', [])
+    return [value] if isinstance(value, str) else list(value)
+
+
+class CallerTemplateTests(unittest.TestCase):
+    def setUp(self):
+        self.caller = load(ROOT / 'templates/studio.yml')
+
+    def test_caller_triggers_cover_every_event_the_pipeline_handles(self):
+        triggers = self.caller['on']
+        self.assertEqual(triggers['pull_request']['types'], ['opened', 'synchronize', 'reopened', 'closed'])
+        self.assertEqual(triggers['push']['branches'], ['main'])
+        self.assertTrue(triggers['schedule'])
+        inputs = triggers['workflow_dispatch']['inputs']
+        self.assertIn('promote', inputs)
+        self.assertIn('evidence', inputs)
+
+    def test_caller_only_delegates_to_the_moving_v1_pipeline(self):
+        jobs = self.caller['jobs']
+        self.assertEqual(list(jobs), ['studio'])
+        self.assertEqual(jobs['studio']['uses'], 'TheHypertextStudio/release-engineering/.github/workflows/product.yml@v1')
+        self.assertEqual(jobs['studio']['secrets'], 'inherit')
+        self.assertNotIn('with', jobs['studio'])
+
+
+class ProductPipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (WORKFLOWS / 'product.yml').read_text()
+        self.workflow = load(WORKFLOWS / 'product.yml')
+        self.jobs = self.workflow['jobs']
+
+    def test_is_reusable_without_product_inputs(self):
+        self.assertEqual(self.workflow['on']['workflow_call'].get('inputs', {}), {})
+
+    def test_conformance_runs_first_and_gates_every_other_job(self):
+        plan = self.jobs['plan']
+        runs = [step.get('run', '') for step in plan['steps']]
+        conform = next(i for i, run in enumerate(runs) if ' conform' in run)
+        self.assertLess(conform, next(i for i, run in enumerate(runs) if 'studio.plan' in run))
+        for name, job in self.jobs.items():
+            if name == 'plan':
+                continue
+            self.assertIn('plan', needs(job), name)
+
+    def test_every_job_has_a_timeout_and_hosted_runner(self):
+        for name, job in self.jobs.items():
+            self.assertIn('timeout-minutes', job, name)
+        self.assertNotIn('self-hosted', self.text)
+        for label in re.findall(r"'((?:ubuntu|macos)[\w.-]*)'", self.text):
+            self.assertIn(label, {'ubuntu-latest', 'macos-26'})
+
+    def test_third_party_actions_are_pinned_by_commit(self):
+        for action in re.findall(r'uses:\s*([^\s#]+)', self.text):
+            if action.startswith('TheHypertextStudio/release-engineering/'):
+                self.assertTrue(action.endswith('@v1'), action)
+                continue
+            self.assertRegex(action, r'@[0-9a-f]{40}$')
+
+    def test_concurrency_cancels_superseded_pull_requests_and_queues_main(self):
+        concurrency = self.workflow['concurrency']
+        self.assertIn('pull_request.number', concurrency['group'])
+        self.assertIn("github.event_name == 'pull_request'", concurrency['cancel-in-progress'])
+        self.assertEqual(self.jobs['promote']['concurrency']['cancel-in-progress'], 'false')
+
+    def test_closed_pull_requests_run_no_lane(self):
+        for name, job in self.jobs.items():
+            if name == 'studio':
+                continue
+            self.assertIn("github.event.action != 'closed'", job.get('if', '') + self.jobs['plan']['if'], name)
+
+    def test_lanes_select_runners_and_toolchains_from_the_plan(self):
+        lane = self.jobs['lane']
+        self.assertIn('fromJSON(needs.plan.outputs.lanes)', str(lane['strategy']['matrix']))
+        self.assertIn("'macos-26'", lane['runs-on'])
+        steps = lane['steps']
+        node = next(step for step in steps if 'actions/setup-node@' in step.get('uses', ''))
+        self.assertEqual(node['with']['node-version'], '${{ needs.plan.outputs.node }}')
+        java = next(step for step in steps if 'actions/setup-java@' in step.get('uses', ''))
+        self.assertEqual(java['with']['java-version'], '${{ needs.plan.outputs.java }}')
+        runs = ' '.join(step.get('run', '') for step in steps)
+        for command in ('./run setup', './run check', './run build'):
+            self.assertIn(command, runs)
+
+    def test_android_emulators_run_on_hosted_kvm(self):
+        emulator = self.jobs['emulator']
+        self.assertEqual(emulator['runs-on'], 'ubuntu-latest')
+        self.assertIn('fromJSON(needs.plan.outputs.emulators)', str(emulator['strategy']['matrix']))
+        self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
+        runner = next(step for step in emulator['steps'] if 'android-emulator-runner@' in step.get('uses', ''))
+        self.assertIn('./run connected', runner['with']['script'])
+
+    def test_candidate_runs_only_after_lanes_on_main_pushes(self):
+        candidate = self.jobs['candidate']
+        self.assertEqual(candidate['environment'], 'staging')
+        self.assertIn("github.event_name == 'push'", candidate['if'])
+        self.assertIn("github.ref == 'refs/heads/main'", candidate['if'])
+        self.assertTrue({'lane', 'emulator'} <= set(needs(candidate)))
+        runs = ' '.join(step.get('run', '') for step in candidate['steps'])
+        self.assertIn('--tooling-revision', runs)
+
+    def test_promotion_requires_dispatch_and_never_rebuilds(self):
+        promote = self.jobs['promote']
+        self.assertEqual(promote['environment'], 'production')
+        self.assertIn("github.event_name == 'workflow_dispatch'", promote['if'])
+        self.assertIn('github.event.inputs.promote', promote['if'])
+        runs = ' '.join(step.get('run', '') for step in promote['steps'])
+        for forbidden in ('./run build', './run check', 'studio.ci create'):
+            self.assertNotIn(forbidden, runs)
+        self.assertIn('steps.candidate.outputs.tooling_revision', str(promote['steps']))
+
+    def test_package_write_belongs_to_production_promotion_only(self):
+        for name, job in self.jobs.items():
+            permissions = job.get('permissions', {})
+            if name == 'promote':
+                self.assertEqual(permissions['packages'], 'write')
+            else:
+                self.assertNotEqual(permissions.get('packages'), 'write', name)
+
+    def test_secrets_reach_only_release_jobs(self):
+        for name in ('plan', 'lane', 'emulator'):
+            self.assertNotIn('secrets.', str(self.jobs[name]), name)
+
+    def test_health_runs_on_schedule_and_may_file_issues(self):
+        health = self.jobs['health']
+        self.assertIn("github.event_name == 'schedule'", health['if'])
+        self.assertEqual(health['permissions']['issues'], 'write')
+        self.assertIn('./run health', ' '.join(step.get('run', '') for step in health['steps']))
+
+    def test_aggregate_check_fails_when_any_job_failed(self):
+        studio = self.jobs['studio']
+        self.assertIn('always()', studio['if'])
+        self.assertTrue({'plan', 'lane', 'emulator', 'candidate'} <= set(needs(studio)))
+
+
+class RepositoryWorkflowTests(unittest.TestCase):
+    def test_pin_and_per_product_lifecycle_workflows_are_gone(self):
+        for name in ('update-pins.yml', 'candidate.yml', 'promote.yml', 'validate.yml'):
+            self.assertFalse((WORKFLOWS / name).exists(), name)
+        self.assertFalse((ROOT / 'studio/pins.py').exists())
+
+    def test_release_moves_v1_only_after_ci_passes_on_main(self):
+        release = load(WORKFLOWS / 'release.yml')
+        trigger = release['on']['workflow_run']
+        self.assertEqual(trigger['branches'], ['main'])
+        job = next(iter(release['jobs'].values()))
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", job['if'])
+        text = (WORKFLOWS / 'release.yml').read_text()
+        self.assertIn('refs/tags/v1', text)
+        self.assertIn('github.event.workflow_run.head_sha', text)
+
+
+if __name__ == '__main__':
+    unittest.main()
