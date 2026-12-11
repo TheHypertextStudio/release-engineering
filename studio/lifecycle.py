@@ -60,7 +60,26 @@ def _gradle(*tasks, wrapper='./gradlew'):
     return [wrapper, *tasks, '--max-workers=2', '--no-daemon']
 
 
-def native_command(component, action, wrapper='./gradlew'):
+def _connected(component, wrapper, target):
+    """Instrumented tests on a declared emulator variant or Gradle Managed Device, never an undeclared one."""
+    emulator = component.get('emulator') if component['kind'] == 'gradle' else None
+    if not emulator:
+        raise ConfigError(f'{component.get("id", component["kind"])} declares no Android emulator suites')
+    variant, device = target.get('variant'), target.get('device')
+    if variant and variant not in emulator.get('variants', ['debug'] if device else []):
+        raise ConfigError(f'{component.get("id")} declares no emulator variant {variant}')
+    if device:
+        if device not in emulator.get('managed_devices', []):
+            raise ConfigError(f'{component.get("id")} declares no managed device {device}')
+        # Hosted runners have no GPU, so managed emulators render in software.
+        return _gradle(f'{device}{(variant or "debug")[:1].upper()}{(variant or "debug")[1:]}AndroidTest',
+                       '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', wrapper=wrapper)
+    if variant:
+        return _gradle(f'connected{variant[:1].upper()}{variant[1:]}AndroidTest', wrapper=wrapper)
+    return _gradle('connectedCheck', wrapper=wrapper)
+
+
+def native_command(component, action, wrapper='./gradlew', target=None):
     kind = component['kind']
     build = component.get('build', {})
     if kind == 'scripts' and action in {'setup', 'build'}:
@@ -80,9 +99,7 @@ def native_command(component, action, wrapper='./gradlew'):
         if kind == 'gradle':
             return _gradle('dependencies', wrapper=wrapper)
     if action == 'connected':
-        if kind == 'gradle' and component.get('emulator'):
-            return _gradle('connectedCheck', wrapper=wrapper)
-        raise ConfigError(f'{component.get("id", kind)} declares no Android emulator API levels')
+        return _connected(component, wrapper, target or {})
     if action == 'build':
         profile = build.get('profile')
         if profile == 'cloudflare-worker':
@@ -201,13 +218,13 @@ def _services(selected, runner):
     return started
 
 
-def _component_commands(config, item, action, cwd, runner):
+def _component_commands(config, item, action, cwd, runner, target=None):
     if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
         steps = workers.build_steps(config.root, item, 'staging')
     else:
         wrapper = gradle_wrapper(config.root, cwd) if item['kind'] == 'gradle' else './gradlew'
         commands = (check_commands(item, cwd, config.data.get('generated', ()), wrapper) if action == 'check'
-                    else [native_command(item, action, wrapper)])
+                    else [native_command(item, action, wrapper, target)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
     for command, directory in steps:
@@ -217,7 +234,7 @@ def _component_commands(config, item, action, cwd, runner):
     return results
 
 
-def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute):
+def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute, target=None):
     if action == 'doctor':
         return doctor(config, runner)
     if action == 'provision':
@@ -268,5 +285,5 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
             shutil.copytree(source, target, dirs_exist_ok=True)
             continue
         with inputs(item):
-            results += _component_commands(config, item, action, cwd, runner)
+            results += _component_commands(config, item, action, cwd, runner, target)
     return results

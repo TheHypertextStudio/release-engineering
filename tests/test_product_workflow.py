@@ -119,6 +119,14 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
         runner = next(step for step in emulator['steps'] if 'android-emulator-runner@' in step.get('uses', ''))
         self.assertIn('./run connected', runner['with']['script'])
+        self.assertIn('--variant', runner['with']['script'])
+        self.assertEqual(runner['if'], "matrix.api_level != ''")
+        managed = next(step for step in emulator['steps'] if '--device' in step.get('run', ''))
+        self.assertEqual(managed['if'], "matrix.device != ''")
+        results = next(step for step in emulator['steps'] if 'upload-artifact@' in step.get('uses', ''))
+        self.assertEqual(results['if'], 'always()')
+        self.assertIn('androidTest-results', results['with']['path'])
+        self.assertEqual(results['with']['retention-days'], '2')
 
     def test_candidate_runs_only_after_lanes_on_main_pushes(self):
         candidate = self.jobs['candidate']

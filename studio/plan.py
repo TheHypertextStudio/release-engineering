@@ -17,8 +17,14 @@ def plan(config):
               'java': item['kind'] == 'gradle',
               'node': item['kind'] in toolchains.WEB,
               'services': bool(item.get('services'))} for item in components]
-    emulators = [{'component': item['id'], 'api_level': level}
-                 for item in components for level in item.get('emulator', {}).get('api_levels', [])]
+    emulators = []
+    for item in components:
+        emulator = item.get('emulator', {})
+        variants = emulator.get('variants')
+        emulators += [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': ''}
+                      for level in emulator.get('api_levels', []) for variant in variants or ['']]
+        emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device}
+                      for device in emulator.get('managed_devices', []) for variant in variants or ['debug']]
     return {
         'lanes': lanes,
         'emulators': emulators,

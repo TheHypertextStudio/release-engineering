@@ -216,6 +216,17 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'hold'):
             self.load(CONFIG.replace('    build:\n      configuration: release\n', '    hold: true\n'))
 
+    def test_emulator_suites_name_variants_and_managed_devices(self):
+        android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    emulator:\n      api_levels: [35]\n      variants: [plainDebug, gmsDebug]\n      managed_devices: [phoneApi34, acceptanceGroup]\n')
+        self.assertEqual(self.load(android).components[0]['emulator']['managed_devices'], ['phoneApi34', 'acceptanceGroup'])
+        self.load(android.replace('      api_levels: [35]\n', ''))
+        for broken in (('[plainDebug, gmsDebug]', '[PlainDebug]'), ('[plainDebug, gmsDebug]', '[]'),
+                       ('[phoneApi34, acceptanceGroup]', '[phone-api-34]'), ('      variants', '      flavors')):
+            with self.subTest(broken=broken), self.assertRaises(ConfigError):
+                self.load(android.replace(*broken))
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('      api_levels: [35]\n', '').replace('      managed_devices: [phoneApi34, acceptanceGroup]\n', ''))
+
     def test_health_urls_must_be_https(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n')
         self.assertEqual(self.load(site).components[0]['health_url'], 'https://example.com/health')

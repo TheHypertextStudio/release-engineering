@@ -168,7 +168,7 @@ jobs:
           retention-days: 3
 
   emulator:
-    name: ${{ matrix.component }} on Android ${{ matrix.api_level }}
+    name: ${{ matrix.component }} on ${{ matrix.device || format('Android {0}', matrix.api_level) }} ${{ matrix.variant }}
     needs: plan
     if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.plan.outputs.emulators != '[]'
     # Android emulators need x86 KVM, which only GitHub-hosted Linux provides.
@@ -187,6 +187,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      STUDIO_COMPONENT: ${{ matrix.component }}
+      STUDIO_VARIANT: ${{ matrix.variant }}
+      STUDIO_DEVICE: ${{ matrix.device }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -217,15 +220,30 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: ./run setup --component "$STUDIO_COMPONENT"
-        env:
-          STUDIO_COMPONENT: ${{ matrix.component }}
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        if: matrix.api_level != ''
         with:
           api-level: ${{ matrix.api_level }}
           arch: x86_64
           target: google_apis
           working-directory: product
-          script: ./run connected --component ${{ matrix.component }}
+          script: ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT"
+      - name: Run the suite on its Gradle Managed Device
+        if: matrix.device != ''
+        run: ./run connected --component "$STUDIO_COMPONENT" --device "$STUDIO_DEVICE" --variant "$STUDIO_VARIANT"
+      - name: Keep device test results and captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-tests-${{ matrix.component }}-${{ matrix.device || matrix.api_level }}-${{ matrix.variant || 'all' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            product/**/build/outputs/androidTest-results/**
+            product/**/build/outputs/connected_android_test_additional_output/**
+            product/**/build/outputs/managed_device_android_test_additional_output/**
+          if-no-files-found: ignore
+          compression-level: 9
+          # Results only need to outlive review; two days keeps a month of runs inside the artifact cap.
+          retention-days: 2
 
   candidate:
     name: Candidate
