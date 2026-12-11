@@ -1,7 +1,9 @@
 """Maven libraries: stage publications into the candidate, upload the staged bytes on promotion."""
 import os
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from .network import urlopen
 
 
 def stage_command(repository):

@@ -61,16 +61,37 @@ class ToolchainPinTests(unittest.TestCase):
             self.assertEqual(binary.read_bytes(), b'#!/bin/sh\necho tool\n')
             self.assertTrue(os.access(binary, os.X_OK))
 
-    def test_downloads_use_curl_when_python_has_no_certificate_store(self):
-        # python.org's macOS Python ships without CA certificates until its installer script runs.
-        import ssl
-        from urllib.error import URLError
-        failure = URLError(ssl.SSLCertVerificationError('unable to get local issuer certificate'))
-        completed = subprocess.CompletedProcess([], 0, stdout=b'bytes', stderr=b'')
-        with patch('studio.toolchains.urlopen', side_effect=failure), \
-                patch('studio.toolchains.subprocess.run', return_value=completed) as run:
-            self.assertEqual(toolchains._download('https://github.com/example/tool'), b'bytes')
-        self.assertEqual(run.call_args.args[0][0], 'curl')
+    def test_the_jdk_is_a_digest_pinned_temurin_build_for_each_platform(self):
+        pins = toolchains.load()
+        tag = 'jdk-' + pins['java']['version'].replace('+', '%2B')
+        for platform in ('darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64'):
+            with self.subTest(platform=platform):
+                asset = toolchains.asset('java', platform)
+                self.assertTrue(asset['url'].startswith(f'https://github.com/adoptium/temurin21-binaries/releases/download/{tag}/'))
+                self.assertTrue(asset['url'].endswith('.tar.gz'))
+                self.assertRegex(asset['sha256'], r'^[0-9a-f]{64}$')
+
+    def test_java_installs_the_pinned_archive_without_asking_an_api(self):
+        import hashlib, io, tarfile
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:gz') as archive:
+            body = b'#!/bin/sh\n'
+            info = tarfile.TarInfo('jdk-21/bin/java')
+            info.size = len(body)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(body))
+        archive = data.getvalue()
+        pins = {'java': {'distribution': 'temurin', 'version': '21.0.0+1', 'platforms': {'linux-x64': {
+            'url': 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.0%2B1/jdk.tar.gz',
+            'sha256': hashlib.sha256(archive).hexdigest()}}}}
+        with tempfile.TemporaryDirectory() as folder, \
+                patch('studio.toolchains.load', return_value=pins), \
+                patch('studio.toolchains._platform', return_value=('linux', 'x64')), \
+                patch('studio.toolchains._download', return_value=archive) as download, \
+                patch.dict('os.environ', {'XDG_CACHE_HOME': folder}):
+            home = toolchains._install_java()
+            self.assertTrue((home / 'bin/java').is_file())
+        self.assertEqual([call.args[0] for call in download.call_args_list], [pins['java']['platforms']['linux-x64']['url']])
 
     def test_downloaded_tool_must_match_its_pinned_digest(self):
         with patch('studio.toolchains._download', return_value=b'tampered'):
