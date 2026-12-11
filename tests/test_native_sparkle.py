@@ -4,12 +4,15 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from studio.macos import _appcast
 from studio.config import Config
 
+# Sparkle's signing tools and codesign exist only on macOS; the engine CI runs this on its native job.
+@unittest.skipUnless(sys.platform == 'darwin', 'Sparkle tools run only on macOS')
 class NativeSparkleTests(unittest.TestCase):
     def test_official_sparkle_signs_and_verifies_the_final_archive(self):
         tools=Path(__file__).resolve().parents[1]/'.build/artifacts/sparkle/Sparkle/bin'

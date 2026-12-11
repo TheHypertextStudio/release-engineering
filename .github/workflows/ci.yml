@@ -1,6 +1,9 @@
 name: Verify release engineering
 on:
+  # A branch push already runs as its pull request, and hosted macOS capacity is
+  # the bottleneck, so only main runs on push.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -9,9 +12,34 @@ concurrency:
   group: engine-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Decide whether the change touches native code
+        id: diff
+        env:
+          # Hosted macOS runners queue for the whole organization, so only changes that
+          # the Swift package or the Sparkle tools can observe wait for one.
+          NATIVE: '^(Package\.swift|Package\.resolved|Sources/|tests/DistributionTests/|studio/macos\.py|studio/tools\.py|tests/test_native_sparkle\.py)'
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo native=true >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -Eq "$NATIVE"; then
+            echo native=true >> "$GITHUB_OUTPUT"
+          else
+            echo native=false >> "$GITHUB_OUTPUT"
+          fi
   verify:
-    runs-on: macos-26
-    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,6 +62,23 @@ jobs:
       - run: npm install --global "pnpm@$STUDIO_PNPM"
         env:
           STUDIO_PNPM: ${{ steps.pins.outputs.pnpm }}
-      - run: swift test --jobs 2
       - run: python -m unittest discover -s tests -v
       - run: python scripts/build-release.py
+  native:
+    needs: scope
+    if: needs.scope.outputs.native == 'true'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read the toolchain pin
+        id: pins
+        run: echo "python=$(jq -r .python studio/toolchains.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ steps.pins.outputs.python }}
+      - run: python -m pip install .
+      - run: swift test --jobs 2
+      - run: python -m unittest -v tests.test_native_sparkle

@@ -43,6 +43,7 @@ every product on its next run after `v1` moves. These files own each part:
 | `templates/run`, `templates/studio.yml` | The two files every product carries byte for byte |
 | `.github/workflows/product.yml` | Runners, concurrency, timeouts, caching and release jobs |
 | `.github/workflows/release.yml` | Moving `v1` after CI passes on `main` |
+| `.github/workflows/ci.yml` | This repository's checks: the Python suite on Linux for every change, and `swift test` with the native Sparkle test on hosted macOS only when a change touches the Swift package, `studio/macos.py` or `studio/tools.py` |
 
 To bump a tool, change its entry in `studio/toolchains.json`, including the
 SHA-256 for a downloaded binary, and run the tests. No workflow, template or
