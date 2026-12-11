@@ -1,7 +1,8 @@
 {
   "schema": 1,
-  "xcode": "26.6",
-  "xcode_build": "17F113",
+  "xcode": "27.2",
+  "xcode_build": "27B52",
+  "xcode_runner": "xcode-27",
   "swiftformat": {
     "version": "0.64.8",
     "url": "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip",

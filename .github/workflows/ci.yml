@@ -17,11 +17,20 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.diff.outputs.native }}
+      xcode: ${{ steps.pins.outputs.xcode }}
+      xcode_runner: ${{ steps.pins.outputs.xcode_runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Read the Apple image and Xcode pin
+        id: pins
+        run: |
+          {
+            echo "xcode=$(jq -r .xcode studio/toolchains.json)"
+            echo "xcode_runner=$(jq -r .xcode_runner studio/toolchains.json)"
+          } >> "$GITHUB_OUTPUT"
       - name: Decide whether the change touches native code
         id: diff
         env:
@@ -67,12 +76,16 @@ jobs:
   native:
     needs: scope
     if: needs.scope.outputs.native == 'true'
-    runs-on: macos-26
+    runs-on: ${{ needs.scope.outputs.xcode_runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Select the pinned Xcode
+        env:
+          STUDIO_XCODE: ${{ needs.scope.outputs.xcode }}
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_$STUDIO_XCODE.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Read the toolchain pin
         id: pins
         run: echo "python=$(jq -r .python studio/toolchains.json)" >> "$GITHUB_OUTPUT"

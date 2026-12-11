@@ -62,7 +62,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 | Platform | Pinned tools |
 | --- | --- |
-| Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
+| Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
 | Tooling | Python 3.14, Ruff |
@@ -72,6 +72,8 @@ The exact versions are in `studio/toolchains.json`. A version bump changes that 
 Turbo refuses to run a workspace whose `package.json` names no package manager, so the engine owns that field. The `package.json` of every web component declares `packageManager: pnpm@<pnpm pin>`, and any other `package.json` that declares the field uses the same value. `./run setup` writes it, and the gate fails on a missing or different value. When the pnpm pin changes, `./run setup` writes the new value and the product commits it with its next change.
 
 Every tool the engine downloads has a URL and a SHA-256 for each platform in that file, and the engine refuses bytes with another digest. The JDK is the Temurin release archive from `adoptium/temurin21-binaries`, so setup asks no API which build to fetch. Every HTTPS request goes through `studio/network.py`, which names the engine in its user agent and falls back to the operating system's certificate bundle when Python ships none. python.org's macOS build is such a Python until its certificate installer runs.
+
+The Apple pin names both the Xcode version and the hosted image that carries it, `xcode_runner`, because GitHub ships one Xcode major per image. Every Apple job runs on that image and selects the pinned Xcode from it. On 2026-12-11 the standard moved every Apple product from Xcode 26.6 on `macos-26` to Xcode 27.2 on `xcode-27` in one change. LogDate's project uses object version 110, which only Xcode 27 opens, and `xcode-27` became generally available on 2026-10-15, so one pin can serve every product. The next Xcode major moves every product the same way.
 
 ## Checks
 
@@ -213,7 +215,6 @@ Change it here, in one pull request, with tests. After this repository's own CI 
 
 ## Open questions
 
-- LogDate's Apple jobs use GitHub's Xcode 27 preview image. If a LogDate app needs the 27 SDK, the standard moves every Apple product to Xcode 27 together.
 - Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. The Android lane runs them there for every product.
 - The health lane does not yet read store or crash reports. It probes HTTPS endpoints only.
 - SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.

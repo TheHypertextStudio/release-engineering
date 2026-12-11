@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class ToolchainPinTests(unittest.TestCase):
     def test_one_file_pins_every_standard_tool_exactly(self):
         pins = toolchains.load()
-        self.assertEqual(pins['xcode'], '26.6')
+        # LogDate's project format needs Xcode 27, and GitHub's xcode-27 image is the
+        # only hosted image that carries it, so every Apple product moves together.
+        self.assertEqual(pins['xcode'], '27.2')
+        self.assertEqual(pins['xcode_build'], '27B52')
+        self.assertEqual(pins['xcode_runner'], 'xcode-27')
         self.assertEqual(pins['swiftformat']['version'], '0.64.8')
         self.assertEqual(pins['node'], '24.20.0')
         self.assertEqual(pins['pnpm'], '12.11.2')
@@ -103,7 +107,8 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(outputs['node'], '24.20.0')
         self.assertEqual(outputs['python'], '3.14.11')
         self.assertEqual(outputs['java_distribution'], 'temurin')
-        self.assertEqual(outputs['xcode'], '26.6')
+        self.assertEqual(outputs['xcode'], '27.2')
+        self.assertEqual(outputs['xcode_runner'], 'xcode-27')
 
     def test_doctor_rejects_any_version_other_than_the_pin(self):
         def fake(command):
@@ -114,7 +119,7 @@ class ToolchainPinTests(unittest.TestCase):
 
     def test_no_other_file_in_this_repository_pins_a_standard_version(self):
         pins = toolchains.load()
-        literals = {pins['node'], pins['pnpm'], pins['python'], pins['swiftformat']['version']}
+        literals = {pins['node'], pins['pnpm'], pins['python'], pins['swiftformat']['version'], pins['xcode'], pins['xcode_runner']}
         offenders = []
         for path in [*ROOT.glob('.github/workflows/*.yml'), *ROOT.glob('templates/*'), *ROOT.glob('studio/*.py')]:
             text = path.read_text()
