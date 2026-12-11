@@ -81,6 +81,10 @@ These parts are implemented and covered by this repository's tests:
 - `health_access: cloudflare-access` lets the scheduled health lane probe a
   production host behind Cloudflare Access with the production environment's
   service token, and it treats an Access redirect as a failure.
+- Web lanes audit production dependencies, public products run CodeQL on
+  JavaScript and TypeScript, and public candidates carry build provenance and
+  SBOM attestations. The canonical `studio.yml` grants `security-events` and
+  `attestations`, so every product recopies it.
 
 ### Acceptance
 

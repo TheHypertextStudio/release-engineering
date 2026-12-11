@@ -32,6 +32,8 @@ permissions:
   packages: write
   id-token: write
   issues: write
+  security-events: write
+  attestations: write
 jobs:
   studio:
     uses: TheHypertextStudio/release-engineering/.github/workflows/product.yml@v1

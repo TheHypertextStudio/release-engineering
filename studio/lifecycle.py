@@ -150,7 +150,8 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind in WEB:
-        return _web_lint(skip, component) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2']]
+        return _web_lint(skip, component) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2'],
+                                             ['pnpm', 'audit', '--prod', '--audit-level', 'high']]
     raise ConfigError(f'Unsupported kind {kind}')
 
 

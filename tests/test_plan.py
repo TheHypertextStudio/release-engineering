@@ -59,10 +59,13 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(result['health_access'])
         guarded = plan(self.load(PRODUCT.replace('    health_url: https://cloud.logdate.app/health\n', '    health_url: https://cloud.logdate.app/health\n    health_access: cloudflare-access\n')))
         self.assertTrue(guarded['health_access'])
+        # CodeQL analyzes the languages it can read without a build.
+        self.assertEqual(result['codeql'], ['javascript-typescript'])
         library = plan(self.load(PRODUCT.split('  - id: android')[0] + '  - id: kit\n    kind: swiftpm\n    path: .\nrelease: {}\n'))
         self.assertFalse(library['candidate'])
         self.assertTrue(library['apple'])
         self.assertEqual(library['emulators'], [])
+        self.assertEqual(library['codeql'], [])
 
     def test_github_outputs_are_single_line_json_and_keep_lane_flags(self):
         with tempfile.TemporaryDirectory() as directory:

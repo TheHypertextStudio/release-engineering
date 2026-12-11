@@ -103,6 +103,8 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
             self.assertEqual(web[1][web[1].index('--plugin') + 1], '/tools/node_modules/astro.js')
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
+            # Every web product fails on a known high-severity advisory in what it ships.
+            self.assertEqual(web[-1], ['pnpm', 'audit', '--prod', '--audit-level', 'high'])
 
     def test_lint_skips_generated_directories_at_any_depth(self):
         with tempfile.TemporaryDirectory() as directory:

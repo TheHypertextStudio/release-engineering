@@ -32,6 +32,7 @@ jobs:
       direct: ${{ steps.plan.outputs.direct }}
       health: ${{ steps.plan.outputs.health }}
       health_access: ${{ steps.plan.outputs.health_access }}
+      codeql: ${{ steps.plan.outputs.codeql }}
       python: ${{ steps.engine.outputs.python }}
       node: ${{ steps.toolchain.outputs.node }}
       java: ${{ steps.toolchain.outputs.java }}
@@ -229,6 +230,35 @@ jobs:
           working-directory: product
           script: ./run connected --component ${{ matrix.component }}
 
+  codeql:
+    name: CodeQL ${{ matrix.language }}
+    needs: plan
+    # Code scanning is free only on public repositories.
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'push') &&
+      github.event.repository.private == false && needs.plan.outputs.codeql != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.plan.outputs.codeql) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+
   candidate:
     name: Candidate
     needs: [plan, lane, emulator]
@@ -245,6 +275,7 @@ jobs:
       actions: read
       packages: read
       id-token: write
+      attestations: write
     defaults:
       run:
         working-directory: product
@@ -318,6 +349,27 @@ jobs:
         env:
           STUDIO_TOOLING_REVISION: ${{ needs.plan.outputs.tooling_revision }}
         run: python -I -m studio.ci create --root . --output "$RUNNER_TEMP/studio/candidate" --tooling-revision "$STUDIO_TOOLING_REVISION"
+      - name: Describe the candidate's dependencies
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: product
+          format: spdx-json
+          output-file: ${{ runner.temp }}/studio/sbom.spdx.json
+          # The attestation keeps the SBOM; an artifact would count against storage.
+          upload-artifact: false
+          upload-release-assets: false
+      # GitHub stores attestations for public repositories only on this plan.
+      - name: Attest the candidate's build provenance
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/studio/candidate/**
+      - name: Attest the candidate's SBOM
+        if: github.event.repository.private == false
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ runner.temp }}/studio/candidate/**
+          sbom-path: ${{ runner.temp }}/studio/sbom.spdx.json
       - name: Save candidate and review artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -626,7 +678,7 @@ jobs:
 
   studio:
     name: studio
-    needs: [plan, lane, emulator, candidate, installer, promote, health, reconcile, diagnose]
+    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, diagnose]
     if: always() && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
