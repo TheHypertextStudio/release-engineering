@@ -15,8 +15,8 @@ KEY = base64.b64encode(b's' * 64 + b'p' * 32).decode()
 
 def fixture(root):
     (root / 'app.entitlements').write_bytes(plistlib.dumps({'com.apple.security.get-task-allow': False}))
-    component = {'id': 'app', 'kind': 'macos', 'path': '.', 'project': 'App.xcodeproj', 'scheme': 'App', 'macos': {'app_name': 'App', 'bundle_id': 'dev.williecubed.app', 'entitlements': 'app.entitlements', 'nested_entitlements': {}}}
-    config = Config(root, {'product': 'app', 'release': {'channels': ['direct'], 'macos': {'team_id': 'TEAM', 'developer_id': 'Developer ID Application: Studio (TEAM)', 'notary_profile': 'studio-notary', 'sparkle': {'feed_url': 'https://example.com/appcast.xml', 'download_url': 'https://example.com/releases/', 'public_key': PUB, 'tools_path': str(root / 'tools')}}}})
+    component = {'id': 'app', 'kind': 'macos', 'path': '.', 'distribution': 'direct', 'project': 'App.xcodeproj', 'scheme': 'App', 'macos': {'app_name': 'App', 'bundle_id': 'dev.williecubed.app', 'entitlements': 'app.entitlements', 'nested_entitlements': {}}}
+    config = Config(root, {'product': 'app', 'components': [component], 'release': {'macos': {'team_id': 'TEAM', 'developer_id': 'Developer ID Application: Studio (TEAM)', 'notary_profile': 'studio-notary', 'sparkle': {'feed_url': 'https://example.com/appcast.xml', 'download_url': 'https://example.com/releases/', 'public_key': PUB, 'tools_path': str(root / 'tools')}}}})
     (root / 'tools').mkdir()
     for name in ('sign_update', 'generate_appcast'):
         file = root / 'tools' / name

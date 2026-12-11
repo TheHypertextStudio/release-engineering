@@ -23,7 +23,7 @@ class StoreError(macos.MacOSError):
 def _settings(config, component):
     if config.product.lower() == 'curfew':
         raise StoreError('Curfew is direct-only')
-    if 'app-store' not in config['release'].get('channels', []):
+    if component.get('distribution') != 'app-store':
         raise StoreError('App Store channel is not declared')
     policy, facts = macos._settings(config, component)
     settings = policy.get('store', {})

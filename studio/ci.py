@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 
 from .candidate import CandidateError, PromotionJournal, load_candidate, sha256, validate_promotion, write_candidate
+from . import toolchains
 from .config import load_config
 from .lifecycle import run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
@@ -32,7 +33,7 @@ def api(route, *, method=None, payload=None):
 def verify_run(manifest, record, default_branch):
     expected = {'id': manifest['workflow_run_id'], 'run_attempt': manifest['workflow_run_attempt'],
                 'head_sha': manifest['source_sha'], 'head_branch': default_branch,
-                'event': manifest.get('trigger_event','push'), 'conclusion': 'success', 'path': '.github/workflows/candidate.yml'}
+                'event': manifest.get('trigger_event','push'), 'conclusion': 'success', 'path': '.github/workflows/studio.yml'}
     if expected['event'] not in {'push','repository_dispatch'} or any(record.get(key) != value for key, value in expected.items()) or record.get('repository', {}).get('full_name') != manifest['repository']:
         raise CandidateError('Candidate did not originate in a successful default-branch candidate run')
 
@@ -123,8 +124,17 @@ def unpack(source, target):
 
 
 def _check_names(config):
-    return [check['name'] if isinstance(check, dict) else f'{component["id"]}:{index}'
-            for component in config.components for index, check in enumerate(component['checks'])]
+    """Each component's kind-derived checks pass or fail together under its id."""
+    return [component['id'] for component in config.components]
+
+
+def _engine_revision(tooling_revision):
+    if not isinstance(tooling_revision, str) or not re.fullmatch('[0-9a-f]{40}', tooling_revision):
+        raise CandidateError('Candidates record the full commit of the engine that built them')
+    engine = os.environ.get('STUDIO_ENGINE_ROOT')
+    if not engine or execute(['git','rev-parse','HEAD'], cwd=engine, capture=True) != tooling_revision:
+        raise CandidateError('Candidate tooling revision must be the engine commit running this job')
+    return tooling_revision
 
 
 def create(config, output, tooling_revision):
@@ -132,9 +142,7 @@ def create(config, output, tooling_revision):
         raise CandidateError('Candidates require a push to the default branch')
     if os.environ.get('GITHUB_REPOSITORY') != config['repository']:
         raise CandidateError('Candidate declaration belongs to another repository')
-    lock = json.loads((config.root / 'studio.lock.json').read_text())
-    if tooling_revision != lock['revision'] or not re.fullmatch('[0-9a-f]{40}', tooling_revision):
-        raise CandidateError('Candidate tooling revision must match the product lock')
+    _engine_revision(tooling_revision)
     source_sha = execute(['git','rev-parse','HEAD'], cwd=config.root, capture=True)
     if source_sha != os.environ.get('GITHUB_SHA'):
         raise CandidateError('Candidate checkout differs from the push revision')
@@ -152,9 +160,11 @@ def create(config, output, tooling_revision):
         kind = component['kind']
         directory = output / component['id']
         directory.mkdir()
+        if 'distribution' not in component:
+            continue
         if kind == 'macos':
             from . import macos, store
-            for channel in config['release']['channels']:
+            for channel in [component['distribution']]:
                 adapter = macos if channel == 'direct' else store
                 prepared=config
                 if channel=='direct':
@@ -176,6 +186,8 @@ def create(config, output, tooling_revision):
             descriptor.write_text(json.dumps({'image':digest, 'source_sha':source_sha}))
             artifacts.append(artifact(descriptor, output, component['id'], 'service', image=digest,
                                       revision=f'{component["deploy"]["environments"]["production"]["service"]}-{identifier}',source_sha=source_sha))
+        elif kind == 'gradle':
+            artifacts += _gradle_candidate(config, component, directory, output, version, number)
         else:
             run(config, 'build', component=component['id'])
             source = config.root / component['path'] / component['build']['output']
@@ -205,27 +217,58 @@ def create(config, output, tooling_revision):
     snapshot = output / 'studio.yaml'
     shutil.copyfile(config.root / 'studio.yaml', snapshot)
     artifacts.append(artifact(snapshot, output, '_policy', 'policy'))
-    prerequisites = {'tooling-pin':'passed'}
+    prerequisites = {'tooling-revision':'passed'}
     compatibility = {}
     for dependency in config['release'].get('dependencies', []):
         reference = ready_dependency(dependency, output)
         artifacts += reference['artifacts']
         compatibility[dependency['id']] = {'status':'passed', 'manifest_sha256':reference['manifest_sha256']}
     data = {'schema':1, 'id':identifier, 'product':config.product, 'repository':config['repository'],
-            'product_root':repository_relative_root(config.root), 'product_lock_sha256':sha256(config.root/'studio.lock.json'),
+            'product_root':repository_relative_root(config.root),
             'source_sha':source_sha, 'trigger_event':os.environ['GITHUB_EVENT_NAME'], 'workflow_run_id':int(os.environ['GITHUB_RUN_ID']),
             'workflow_run_attempt':int(os.environ['GITHUB_RUN_ATTEMPT']), 'version':version,
-            'build_number':number, 'tooling_revision':tooling_revision, 'toolchains':config['toolchain'],
+            'build_number':number, 'tooling_revision':tooling_revision, 'toolchains':toolchains.load(),
             'artifacts':artifacts, 'checks':{name:'passed' for name in _check_names(config)},
             'prerequisites':prerequisites, 'compatibility':compatibility}
     execute(['git','diff','--exit-code','HEAD','--'],cwd=config.root,capture=True)
     candidate = write_candidate(output / 'candidate.json', data)
     # Staging consumes the candidate's immutable files. It never receives production identities.
     for component in config.components:
-        if component['kind'] in {'cloud-run','cloudflare-worker','static-site'}:
+        if component.get('distribution') in {'cloud-run','workers'}:
             promote_component(config, candidate, component, 'staging')
+        elif component.get('distribution') == 'play':
+            _play_beta(candidate, component)
     write_review(candidate, output)
     return candidate
+
+
+def _gradle_candidate(config, component, directory, output, version, number):
+    """Build the shipping bytes once; promotion only moves them."""
+    from . import maven, play
+    cwd = config.root / component['path']
+    if component['distribution'] == 'play':
+        keystore = Path(os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-signing' / 'upload.jks'
+        if not keystore.is_file():
+            raise CandidateError('Play candidates require the prepared upload keystore')
+        subprocess.run(play.bundle_command(version, number, keystore), cwd=cwd, check=True,
+                       env=play.bundle_env(toolchains.environment()))
+        bundles = sorted(cwd.glob('**/build/outputs/bundle/release/*.aab'))
+        if len(bundles) != 1:
+            raise CandidateError('A Play candidate must produce exactly one release bundle')
+        target = directory / 'app-release.aab'
+        shutil.copyfile(bundles[0], target)
+        return [artifact(target, output, component['id'], 'play', version_code=number)]
+    staged = Path(tempfile.mkdtemp(prefix='studio-maven-'))
+    subprocess.run(maven.stage_command(staged), cwd=cwd, check=True, env=toolchains.environment())
+    target = directory / 'maven.zip'
+    pack_tree(staged, target)
+    return [artifact(target, output, component['id'], 'maven')]
+
+
+def _play_beta(candidate, component):
+    from . import play
+    entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'])
+    return play.upload(component, candidate.path.parent / entry['path'], candidate.data['build_number'])
 
 
 def download(repository, identifier, destination, *, expected_product_root=None):
@@ -326,15 +369,25 @@ def promote_component(config, candidate, component, environment):
         if binding.get('env_file'): binding['env_file']=str(candidate.path.parent/binding['env_file'])
         configured={**component,'deploy':{**component['deploy'],'environments':{**component['deploy']['environments'],environment:binding}}}
         return deploy_cloud_run(configured,bound,environment)
-    if component['kind'] == 'static-site':
-        raise CandidateError('Website publication uses native Cloudflare Workers in its frontend repository')
-    if component['kind'] in {'cloudflare-worker','pnpm'}:
+    if component['kind'] == 'gradle':
+        if environment != 'production':
+            raise CandidateError('Store and package channels have no staging deployment')
+        if len(matches) != 1:
+            raise CandidateError('Component must select one immutable artifact')
+        if component['distribution'] == 'play':
+            from . import play
+            return play.promote(component, candidate.data['build_number'])
+        from . import maven
+        with tempfile.TemporaryDirectory() as staging:
+            unpack(candidate.path.parent / matches[0]['path'], staging)
+            return maven.publish(staging, config['owner_repository'])
+    if component['kind'] in {'cloudflare-worker','static-site','pnpm'}:
         if len(matches)!=1: raise CandidateError('Component must select one immutable archive')
         with tempfile.TemporaryDirectory() as staging:
             unpack(candidate.path.parent/matches[0]['path'],staging)
             root=Path(staging)
-            if component['kind']=='cloudflare-worker':
-                return deploy_worker(component,matches[0],environment,root,candidate.path.parent,config['toolchain'].get('wrangler'))
+            if component['kind'] in {'cloudflare-worker','static-site'}:
+                return deploy_worker(component,matches[0],environment,root,candidate.path.parent,toolchains.load()['wrangler'])
             if component['kind']=='pnpm':
                 packages=list(root.glob('*.tgz'))
                 if len(packages)!=1: raise CandidateError('Package candidate must contain exactly one native package tarball')
@@ -438,11 +491,9 @@ def promote(config,candidate,review,journal_path):
     selected_root = repository_relative_root(config.root)
     if candidate.data.get('product_root', '.') != selected_root:
         raise CandidateError('Candidate product root differs from the reviewed checkout')
-    if candidate.data.get('toolchains', {}) != config['toolchain']:
-        raise CandidateError('Candidate toolchain differs from the reviewed product policy')
-    lock=json.loads((config.root/'studio.lock.json').read_text())
-    if lock.get('revision') != candidate.data['tooling_revision'] or candidate.data.get('product_lock_sha256', sha256(config.root/'studio.lock.json')) != sha256(config.root/'studio.lock.json'):
-        raise CandidateError('Candidate tooling lock differs from the reviewed product')
+    if candidate.data.get('toolchains') != toolchains.load():
+        raise CandidateError('Candidate toolchain differs from the pin of the engine that promotes it')
+    _engine_revision(candidate.data['tooling_revision'])
     verify_hosted(candidate)
     validate_promotion(candidate,config,review)
     if os.environ.get('GITHUB_EVENT_NAME')!='workflow_dispatch' or os.environ.get('GITHUB_ACTOR')!=review['reviewer']:
@@ -461,12 +512,12 @@ def promote(config,candidate,review,journal_path):
                 _authorization_check(config,candidate)
                 result=journal.perform(f'dependency:{dependency["id"]}:{component["id"]}',lambda c=component,d=declared,m=dependent:promote_component(d,m,c,'production'))
                 require_completed(result)
-        for component in promotion_order(config.components):
+        for component in promotion_order([item for item in config.components if 'distribution' in item]):
             _authorization_check(config,candidate)
             if component['kind']=='macos':
-                if 'direct' in config['release']['channels']:
+                if component['distribution']=='direct':
                     journal.perform(component['id']+':direct',lambda c=component:promote_component(config,candidate,c,'production'))
-                if 'app-store' in config['release']['channels']:
+                if component['distribution']=='app-store':
                     from . import store
                     journal.perform(component['id']+':store-upload',lambda c=component:store.upload(config,candidate,c,authorized_digest=candidate.digest))
                     journal.perform(component['id']+':store-review',lambda c=component:store.submit(config,candidate,c,authorized_digest=candidate.digest))
@@ -496,9 +547,9 @@ def reconcile(config):
             if not any(record['state']=='apple-pending' for record in journal['operations'].values()): continue
             candidate=download(config['repository'],authorization['candidate_id'],directory/'candidate')
             if candidate.digest!=authorization['manifest_sha256']: raise CandidateError('Store candidate differs from approval')
-            execute(['gh','workflow','run','promote.yml','--repo',config['repository'],
-                     '-f','release_action=reconcile-one','-f',f'candidate_id={candidate.data["id"]}',
-                     '-f',f'manifest_sha256={candidate.digest}','-f','evidence={}'])
+            execute(['gh','workflow','run','studio.yml','--repo',config['repository'],
+                     '-f','action=reconcile-one','-f',f'promote={candidate.data["id"]}',
+                     '-f','evidence='+json.dumps({'manifest_sha256':candidate.digest})])
             results.append({'candidate_id':candidate.data['id'],'state':'dispatched'})
     return results
 
@@ -519,7 +570,7 @@ def reconcile_one(config,candidate,journal_path):
     def authorized(value): return _authorization_check(config,value)
     try:
         for component in config.components:
-            if component['kind']!='macos' or 'app-store' not in config['release']['channels']: continue
+            if component['kind']!='macos' or component.get('distribution')!='app-store': continue
             authorized(candidate)
             reviewed=journal.perform(component['id']+':store-review',lambda:store.submit(config,candidate,component,authorized_digest=candidate.digest))
             if reviewed.get('state')=='failed': continue

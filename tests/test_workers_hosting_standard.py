@@ -41,12 +41,10 @@ class WorkersHostingTests(unittest.TestCase):
 product: example
 repository: TheHypertextStudio/example
 owner_repository: TheHypertextStudio/release-engineering
-toolchain: {}
 components:
   - id: site
     kind: static-site
     path: .
-    checks: []
     build:
       profile: vercel-prebuilt
 release: {}

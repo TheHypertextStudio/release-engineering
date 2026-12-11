@@ -12,13 +12,26 @@ from .config import load_config
 from .providers import execute
 
 
+ANDROID_SIGNING = ('ANDROID_UPLOAD_KEYSTORE_BASE64', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD',
+                   'ANDROID_UPLOAD_KEY_ALIAS', 'ANDROID_UPLOAD_KEY_PASSWORD')
+
+
+def _write_upload_keystore():
+    directory = Path(os.environ.get('RUNNER_TEMP',tempfile.gettempdir())) / 'studio-signing'
+    directory.mkdir(mode=0o700,exist_ok=True)
+    keystore = directory / 'upload.jks'
+    keystore.write_bytes(base64.b64decode(os.environ['ANDROID_UPLOAD_KEYSTORE_BASE64'],validate=True))
+    keystore.chmod(0o600)
+    return keystore
+
+
 def prepare(config, *, signing=None):
     if signing is None: signing=os.environ.get('GITHUB_EVENT_NAME') not in {'workflow_dispatch','schedule'}
     bindings = config['release'].get('credential_bindings',{})
     if any(name.startswith('VERCEL_') for name in bindings):
         raise ValueError('Retired hosting credential binding: use the native Workers frontend deployment')
     signing_variables = {'APPLE_CERTIFICATE_BASE64','APPLE_CERTIFICATE_PASSWORD',
-                         'SPARKLE_PRIVATE_KEY','APPLE_PROVISIONING_PROFILES_BASE64'}
+                         'SPARKLE_PRIVATE_KEY','APPLE_PROVISIONING_PROFILES_BASE64', *ANDROID_SIGNING}
     fallback_variables = signing_variables | {'APPLE_API_PRIVATE_KEY','APPLE_API_KEY_ID',
         'APPLE_API_ISSUER','CLOUDFLARE_API_TOKEN'}
     selected = {name: os.environ[name] for name in fallback_variables if os.environ.get(name)}
@@ -44,6 +57,8 @@ def prepare(config, *, signing=None):
             delimiter = 'STUDIO_' + os.urandom(16).hex()
             with open(os.environ['GITHUB_ENV'],'a') as target:
                 target.write(f'{variable}<<{delimiter}\n{value}\n{delimiter}\n')
+    if signing and os.environ.get('ANDROID_UPLOAD_KEYSTORE_BASE64'):
+        _write_upload_keystore()
     certificate = os.environ.get('APPLE_CERTIFICATE_BASE64') if signing else None
     if not certificate:
         return
@@ -84,12 +99,11 @@ def prepare(config, *, signing=None):
 
 def install_profiles(config, directory):
     expected={}
-    channels=config['release'].get('channels',['direct'])
     for component in config.components:
-        if 'direct' in channels:
+        if component.get('distribution')=='direct':
             for bundle,profile in component.get('direct_provisioning_profiles',{}).items():
                 expected.setdefault(bundle,set()).add(profile['specifier'])
-        if 'app-store' in channels:
+        if component.get('distribution')=='app-store':
             for bundle,specifier in component.get('store_provisioning_profiles',{}).items():
                 expected.setdefault(bundle,set()).add(specifier)
     if not expected:

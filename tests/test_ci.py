@@ -5,7 +5,7 @@ from studio.candidate import CandidateError
 class CITests(unittest.TestCase):
     def setUp(self):
         self.manifest = dict(repository='Studio/app', source_sha='a'*40, workflow_run_id=12, workflow_run_attempt=2, tooling_revision='b'*40)
-        self.run = dict(id=12, run_attempt=2, head_sha='a'*40, head_branch='main', event='push', conclusion='success', repository={'full_name':'Studio/app'}, path='.github/workflows/candidate.yml')
+        self.run = dict(id=12, run_attempt=2, head_sha='a'*40, head_branch='main', event='push', conclusion='success', repository={'full_name':'Studio/app'}, path='.github/workflows/studio.yml')
     def test_requires_successful_default_branch_candidate_workflow(self):
         verify_run(self.manifest, self.run, 'main')
         for changed in ({'head_sha':'c'*40}, {'head_branch':'feature'}, {'event':'pull_request'}, {'conclusion':'failure'}, {'path':'.github/workflows/other.yml'}, {'run_attempt':3}):

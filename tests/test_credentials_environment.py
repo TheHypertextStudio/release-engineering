@@ -24,6 +24,20 @@ class CredentialEnvironmentTests(unittest.TestCase):
             self.assertIn('fallback%token\nsecond', output.read_text())
             self.assertEqual(log.getvalue(), '::add-mask::fallback%25token%0Asecond\n')
 
+    def test_play_upload_keystore_is_written_only_for_signing_jobs(self):
+        config = Config(Path('.'), {'components': [{'id': 'app', 'kind': 'gradle', 'distribution': 'play'}], 'release': {}})
+        secrets = {'ANDROID_UPLOAD_KEYSTORE_BASE64': base64.b64encode(b'keystore').decode(), 'ANDROID_UPLOAD_KEYSTORE_PASSWORD': 'store',
+                   'ANDROID_UPLOAD_KEY_ALIAS': 'upload', 'ANDROID_UPLOAD_KEY_PASSWORD': 'key'}
+        for signing in (False, True):
+            with self.subTest(signing=signing), tempfile.TemporaryDirectory() as temporary:
+                with patch.dict(os.environ, {**secrets, 'RUNNER_TEMP': temporary}, clear=True), redirect_stdout(io.StringIO()):
+                    prepare(config, signing=signing)
+                keystore = Path(temporary) / 'studio-signing/upload.jks'
+                self.assertEqual(keystore.is_file(), signing)
+                if signing:
+                    self.assertEqual(keystore.read_bytes(), b'keystore')
+                    self.assertEqual(keystore.stat().st_mode & 0o777, 0o600)
+
     def test_product_binding_overrides_repository_fallback_and_exports_once(self):
         config = Config(Path('.'), {'components': [], 'release': {'credential_bindings': {
             'CLOUDFLARE_API_TOKEN': 'projects/product/secrets/worker-token/versions/latest'}}})

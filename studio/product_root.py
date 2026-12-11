@@ -1,6 +1,5 @@
 """Resolve a product's lifecycle root without following checkout symlinks."""
 import argparse
-import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 def _candidate_error(message):
@@ -31,10 +30,9 @@ def resolve_product_root(checkout, value='.'):
                 raise _candidate_error('Product root cannot traverse a symlink')
     if not root.is_dir():
         raise _candidate_error('Product root is not a directory')
-    for name in ('studio.yaml', 'studio.lock.json'):
-        manifest = root / name
-        if manifest.is_symlink() or not manifest.is_file():
-            raise _candidate_error(f'Product root requires a regular {name}')
+    manifest = root / 'studio.yaml'
+    if manifest.is_symlink() or not manifest.is_file():
+        raise _candidate_error('Product root requires a regular studio.yaml')
     return root
 
 
@@ -60,17 +58,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('product_root', nargs='?', default='.')
     parser.add_argument('--checkout', type=Path, default=Path.cwd())
-    parser.add_argument('--tooling-revision')
     args = parser.parse_args(argv)
     value = validate_product_root(args.product_root)
     root = resolve_product_root(args.checkout, value)
-    if args.tooling_revision:
-        try:
-            lock = json.loads((root / 'studio.lock.json').read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            raise _candidate_error('Product lock is unreadable') from error
-        if lock.get('revision') != args.tooling_revision:
-            raise _candidate_error('Product lock does not match the requested tooling revision')
     output = os.environ.get('GITHUB_OUTPUT')
     if output:
         with open(output, 'a') as target:
