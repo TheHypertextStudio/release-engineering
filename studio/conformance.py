@@ -1,67 +1,134 @@
-"""Reject release implementations in product repositories."""
-import hashlib
+"""The conformance gate: a product holds code, tests, studio.yaml and the canonical files."""
+from importlib import resources
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
-SHARED = 'TheHypertextStudio/release-engineering'
-POLICY = re.compile(r'\bcodesign\b|\bnotarytool\b|\bstapler\b|\bgenerate_appcast\b|\bsign_update\b|\bappStoreVersionReleaseRequests\b|\bhdiutil\s+create\b|\bproductbuild\b|\baltool\b.*--upload|\bgcloud\s+run\s+(?:deploy|services\s+update-traffic)\b|\bwrangler\s+(?:deploy|publish|pages\s+deploy)\b|\bvercel\s+deploy\b')
+from . import toolchains
+from .config import load_config
+
+CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
+FORBIDDEN = [re.compile(pattern) for pattern in (
+    r'\.nvmrc', r'\.node-version', r'\.tool-versions', r'\.java-version', r'\.xcode-version', r'\.python-version',
+    r'\.swift-version', r'\.sdkmanrc',
+    r'\.swiftlint(?:-[\w-]+)?\.ya?ml', r'\.swiftformat',
+    r'\.eslintrc(?:\.\w+)?', r'eslint\.config\.\w+',
+    r'\.prettierrc(?:\.\w+)?', r'prettier\.config\.\w+', r'\.prettierignore',
+    r'studio\.lock\.json',
+)]
+POLICY = re.compile(r'\bcodesign\b|\bnotarytool\b|\bstapler\b|\bgenerate_appcast\b|\bsign_update\b|\bappStoreVersionReleaseRequests\b|\bhdiutil\s+create\b|\bproductbuild\b|\baltool\b.*--upload|\bgcloud\s+run\s+(?:deploy|services\s+update-traffic)\b|\bwrangler\s+(?:deploy|publish|pages\s+deploy)\b|\bcf\s+deploy\b|\bvercel\s+deploy\b|\bpublishReleaseBundle\b|\bpromoteReleaseArtifact\b')
+SKIPPED = {'node_modules', '.git', 'build', '.build', 'DerivedData', 'dist', '.gradle', '.turbo', '.wrangler'}
+
+
+def template(name):
+    return resources.files('studio').joinpath('templates', name).read_bytes()
+
+
+def _tracked(root):
+    try:
+        return subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard'], cwd=root,
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+    except (subprocess.CalledProcessError, OSError):
+        return [str(path.relative_to(root)) for path in root.rglob('*')
+                if path.is_file() and not SKIPPED & set(path.relative_to(root).parts)]
+
+
+def _canonical_files(root):
+    for relative, name in CANONICAL.items():
+        path = root / relative
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'Product requires the canonical {relative}; copy it from templates/{name}')
+        if path.read_bytes() != template(name):
+            raise ValueError(f'{relative} differs from the canonical templates/{name}; copy it byte for byte')
+    if not os.access(root / 'run', os.X_OK):
+        raise ValueError('run must be executable: chmod +x run')
+
+
+def _workflows(root, paths):
+    for name in paths:
+        parts = Path(name).parts
+        if parts[:2] == ('.github', 'workflows') and name != '.github/workflows/studio.yml':
+            raise ValueError(f'Product workflows other than studio.yml are not allowed: {name}')
+        if parts[:2] == ('.github', 'actions') or (parts[:1] == ('.github',) and Path(name).name in {'action.yml', 'action.yaml'}):
+            raise ValueError(f'Product composite actions are not allowed: {name}')
+
+
+def _forbidden(name):
+    return any(pattern.fullmatch(Path(name).name) for pattern in FORBIDDEN)
+
+
+def _package_manifest(path, name):
+    try:
+        manifest = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if isinstance(manifest, dict) and 'packageManager' in manifest:
+        raise ValueError(f'{name} pins its own package manager; remove packageManager because the standard installs pnpm')
+
+
+def _gradle_wrapper(path, name):
+    gradle = toolchains.load()['gradle']
+    match = re.search(r'distributionUrl=.*gradle-([\d.]+)-(?:bin|all)\.zip', path.read_text())
+    if not match or match.group(1) != gradle:
+        raise ValueError(f'{name} must use the standard Gradle {gradle}')
+
+
+def _version_catalog(path, name):
+    pins = toolchains.load()
+    expected = {'kotlin': pins['kotlin'], 'agp': pins['android_gradle_plugin'], 'android-gradle-plugin': pins['android_gradle_plugin']}
+    for key, value in re.findall(r'(?m)^\s*([\w-]+)\s*=\s*["\']([^"\']+)["\']', path.read_text()):
+        if key in expected and value != expected[key]:
+            raise ValueError(f'{name} pins {key} {value}; the standard is {expected[key]}')
+
+
+def _xcode_team(config, path, name):
+    team = config['release'].get('macos', {}).get('team_id')
+    if not team:
+        return
+    teams = re.findall(r'(?m)^\s*"?(?:DEVELOPMENT_TEAM|DevelopmentTeam)"?\s*=\s*"?([^";]*?)"?\s*;', path.read_text())
+    if not teams or any(value.strip() != team for value in teams):
+        raise ValueError(f'Xcode signing team must match declared release team {team}: {name}')
 
 
 def check(config):
-    root = config.root
-    lock = json.loads((root / 'studio.lock.json').read_text())
-    if lock.get('repository') != SHARED or not re.fullmatch('[0-9a-f]{40}',lock.get('revision','')) or not re.fullmatch('[0-9a-f]{64}',lock.get('sha256','')) or lock.get('revision') == '0'*40 or lock.get('sha256') == '0'*64 or not re.fullmatch(r'v\d+\.\d+\.\d+',lock.get('version','')):
-        raise ValueError('Shared lifecycle requires an immutable tooling lock')
-    launcher = (root / 'run').read_text()
-    if f"version='{lock['version']}'" not in launcher or f"expected='{lock['sha256']}'" not in launcher:
-        raise ValueError('Launcher does not match the tooling lock')
-    exceptions = config['release'].get('legacy_files',{})
-    if not isinstance(exceptions,dict):
-        raise ValueError('Legacy exceptions must bind exact file digests')
-    for name,digest in exceptions.items():
-        path=(root/name).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
-            raise ValueError(f'Legacy implementation changed: {name}')
-        if name.startswith('.github/workflows/') and path.suffix in {'.yml','.yaml'}:
-            raise ValueError(f'Legacy workflow must be archived: {name}')
-    try:
-        paths = subprocess.run(['git','ls-files','--cached','--others','--exclude-standard'],cwd=root,capture_output=True,text=True,check=True).stdout.splitlines()
-    except subprocess.CalledProcessError:
-        paths = [str(path.relative_to(root)) for path in root.rglob('*') if path.is_file()]
+    root = Path(config.root).resolve()
+    load_config(root / 'studio.yaml')
+    _canonical_files(root)
+    paths = _tracked(root)
+    _workflows(root, paths)
     for name in paths:
         path = root / name
-        if path.name == 'project.pbxproj' and path.is_file():
-            content=path.read_text()
-            team=config['release'].get('macos',{}).get('team_id')
-            if team:
-                teams=re.findall(r'(?m)^\s*"?(?:DEVELOPMENT_TEAM|DevelopmentTeam)"?\s*=\s*"?([^";]*?)"?\s*;',content)
-                if not teams or any(value.strip()!=team for value in teams):
-                    raise ValueError(f'Xcode signing team must match declared release team {team}: {name}')
-            for match in re.finditer(r'"?repositoryURL"?\s*=\s*"https://github\.com/'+re.escape(SHARED)+r'\.git";\s*"?requirement"?\s*=\s*\{([^}]+)\}',content,re.S):
-                requirement=match.group(1)
-                if not re.search(r'"?kind"?\s*=\s*"?revision"?;',requirement) or not re.search(r'"?revision"?\s*=\s*"'+lock['revision']+r'";',requirement):
-                    raise ValueError(f'Swift distribution package does not match the immutable lock: {name}')
-        if path.suffix not in {'.sh','.py','.mjs','.js','.ts','.yml','.yaml'} or not path.is_file():
+        if not path.is_file() or SKIPPED & set(Path(name).parts):
             continue
-        if name in exceptions:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != exceptions[name]:
-                raise ValueError(f'Legacy implementation changed: {name}')
-            if name.startswith('.github/workflows/') and re.search(r'^\s+(push|pull_request|schedule|workflow_run|repository_dispatch):|^on:\s*\[',path.read_text(),re.M):
-                raise ValueError(f'Legacy release workflow is still automatic: {name}')
+        if _forbidden(name):
+            raise ValueError(f'{name} is forbidden: the standard owns toolchain pins and lint configuration')
+        if path.name == 'package.json':
+            _package_manifest(path, name)
+        elif path.name == 'gradle-wrapper.properties':
+            _gradle_wrapper(path, name)
+        elif path.name == 'libs.versions.toml':
+            _version_catalog(path, name)
+        elif path.name == 'project.pbxproj':
+            _xcode_team(config, path, name)
+        if name in CANONICAL or path.suffix not in {'.sh', '.py', '.mjs', '.js', '.ts', '.yml', '.yaml', '.rb', '.kts'}:
             continue
-        if any(part in {'tests','__tests__'} for part in path.parts) or re.search(r'(?:^test_|[.]test[.]|[.]spec[.])',path.name):
+        if any(part in {'tests', '__tests__', 'Tests'} for part in Path(name).parts) or re.search(r'(?:^test_|[.]test[.]|[.]spec[.])', path.name):
             continue
-        content = path.read_text(errors='replace')
-        inspected='\n'.join(line for line in content.splitlines() if '--dry-run' not in line)
+        inspected = '\n'.join(line for line in path.read_text(errors='replace').splitlines() if '--dry-run' not in line)
         if POLICY.search(inspected):
             raise ValueError(f'Product must use shared release policy: {name}')
-        if name.startswith('.github/workflows/'):
-            for match in re.finditer(r'\btooling_revision:\s*[\x27"]?([0-9a-f]{40})',content):
-                if match.group(1) != lock['revision']:
-                    raise ValueError(f'Workflow input does not match the immutable lock: {name}')
-            for match in re.finditer(re.escape(SHARED) + r'/\.github/workflows/[\w.-]+@([^\s#]+)',content):
-                if match.group(1) != lock['revision']:
-                    raise ValueError(f'Workflow does not match the immutable lock: {name}')
-    return {'status':'passed','tooling_revision':lock['revision']}
+    return {'status': 'passed'}
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path.cwd())
+    arguments = parser.parse_args(argv)
+    print(json.dumps(check(load_config(arguments.root / 'studio.yaml'))))
+
+
+if __name__ == '__main__':
+    main()

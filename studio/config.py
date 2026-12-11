@@ -1,14 +1,52 @@
-"""Read product declarations without executing release policy from products."""
+"""Read product declarations: facts only, against one closed schema.
+
+A product declares what it is, never how to build, check or ship it. Every
+level of the document is closed, so an unknown key fails instead of becoming
+a private extension that only one product understands.
+"""
 from dataclasses import dataclass
 from pathlib import Path
 import re
 import yaml
 
 KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site'}
-SHELLS = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh'}
+DISTRIBUTIONS = {
+    'macos': {'direct', 'app-store'},
+    'swiftpm': set(),
+    'gradle': {'play', 'maven'},
+    'pnpm': {'npm'},
+    'cloudflare-worker': {'workers'},
+    'static-site': {'workers'},
+    'cloud-run': {'cloud-run'},
+}
+REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
+SERVICES = {'postgres', 'redis'}
+TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure'}
+RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
+           'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
+COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
+             # Apple facts
+             'project', 'workspace', 'scheme', 'test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
+             'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
+             'store_provisioning_profiles', 'macos',
+             # Android facts
+             'application_id', 'emulator'}
+BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
+RETIRED = {
+    'toolchain': 'toolchain is pinned once by the standard in studio/toolchains.json; remove it',
+    'checks': 'checks are derived from the component kind; remove checks',
+    'legacy_files': 'legacy_files exceptions no longer exist; delete the legacy implementation',
+    'channels': 'release channels moved to each component distribution',
+    'dev': 'development commands are derived from the component kind; remove dev',
+}
+EXECUTABLE = {'argv', 'command', 'commands', 'script', 'scripts', 'run', 'shell', 'exec', 'tasks', 'hook', 'hooks',
+              'release_hooks', 'pre_release', 'post_release'}
+CREDENTIALS = {'secret', 'secrets', 'password', 'api_token', 'private_key', 'token', 'credentials', 'env'}
+
 
 class ConfigError(ValueError):
     pass
+
 
 class _DeclarationLoader(yaml.SafeLoader):
     pass
@@ -44,15 +82,13 @@ class Config:
         return self.data[key]
 
 
-def argv(value, context):
-    if not isinstance(value, list) or not value or any(not isinstance(arg, str) or not arg or '\x00' in arg for arg in value):
-        raise ConfigError(f'{context} must be a nonempty argument array')
-    if Path(value[0]).name in SHELLS or Path(value[0]).name in {'env', 'eval'}:
-        raise ConfigError(f'{context} cannot execute a shell')
-    return value
+def channels(config):
+    """The Apple distribution channels the product's macOS components use."""
+    data = config.data if hasattr(config, 'data') else config
+    return sorted({item['distribution'] for item in data['components'] if item['kind'] == 'macos'})
 
 
-def _reject_executable_policy(value, prefix=''):
+def _reject_policy(value, prefix=''):
     if isinstance(value, dict):
         for key, child in value.items():
             name = str(key).lower()
@@ -62,19 +98,82 @@ def _reject_executable_policy(value, prefix=''):
                 if any(variable.startswith('VERCEL_') for variable in child):
                     raise ConfigError('Retired hosting credentials are not supported by the Workers standard')
                 continue
-            if name in {'hook', 'hooks', 'release_hooks', 'pre_release', 'post_release', 'secret', 'secrets', 'password', 'api_token', 'private_key', 'token', 'credentials', 'env'} or name.endswith('_password') or name.endswith('_token') or name.endswith('_private_key'):
+            if name in RETIRED:
+                raise ConfigError(f'{prefix}{key}: {RETIRED[name]}')
+            if name in EXECUTABLE:
+                raise ConfigError(f'{prefix}{key} is a command; studio.yaml declares facts only')
+            if name in CREDENTIALS or name.endswith(('_password', '_token', '_private_key')):
                 raise ConfigError(f'{prefix}{key} cannot contain hooks or credentials')
-            if prefix.startswith('release.') and name in {'argv', 'command', 'commands', 'script', 'scripts'}:
-                raise ConfigError(f'{prefix}{key} cannot override release commands')
-            _reject_executable_policy(child, f'{prefix}{key}.')
+            _reject_policy(child, f'{prefix}{key}.')
     elif isinstance(value, list):
         for child in value:
-            _reject_executable_policy(child, prefix)
+            _reject_policy(child, prefix)
+
+
+def _closed(mapping, allowed, label):
+    unknown = sorted(set(mapping) - allowed)
+    if unknown:
+        raise ConfigError(f'{label} has unknown keys: {", ".join(unknown)}')
 
 
 def _relative_path(root, value, label):
     if not isinstance(value, str) or Path(value).is_absolute() or not (root / value).resolve().is_relative_to(root):
         raise ConfigError(f'{label} must remain inside the repository')
+
+
+def _names(value, label):
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+        raise ConfigError(f'{label} must contain names')
+    return value
+
+
+def _component(root, component):
+    if not isinstance(component, dict) or component.get('kind') not in KINDS:
+        raise ConfigError('Invalid component kind')
+    _closed(component, COMPONENT, f'Component {component.get("id", "?")}')
+    kind = component['kind']
+    identifier = component.get('id')
+    if not isinstance(identifier, str) or not re.fullmatch(r'[\w.-]+', identifier):
+        raise ConfigError('Component identifiers must be unique')
+    _relative_path(root, component.get('path'), 'Component path')
+    distribution = component.get('distribution')
+    if distribution is None:
+        if kind in REQUIRED_DISTRIBUTION:
+            raise ConfigError(f'{identifier} requires distribution: one of {", ".join(sorted(DISTRIBUTIONS[kind]))}')
+    elif distribution not in DISTRIBUTIONS[kind]:
+        allowed = ', '.join(sorted(DISTRIBUTIONS[kind])) or 'none'
+        raise ConfigError(f'{identifier} distribution must be one of: {allowed}')
+    if kind == 'macos':
+        if not isinstance(component.get('scheme'), str) or not component['scheme']:
+            raise ConfigError('macOS component requires scheme')
+        if ('project' in component) == ('workspace' in component):
+            raise ConfigError('macOS component requires exactly one of project or workspace')
+        for key in ('project', 'workspace'):
+            if key in component:
+                _relative_path(root, component[key], key)
+    for key in ('test_plan', 'bundle_id', 'store_scheme', 'app_store_id'):
+        if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
+            raise ConfigError(f'{identifier}.{key} must be a value')
+    if kind == 'gradle' and distribution == 'play':
+        if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
+            raise ConfigError(f'{identifier} requires the Android application_id it publishes')
+    if 'emulator' in component:
+        emulator = component['emulator']
+        if kind != 'gradle' or not isinstance(emulator, dict) or set(emulator) != {'api_levels'} or not isinstance(emulator['api_levels'], list) or not emulator['api_levels'] or any(type(level) is not int or not 21 <= level <= 99 for level in emulator['api_levels']):
+            raise ConfigError(f'{identifier}.emulator must list integer Android API levels')
+    if 'health_url' in component and (not isinstance(component['health_url'], str) or not re.fullmatch(r'https://[^\s]+', component['health_url'])):
+        raise ConfigError(f'{identifier}.health_url must be an https URL')
+    if 'services' in component and (not isinstance(component['services'], list) or not set(component['services']) <= SERVICES):
+        raise ConfigError(f'{identifier}.services must name standard services: {", ".join(sorted(SERVICES))}')
+    build = component.get('build', {})
+    if not isinstance(build, dict):
+        raise ConfigError('Build must use native profile inputs')
+    _closed(build, BUILD, f'{identifier}.build')
+    deploy = component.get('deploy', {})
+    if not isinstance(deploy, dict):
+        raise ConfigError('Deployment bindings must be a mapping')
+    if build.get('profile') == 'vercel-prebuilt' or deploy.get('provider') in {'pages', 'vercel'}:
+        raise ConfigError('Website hosting uses native Cloudflare Workers in its frontend repository')
 
 
 def load_config(path='studio.yaml'):
@@ -85,8 +184,9 @@ def load_config(path='studio.yaml'):
         raise ConfigError(f'Cannot read declaration: {error}') from error
     if not isinstance(data, dict) or data.get('schema') != 1:
         raise ConfigError('Declaration requires schema 1')
-    _reject_executable_policy(data)
-    for key in ('product', 'repository', 'owner_repository', 'toolchain', 'components', 'release'):
+    _reject_policy(data)
+    _closed(data, TOP_LEVEL, 'studio.yaml')
+    for key in ('product', 'repository', 'owner_repository', 'components', 'release'):
         if key not in data:
             raise ConfigError(f'Missing {key}')
     if not isinstance(data['product'], str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]*', data['product']):
@@ -94,43 +194,17 @@ def load_config(path='studio.yaml'):
     for key in ('repository', 'owner_repository'):
         if not isinstance(data[key], str) or not re.fullmatch(r'[\w.-]+/[\w.-]+', data[key]):
             raise ConfigError(f'{key} must be owner/repository')
-    for key in ('toolchain', 'release'):
-        if not isinstance(data[key], dict):
-            raise ConfigError(f'{key} must be a mapping')
+    if not isinstance(data['release'], dict):
+        raise ConfigError('release must be a mapping')
+    _closed(data['release'], RELEASE, 'release')
     if not isinstance(data['components'], list) or not data['components']:
         raise ConfigError('At least one component is required')
     ids = set()
     for component in data['components']:
-        if not isinstance(component, dict) or component.get('kind') not in KINDS:
-            raise ConfigError('Invalid component kind')
-        identifier = component.get('id')
-        if not isinstance(identifier, str) or not re.fullmatch(r'[\w.-]+', identifier) or identifier in ids:
+        _component(path.parent, component)
+        if component['id'] in ids:
             raise ConfigError('Component identifiers must be unique')
-        ids.add(identifier)
-        _relative_path(path.parent, component.get('path'), 'Component path')
-        checks = component.get('checks')
-        if not isinstance(checks, list):
-            raise ConfigError('Component checks must be argument arrays')
-        for index, check in enumerate(checks):
-            if isinstance(check, dict):
-                if not isinstance(check.get('name'), str) or not check['name']:
-                    raise ConfigError('Named checks require a name')
-                check = check.get('argv')
-            argv(check, f'{identifier}.checks[{index}]')
-        if component.get('dev') is not None:
-            argv(component['dev'], f'{identifier}.dev')
-        build = component.get('build', {})
-        if not isinstance(build, dict):
-            raise ConfigError('Build must use native profile inputs')
-        deploy = component.get('deploy', {})
-        if not isinstance(deploy, dict):
-            raise ConfigError('Deployment bindings must be a mapping')
-        if build.get('profile') == 'vercel-prebuilt' or deploy.get('provider') in {'pages', 'vercel'}:
-            raise ConfigError('Website hosting uses native Cloudflare Workers in its frontend repository')
-        if 'argv' in build:
-            raise ConfigError('Build commands are owned by native lifecycle profiles')
-        if 'command' in build or 'script' in build and component['kind'] not in {'pnpm', 'static-site', 'cloudflare-worker', 'cloud-run'}:
-            raise ConfigError('Build cannot use arbitrary command strings')
+        ids.add(component['id'])
     if 'development' in data:
         development = data['development']
         if not isinstance(development, dict) or set(development) != {'component'}:
@@ -141,8 +215,9 @@ def load_config(path='studio.yaml'):
         if selected not in ids:
             raise ConfigError('development.component must name a declared component')
     release = data['release']
-    for key in ('channels', 'required_checks', 'required_evidence'):
-        value = release.get(key, [])
-        if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
-            raise ConfigError(f'release.{key} must contain names')
+    for key in ('required_checks', 'required_evidence'):
+        _names(release.get(key, []), f'release.{key}')
+    unknown = sorted(set(release.get('required_checks', [])) - ids)
+    if unknown:
+        raise ConfigError(f'release.required_checks must name declared components: {", ".join(unknown)}')
     return Config(path.parent, data)

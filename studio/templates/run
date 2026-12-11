@@ -1,0 +1,49 @@
+#!/bin/sh
+# The Studio launcher. Every product carries these exact bytes, and the
+# conformance gate rejects any edit. It runs the current v1 release of
+# TheHypertextStudio/release-engineering; see docs/standard.md there.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo='TheHypertextStudio/release-engineering'
+channel='v1'
+fail() { printf '%s\n' "studio: $*" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || fail 'Python 3.11 or newer is required.'
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || fail 'Python 3.11 or newer is required.'
+# CI resolves v1 to one commit per run and hands every job that engine, so a
+# tag move in the middle of a run cannot mix two standards.
+if [ -n "${STUDIO_ENGINE:-}" ]; then exec python3 "$STUDIO_ENGINE" --root "$root" "$@"; fi
+cache="${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}/hypertext-studio/release-engineering/$channel"
+engine="$cache/studio.pyz"
+sums="$cache/SHA256SUMS"
+digest() { python3 -c 'import hashlib,sys; print(hashlib.file_digest(sys.stdin.buffer,"sha256").hexdigest())' < "$1"; }
+expected() { awk '$2 == "studio.pyz" {print $1}' "$1"; }
+verified() { [ -f "$engine" ] && [ -f "$sums" ] && [ "$(digest "$engine")" = "$(expected "$sums")" ]; }
+fetch() {
+    if command -v curl >/dev/null 2>&1 &&
+        curl --fail --location --silent --show-error --connect-timeout 20 --max-time 300 \
+            "https://github.com/$repo/releases/download/$channel/$1" -o "$2" 2>/dev/null; then
+        return 0
+    fi
+    command -v gh >/dev/null 2>&1 && gh release download "$channel" --repo "$repo" --pattern "$1" --output "$2" --clobber 2>/dev/null
+}
+refresh() {
+    mkdir -p "$cache"
+    staging=$(mktemp -d "$cache/.download.XXXXXXXX")
+    fetch SHA256SUMS "$staging/SHA256SUMS" || { rm -rf "$staging"; return 1; }
+    want=$(expected "$staging/SHA256SUMS")
+    [ -n "$want" ] || { rm -rf "$staging"; fail 'The v1 release lists no studio.pyz checksum.'; }
+    if [ ! -f "$engine" ] || [ "$(digest "$engine")" != "$want" ]; then
+        fetch studio.pyz "$staging/studio.pyz" || { rm -rf "$staging"; return 1; }
+        [ "$(digest "$staging/studio.pyz")" = "$want" ] || { rm -rf "$staging"; fail 'Downloaded engine does not match the v1 checksum.'; }
+        mv -f "$staging/studio.pyz" "$engine"
+    fi
+    mv -f "$staging/SHA256SUMS" "$sums"
+    rm -rf "$staging"
+}
+# Setup always moves to the current v1. Other commands refresh a missing,
+# corrupt or day-old engine and keep a verified cached one when offline.
+if [ "${1:-}" = setup ] || ! verified || [ -n "$(find "$sums" -mtime +0 2>/dev/null)" ]; then
+    refresh || printf '%s\n' 'studio: could not reach the v1 release; using the cached engine.' >&2
+fi
+verified || fail 'Engine cache is missing or corrupt, and the v1 release is unreachable.'
+exec python3 "$engine" --root "$root" "$@"

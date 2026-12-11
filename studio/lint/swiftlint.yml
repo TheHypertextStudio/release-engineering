@@ -1,0 +1,10 @@
+# The Studio SwiftLint standard. Every Apple product runs these rules with
+# --strict, so a warning fails the build exactly like an error.
+excluded:
+  - DerivedData
+  - build
+  - .build
+  - .swiftpm
+  - node_modules
+  - Pods
+  - Carthage
