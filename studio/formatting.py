@@ -10,7 +10,7 @@
 
 Each formatter runs once over all of its files:
 
-    Prettier     JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML, GraphQL
+    Prettier     JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML, GraphQL, Astro
     SwiftFormat  Swift
     ktlint       Kotlin (needs Java)
     Ruff         Python
@@ -35,7 +35,7 @@ from . import toolchains
 
 FORMATTERS = {
     'prettier': 'js jsx mjs cjs ts tsx mts cts json jsonc json5 css scss less html vue '
-                'md markdown mdx yml yaml graphql gql',
+                'md markdown mdx yml yaml graphql gql astro',
     'swiftformat': 'swift',
     'ktlint': 'kt kts',
     'ruff': 'py pyi',

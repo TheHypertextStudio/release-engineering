@@ -177,7 +177,8 @@ class FixTests(Repository):
 class StandardOwnershipTests(unittest.TestCase):
     def test_formatter_commands_use_the_pinned_tools_and_shared_style(self):
         with patch('studio.toolchains._install_binary', side_effect=lambda name: Path('/tools') / name), \
-                patch('studio.toolchains._install_prettier', return_value=Path('/tools/prettier.cjs')), \
+                patch('studio.toolchains._install_prettier', return_value=Path('/tools/prettier/node_modules/prettier/bin/prettier.cjs')), \
+                patch('studio.toolchains.prettier_plugins', side_effect=lambda modules: ['--plugin', f'{modules}/astro.js']), \
                 patch('studio.toolchains.lint_config', side_effect=lambda name: '/standard/' + name):
             swift = toolchains.formatter('swiftformat')
             ruff = toolchains.formatter('ruff')
@@ -188,6 +189,9 @@ class StandardOwnershipTests(unittest.TestCase):
         self.assertIn('/standard/ktlint.editorconfig', kotlin)
         self.assertIn('/standard/prettier.config.mjs', prettier)
         self.assertIn('--no-editorconfig', prettier)
+        # Astro components format with the pinned plugin, installed beside the pinned Prettier.
+        self.assertEqual(prettier[prettier.index('--plugin') + 1], '/tools/prettier/node_modules/astro.js')
+        self.assertEqual(formatting.CLAIMS['astro'], 'prettier')
 
     def test_the_formatter_module_carries_no_version_digest_or_style_of_its_own(self):
         source = (ROOT / 'studio/formatting.py').read_text()
@@ -207,3 +211,17 @@ class StandardOwnershipTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrettierPluginTests(unittest.TestCase):
+    def test_plugins_load_from_their_package_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / 'prettier-plugin-astro'
+            package.mkdir()
+            (package / 'package.json').write_text(json.dumps({'name': 'prettier-plugin-astro', 'main': 'dist/index.js'}))
+            self.assertEqual(toolchains.prettier_plugins(folder), ['--plugin', str(package / 'dist/index.js')])
+
+    def test_the_plugin_is_pinned_and_installed_with_both_prettiers(self):
+        pins = toolchains.load()
+        self.assertRegex(pins['prettier_astro'], r'^\d+\.\d+\.\d+$')
+        self.assertEqual(toolchains._node_tools_manifest(pins)['dependencies']['prettier-plugin-astro'], pins['prettier_astro'])

@@ -139,7 +139,7 @@ def _node_tools_manifest(pins):
                              '@eslint-react/eslint-plugin': pins['eslint_react'],
                              'eslint-plugin-jsx-a11y-x': pins['eslint_jsx_a11y'],
                              '@next/eslint-plugin-next': pins['eslint_next'], 'eslint-plugin-astro': pins['eslint_astro'],
-                             'prettier': pins['prettier'],
+                             'prettier': pins['prettier'], 'prettier-plugin-astro': pins['prettier_astro'],
                              'turbo': pins['turbo'], 'wrangler': pins['wrangler'], 'cf': pins['cf']}}
 
 
@@ -256,10 +256,30 @@ def _node():
     _install_node()
 
 
+PRETTIER_PLUGINS = ('prettier-plugin-astro',)
+
+
+def prettier_plugins(node_modules):
+    """--plugin arguments for the standard Prettier plugins installed in this node_modules folder.
+
+    Prettier imports a plugin path as a module, so it needs the package's entry file.
+    """
+    arguments = []
+    for name in PRETTIER_PLUGINS:
+        package = Path(node_modules) / name
+        # Setup installs the plugins with Prettier itself, so they are missing only where Prettier is.
+        if not (package / 'package.json').is_file():
+            continue
+        entry = json.loads((package / 'package.json').read_text()).get('main', 'index.js')
+        arguments += ['--plugin', str(package / entry)]
+    return arguments
+
+
 def _install_prettier():
-    """Prettier alone, so formatting a commit never installs the whole web toolchain."""
-    version = load()['prettier']
-    prefix = cache_root() / 'prettier' / version
+    """Prettier and its plugins alone, so formatting a commit never installs the whole web toolchain."""
+    pins = load()
+    version = pins['prettier']
+    prefix = cache_root() / 'prettier' / f'{version}-astro-{pins["prettier_astro"]}'
     script = prefix / 'node_modules/prettier/bin/prettier.cjs'
     if script.is_file():
         return script
@@ -268,7 +288,8 @@ def _install_prettier():
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     subprocess.run(['npm', 'install', '--prefix', str(staging), '--no-save', '--no-package-lock', '--ignore-scripts',
-                    '--no-audit', '--no-fund', '--loglevel=error', f'prettier@{version}'],
+                    '--no-audit', '--no-fund', '--loglevel=error', f'prettier@{version}',
+                    f'prettier-plugin-astro@{pins["prettier_astro"]}'],
                    check=True, capture_output=True, timeout=300, env=environment())
     try:
         staging.rename(prefix)
@@ -281,8 +302,9 @@ def _install_prettier():
 def formatter(name):
     """The command that rewrites files in place with the pinned formatter and the shared style."""
     if name == 'prettier':
-        return ['node', str(_install_prettier()), '--config', lint_config('prettier.config.mjs'), '--no-editorconfig',
-                '--write', '--log-level', 'warn', '--']
+        script = _install_prettier()
+        return ['node', str(script), '--config', lint_config('prettier.config.mjs'), '--no-editorconfig',
+                *prettier_plugins(script.parents[2]), '--write', '--log-level', 'warn', '--']
     if name == 'swiftformat':
         return [str(_install_binary('swiftformat')), '--config', lint_config('swiftformat'), '--quiet']
     if name == 'ruff':
