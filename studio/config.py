@@ -11,7 +11,7 @@ import yaml
 
 from . import commits, toolchains
 
-KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak'}
+KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak', 'homebrew-tap'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
     'swiftpm': set(),
@@ -22,6 +22,7 @@ DISTRIBUTIONS = {
     'cloud-run': {'cloud-run'},
     'scripts': set(),
     'flatpak': set(),
+    'homebrew-tap': set(),
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
@@ -326,6 +327,9 @@ def load_config(path='studio.yaml'):
             raise ConfigError('development.component must name a declared component')
     if 'generated' in data:
         _generated(data['generated'])
+    if any(component['kind'] == 'homebrew-tap' for component in data['components']) and \
+            not data['repository'].split('/', 1)[1].startswith('homebrew-'):
+        raise ConfigError('A homebrew-tap component lives in a repository named homebrew-<tap>, so Homebrew can tap it')
     release = data['release']
     for key in ('required_checks', 'required_evidence'):
         _names(release.get(key, []), f'release.{key}')

@@ -89,6 +89,7 @@ The component kind decides the checks. No product lists commands.
 | `cloud-run` | The same Node checks when the component directory holds a `package.json`, and none otherwise. `./run build` builds the service image. |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 | `flatpak` | ShellCheck on every `.sh`, then inside the Flatpak SDK: `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test` under Xvfb, `cargo doc` with warnings denied and `blueprint-compiler format` on every `.blp`. `./run build` runs `flatpak-builder` on the manifest with its tests, validates every exported desktop file and AppStream metainfo, and writes a `.flatpak` bundle. |
+| `homebrew-tap` | `brew style` on every cask in `Casks/`, then `brew ruby` on every `*_test.rb`. Every cask must pin an exact `version` and `sha256`. |
 
 The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
 
@@ -101,6 +102,9 @@ The `scripts` kind holds a product's own repository tooling, such as release or 
 | `macos` | `xcodebuild test` on the declared `ui_test_plan`, then exports the screenshots the tests attach to `build/screenshots` |
 | `static-site` | An internal link check over the built Worker assets: every relative link and every root link to a file must resolve to a built file |
 | `static-site`, `cloudflare-worker` | Playwright in Chromium when the component holds a `playwright.config.*` |
+| `homebrew-tap` | On a GitHub-hosted Mac only: every cask from this commit installs, its apps pass `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`, a second install changes nothing, and uninstall removes the apps |
+
+The shared Homebrew tap is a product too. Its repository is named `homebrew-<tap>` and declares one `homebrew-tap` component, and its lane runs on the pinned `xcode_runner` Mac image without selecting Xcode. Direct Mac promotion moves a cask's `version` and `sha256` on the tap's `main`, so that push runs the tap's own pipeline, and the acceptance above proves the moved cask installs on a clean Mac. Acceptance taps the casks with `brew tap-new` and copies them from the checkout, so it installs exactly this commit. It never runs outside a GitHub-hosted Mac, because it writes to `/Applications`.
 
 The lane uploads UI test screenshots even when the tests fail. The engine trims them to 20 MB in name order, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
 

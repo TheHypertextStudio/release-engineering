@@ -112,6 +112,9 @@ def _connected(component, wrapper, target):
 def native_command(component, action, wrapper='./gradlew', root=None, target=None):
     kind = component['kind']
     build = component.get('build', {})
+    if kind == 'homebrew-tap' and action in {'setup', 'build'}:
+        # Hosted Macs ship Homebrew, and a tap has nothing to build.
+        return None
     if kind == 'scripts' and action in {'setup', 'build'}:
         # Repository tooling installs only what its own lockfile pins and builds nothing.
         return _pnpm_install(component) if action == 'setup' and component.get('_locked') else None
@@ -207,6 +210,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if tests:
             commands.append(['node', '--test', *tests])
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
+    if kind == 'homebrew-tap':
+        from . import homebrew
+        return homebrew.check_commands(component, root if root is not None else os.getcwd(), generated)
     if kind == 'flatpak':
         from . import flatpak
         return flatpak.check_commands(component, root if root is not None else os.getcwd(), generated)
@@ -241,6 +247,8 @@ def doctor(config, runner=execute):
         tools.add('java')
     if 'flatpak' in kinds:
         tools |= {'flatpak', 'flatpak-builder', 'xvfb-run'}
+    if 'homebrew-tap' in kinds:
+        tools.add('brew')
     report = {f'tool:{tool}': shutil.which(tool, path=toolchains.environment().get('PATH')) is not None for tool in sorted(tools)}
     report.update(toolchains.version_report(toolchains.required_tools(kinds) | {'python'}))
     required = set()
