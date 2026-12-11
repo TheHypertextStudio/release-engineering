@@ -44,6 +44,15 @@ class VerificationGateTests(unittest.TestCase):
             self.assertIn(f"'{task}'", script)
         self.assertIn('gradle.lifecycle.beforeProject', script)
 
+    def test_check_validates_debug_screenshots_and_the_lane_keeps_the_catalog(self):
+        script = (LINT / 'verification.init.gradle').read_text()
+        self.assertIn('validate[A-Za-z0-9]*DebugScreenshotTest', script)
+        workflow = yaml.safe_load((LINT.parents[1] / '.github/workflows/product.yml').read_text())
+        catalog = next(step for step in workflow['jobs']['lane']['steps'] if step.get('name') == 'Keep the screenshot catalog')
+        self.assertEqual(catalog['if'], "always() && matrix.kind == 'gradle'")
+        self.assertIn('product/**/build/reports/screenshotTest/**', catalog['with']['path'])
+        self.assertEqual(catalog['with']['retention-days'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

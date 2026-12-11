@@ -39,6 +39,8 @@ These parts are implemented and covered by this repository's tests:
 - `product.yml` runs conformance, lanes per component, Android emulator jobs on
   hosted KVM, the candidate on `main`, promotion by dispatch, App Store
   reconciliation and scheduled health issues. It uses hosted runners only.
+- Gradle lanes validate debug Compose preview screenshots and keep the
+  rendered catalog for two days.
 - A Gradle component's `google_services` path receives the environment's
   `GOOGLE_SERVICES_JSON_BASE64` secret before the candidate builds.
 - The scheduled health lane also judges delivered Play apps by their Play

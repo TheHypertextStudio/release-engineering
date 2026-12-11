@@ -185,6 +185,18 @@ jobs:
           # The engine trims these to 20 MB, and two days keeps a month of runs inside the artifact cap.
           retention-days: 2
           compression-level: 9
+      - name: Keep the screenshot catalog
+        if: always() && matrix.kind == 'gradle'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screenshot-catalog-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            product/**/build/reports/screenshotTest/**
+            product/**/build/outputs/screenshotTest-results/**
+          if-no-files-found: ignore
+          compression-level: 9
+          # Two days covers review and keeps a month of runs inside the artifact cap.
+          retention-days: 2
       - name: Keep failure diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
