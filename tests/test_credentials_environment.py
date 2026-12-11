@@ -1,6 +1,7 @@
 import base64
 from contextlib import redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -37,6 +38,34 @@ class CredentialEnvironmentTests(unittest.TestCase):
                 if signing:
                     self.assertEqual(keystore.read_bytes(), b'keystore')
                     self.assertEqual(keystore.stat().st_mode & 0o777, 0o600)
+
+    def test_firebase_config_is_written_where_each_gradle_component_declares_it(self):
+        services = {'project_info': {'project_id': 'logdate'}, 'client': [
+            {'client_info': {'android_client_info': {'package_name': 'app.logdate'}}},
+            {'client_info': {'android_client_info': {'package_name': 'app.logdate.wear'}}}]}
+        encoded = base64.b64encode(json.dumps(services).encode()).decode()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = Config(root, {'release': {}, 'components': [
+                {'id': 'android', 'kind': 'gradle', 'path': 'app', 'application_id': 'app.logdate', 'google_services': 'src/release/google-services.json'},
+                {'id': 'wear', 'kind': 'gradle', 'path': 'wear', 'application_id': 'app.logdate.wear', 'google_services': 'google-services.json'},
+                {'id': 'server', 'kind': 'gradle', 'path': 'server'}]})
+            with patch.dict(os.environ, {'GOOGLE_SERVICES_JSON_BASE64': encoded, 'RUNNER_TEMP': temporary}, clear=True), redirect_stdout(io.StringIO()):
+                prepare(config, signing=False)
+            self.assertEqual(json.loads((root / 'app/src/release/google-services.json').read_text()), services)
+            self.assertEqual(json.loads((root / 'wear/google-services.json').read_text()), services)
+            self.assertFalse((root / 'server/google-services.json').exists())
+
+    def test_firebase_config_must_exist_and_cover_the_application_id(self):
+        component = {'id': 'android', 'kind': 'gradle', 'path': '.', 'application_id': 'app.logdate', 'google_services': 'google-services.json'}
+        other = base64.b64encode(json.dumps({'client': [{'client_info': {'android_client_info': {'package_name': 'app.other'}}}]}).encode()).decode()
+        for environment in ({}, {'GOOGLE_SERVICES_JSON_BASE64': other}, {'GOOGLE_SERVICES_JSON_BASE64': 'not base64!'}):
+            with self.subTest(environment=sorted(environment)), tempfile.TemporaryDirectory() as temporary:
+                config = Config(Path(temporary), {'release': {}, 'components': [component]})
+                with patch.dict(os.environ, environment, clear=True), redirect_stdout(io.StringIO()), self.assertRaises(ValueError) as raised:
+                    prepare(config, signing=False)
+                self.assertNotIn('app.other', str(raised.exception))
+                self.assertFalse((Path(temporary) / 'google-services.json').exists())
 
     def test_product_binding_overrides_repository_fallback_and_exports_once(self):
         config = Config(Path('.'), {'components': [], 'release': {'credential_bindings': {

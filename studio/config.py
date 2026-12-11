@@ -55,7 +55,7 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy'
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
-             'application_id', 'emulator', 'form_factor',
+             'application_id', 'emulator', 'form_factor', 'google_services',
              # Builds and records the candidate artifact without delivering it
              'hold',
              # Non-secret values the build reads from its environment
@@ -251,6 +251,13 @@ def _component(root, component):
     if kind == 'gradle' and distribution == 'play':
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier} requires the Android application_id it publishes')
+    if 'google_services' in component:
+        target = component['google_services']
+        parts = target.split('/') if isinstance(target, str) else []
+        if kind != 'gradle' or not parts or parts[-1] != 'google-services.json' or target.startswith('/') or any(part in ('', '.', '..') for part in parts):
+            raise ConfigError(f'{identifier}.google_services must be a google-services.json path inside the component')
+        if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
+            raise ConfigError(f'{identifier}.google_services requires the application_id the Firebase config must cover')
     if 'form_factor' in component and (kind != 'gradle' or distribution != 'play' or component['form_factor'] not in FORM_FACTORS):
         raise ConfigError(f'{identifier}.form_factor must be one of {", ".join(FORM_FACTORS)} on a Play component')
     if 'hold' in component and (type(component['hold']) is not bool or distribution is None):

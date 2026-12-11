@@ -246,6 +246,15 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'hold'):
             self.load(CONFIG.replace('    build:\n      configuration: release\n', '    hold: true\n'))
 
+    def test_firebase_config_path_stays_inside_a_gradle_app(self):
+        android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    application_id: app.logdate\n    google_services: src/release/google-services.json\n')
+        self.assertEqual(self.load(android).components[0]['google_services'], 'src/release/google-services.json')
+        for broken in ('../google-services.json', '/tmp/google-services.json', 'src/release/config.json', ''):
+            with self.subTest(broken=broken), self.assertRaises(ConfigError):
+                self.load(android.replace('src/release/google-services.json', broken))
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('    application_id: app.logdate\n', ''))
+
     def test_emulator_suites_name_variants_and_managed_devices(self):
         android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    emulator:\n      api_levels: [35]\n      variants: [plainDebug, gmsDebug]\n      managed_devices: [phoneApi34, acceptanceGroup]\n')
         self.assertEqual(self.load(android).components[0]['emulator']['managed_devices'], ['phoneApi34', 'acceptanceGroup'])
