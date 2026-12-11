@@ -1,22 +1,39 @@
 """Probe every production deployment and keep one issue open per failing component."""
 import json
+import os
 import subprocess
 from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
-from .network import urlopen
+from .network import context, urlopen
+
+ACCESS_TOKEN = ('CLOUDFLARE_ACCESS_CLIENT_ID', 'CLOUDFLARE_ACCESS_CLIENT_SECRET')
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    # Access answers a bad token with a redirect to its login page, which
+    # returns 200. Following it would report a locked-out service as healthy.
+    def redirect_request(self, *arguments, **keywords):
+        return None
 
 
 def title(config, component):
     return f'Studio health: {config.product} {component} is failing in production'
 
 
-def probe(url):
-    request = Request(url, headers={'User-Agent': 'studio-health'})
+def probe(url, access=None):
+    headers = {'User-Agent': 'studio-health'}
+    opener = urlopen
+    if access:
+        headers.update({'CF-Access-Client-Id': access[0], 'CF-Access-Client-Secret': access[1]})
+        opener = build_opener(HTTPSHandler(context=context()), _NoRedirect).open
     try:
-        with urlopen(request, timeout=20) as response:
+        with opener(Request(url, headers=headers), timeout=20) as response:
             return 200 <= response.status < 300, f'HTTP {response.status}'
     except HTTPError as error:
+        error.close()
+        if access and 300 <= error.code < 400:
+            return False, f'HTTP {error.code}: Cloudflare Access did not accept the service token'
         return False, f'HTTP {error.code}'
     except (URLError, TimeoutError, OSError) as error:
         return False, f'unreachable: {error}'
@@ -49,7 +66,14 @@ def check(config, *, probe=probe, issues=None):
         url = component.get('health_url')
         if not url:
             continue
-        healthy, detail = probe(url)
+        if component.get('health_access') == 'cloudflare-access':
+            token = tuple(os.environ.get(name, '') for name in ACCESS_TOKEN)
+            if all(token):
+                healthy, detail = probe(url, access=token)
+            else:
+                healthy, detail = False, f'the {" and ".join(ACCESS_TOKEN)} secrets are not set in the production environment'
+        else:
+            healthy, detail = probe(url)
         name = title(config, component['id'])
         if healthy:
             if name in known:

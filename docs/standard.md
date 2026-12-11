@@ -203,6 +203,8 @@ A Mac target never names its own provisioning setting. Its Release configuration
 
 The health lane runs on a schedule for every product that declares a `health_url`. It probes each production deployment over HTTPS and keeps one open issue per failing component in the product repository. It closes that issue when the probe recovers. Every product uses the same probe and the same alert route.
 
+A component whose production host sits behind Cloudflare Access declares `health_access: cloudflare-access` next to its `health_url`. The probe then sends the `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET` service token from the product's `production` environment secrets, and it reads that environment with `deployment: false`, so the schedule records no deployments. The probe never follows a redirect for such a component, because Access answers a rejected token with a redirect to a login page that returns 200. A redirect, or a missing token, fails the probe and opens the issue. A product whose `production` environment requires a reviewer cannot use `health_access`, because the scheduled probe would wait for approval.
+
 ## Enforcement
 
 The conformance gate runs first in every `product.yml` run, so a non-conforming change cannot pass CI. On the public product repositories, a repository ruleset requires the `studio` check, rebase-only merges and no direct pushes to `main`. GitHub enforces that ruleset, so nobody can bypass it.

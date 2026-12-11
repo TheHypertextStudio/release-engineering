@@ -161,6 +161,16 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(health['permissions']['issues'], 'write')
         self.assertIn('./run health', ' '.join(step.get('run', '') for step in health['steps']))
 
+    def test_health_reads_the_access_token_from_production_without_a_deployment(self):
+        health = self.jobs['health']
+        # Only products whose probes sit behind Cloudflare Access enter the production environment.
+        self.assertEqual(health['environment']['name'], "${{ needs.plan.outputs.health_access == 'true' && 'production' || '' }}")
+        self.assertEqual(health['environment']['deployment'], 'false')
+        step = next(step for step in health['steps'] if './run health' in step.get('run', ''))
+        self.assertEqual(step['env'], {'CLOUDFLARE_ACCESS_CLIENT_ID': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}',
+                                       'CLOUDFLARE_ACCESS_CLIENT_SECRET': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}'})
+        self.assertEqual(self.jobs['plan']['outputs']['health_access'], '${{ steps.plan.outputs.health_access }}')
+
     def test_aggregate_check_fails_when_any_job_failed(self):
         studio = self.jobs['studio']
         self.assertIn('always()', studio['if'])
