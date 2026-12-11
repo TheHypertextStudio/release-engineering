@@ -16,7 +16,7 @@ from .network import urlopen
 
 APPLE = {'macos', 'swiftpm'}
 WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site'}
-NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler')
+NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler', 'cf')
 # Generated, vendored and cached trees that no lint or format tool may read, at any depth.
 GENERATED = ('build', '.build', 'DerivedData', 'node_modules', '.swiftpm', 'Pods', 'Carthage', 'dist',
              '.gradle', '.turbo', '.wrangler', '.next', 'coverage')
@@ -63,7 +63,7 @@ def _node_tools_manifest(pins):
     return {'name': 'studio-standard-tools', 'private': True, 'type': 'module',
             'dependencies': {'eslint': pins['eslint'], '@eslint/js': pins['eslint_js'],
                              'typescript-eslint': pins['typescript_eslint'], 'prettier': pins['prettier'],
-                             'turbo': pins['turbo'], 'wrangler': pins['wrangler']}}
+                             'turbo': pins['turbo'], 'wrangler': pins['wrangler'], 'cf': pins['cf']}}
 
 
 def tool_path(name):
