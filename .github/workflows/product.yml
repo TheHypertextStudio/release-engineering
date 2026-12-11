@@ -17,7 +17,7 @@ jobs:
     name: Conformance
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -39,6 +39,8 @@ jobs:
         with:
           path: product
           persist-credentials: false
+          # The commit policy reads every commit since the base, which a shallow clone lacks.
+          fetch-depth: 0
       - name: Check out the current v1 standard
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -60,6 +62,14 @@ jobs:
       - name: Conformance gate
         working-directory: product
         run: python -I -m studio --root . conform
+      - name: Formatting of the changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        working-directory: product
+        run: python -I -m studio --root . format --check
+      - name: Commit policy for the new commits
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        working-directory: product
+        run: python -I -m studio --root . commits
       - name: Read the toolchain pin
         id: toolchain
         run: python -I -m studio.toolchains --github-output
