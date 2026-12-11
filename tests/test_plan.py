@@ -1,0 +1,77 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from studio.config import load_config
+from studio.plan import outputs, plan
+
+PRODUCT = '''schema: 1
+product: logdate
+repository: TheHypertextStudio/logdate-mobile
+owner_repository: TheHypertextStudio/logdate-mobile
+components:
+  - id: android
+    kind: gradle
+    path: .
+    distribution: play
+    application_id: app.logdate
+    emulator:
+      api_levels: [34, 36]
+  - id: server
+    kind: cloud-run
+    path: server
+    distribution: cloud-run
+    health_url: https://cloud.logdate.app/health
+  - id: protocol
+    kind: pnpm
+    path: packages/protocol
+release: {}
+'''
+
+
+class PlanTests(unittest.TestCase):
+    def load(self, text=PRODUCT):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'studio.yaml'
+        path.write_text(text)
+        return load_config(path)
+
+    def test_lanes_follow_component_kinds(self):
+        result = plan(self.load())
+        self.assertEqual([lane['component'] for lane in result['lanes']], ['android', 'server', 'protocol'])
+        android = result['lanes'][0]
+        self.assertEqual((android['kind'], android['java'], android['node'], android['apple']), ('gradle', True, False, False))
+        self.assertEqual((result['lanes'][1]['node'], result['lanes'][1]['java']), (True, False))
+
+    def test_emulator_matrix_expands_declared_api_levels(self):
+        self.assertEqual(plan(self.load())['emulators'], [{'component': 'android', 'api_level': 34}, {'component': 'android', 'api_level': 36}])
+
+    def test_candidate_health_and_store_flags(self):
+        result = plan(self.load())
+        self.assertTrue(result['candidate'])
+        self.assertTrue(result['health'])
+        self.assertFalse(result['apple'])
+        self.assertFalse(result['app_store'])
+        library = plan(self.load(PRODUCT.split('  - id: android')[0] + '  - id: kit\n    kind: swiftpm\n    path: .\nrelease: {}\n'))
+        self.assertFalse(library['candidate'])
+        self.assertTrue(library['apple'])
+        self.assertEqual(library['emulators'], [])
+
+    def test_github_outputs_are_single_line_json_and_toolchain_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'out'
+            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(target)}):
+                outputs(self.load())
+            values = dict(line.split('=', 1) for line in target.read_text().splitlines())
+        self.assertEqual(json.loads(values['lanes'])[0]['component'], 'android')
+        self.assertEqual(values['candidate'], 'true')
+        self.assertEqual(values['node'], '24.20.0')
+        self.assertEqual(values['emulators'], json.dumps(plan(self.load())['emulators'], separators=(',', ':')))
+
+
+if __name__ == '__main__':
+    unittest.main()

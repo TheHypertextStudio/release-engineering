@@ -2,29 +2,42 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio.config import ConfigError, load_config
+from studio.config import ConfigError, channels, load_config
 
 CONFIG = '''schema: 1
 product: example
 repository: studio/example
 owner_repository: studio/release-engineering
-toolchain:
-  python: ">=3.11"
 components:
   - id: app
     kind: swiftpm
     path: .
-    checks:
-      - [python3, -c, "print('checked')"]
     build:
       configuration: release
 release:
-  channels: [direct]
   required_checks: [app]
   required_evidence: [installation]
   version:
     build_offset: 100
 '''
+
+MACOS = '''schema: 1
+product: curfew
+repository: TheHypertextStudio/curfew
+owner_repository: TheHypertextStudio/curfew
+components:
+  - id: app
+    kind: macos
+    path: .
+    project: Curfew.xcodeproj
+    scheme: Curfew
+    test_plan: Curfew
+    bundle_id: studio.hypertext.curfew
+    distribution: direct
+release:
+  required_checks: [app]
+'''
+
 
 class ConfigTests(unittest.TestCase):
     def load(self, content):
@@ -64,31 +77,106 @@ class ConfigTests(unittest.TestCase):
 
     def test_rejects_release_hooks(self):
         with self.assertRaises(ConfigError):
-            self.load(CONFIG.replace('  channels:', '  hooks: ["sh -c deploy"]\n  channels:'))
+            self.load(CONFIG.replace('  required_checks:', '  hooks: ["sh -c deploy"]\n  required_checks:'))
 
     def test_rejects_secret_values(self):
         with self.assertRaises(ConfigError):
-            self.load(CONFIG.replace('  python:', '  api_token: secret\n  python:'))
+            self.load(CONFIG.replace('  required_checks:', '  api_token: secret\n  required_checks:'))
 
-    def test_rejects_shell_and_path_escape(self):
-        for content in (CONFIG.replace('python3, -c', 'sh, -c'), CONFIG.replace('path: .', 'path: ../outside')):
-            with self.subTest(content=content), self.assertRaises(ConfigError):
-                self.load(content)
+    def test_rejects_path_escape(self):
+        with self.assertRaises(ConfigError):
+            self.load(CONFIG.replace('path: .', 'path: ../outside'))
 
     def test_rejects_duplicate_components(self):
         with self.assertRaises(ConfigError):
-            self.load(CONFIG.replace('release:', '  - id: app\n    kind: pnpm\n    path: .\n    checks: []\nrelease:'))
+            self.load(CONFIG.replace('release:', '  - id: app\n    kind: pnpm\n    path: .\nrelease:'))
 
     def test_allows_only_resource_references_for_credential_bindings(self):
         binding = '  credential_bindings:\n    API_TOKEN: projects/test/secrets/token/versions/latest\n'
-        self.assertEqual(self.load(CONFIG.replace('  channels:', binding + '  channels:')).data['release']['credential_bindings']['API_TOKEN'], 'projects/test/secrets/token/versions/latest')
+        self.assertEqual(self.load(CONFIG.replace('  required_checks:', binding + '  required_checks:')).data['release']['credential_bindings']['API_TOKEN'], 'projects/test/secrets/token/versions/latest')
         with self.assertRaises(ConfigError):
-            self.load(CONFIG.replace('  channels:', binding.replace('projects/test/secrets/token/versions/latest', 'secret-value') + '  channels:'))
+            self.load(CONFIG.replace('  required_checks:', binding.replace('projects/test/secrets/token/versions/latest', 'secret-value') + '  required_checks:'))
 
     def test_duplicate_yaml_keys_fail_closed(self):
         with self.assertRaises(ConfigError):
             self.load(CONFIG + 'product: other\n')
 
-    def test_release_argv_cannot_override_shared_policy(self):
+    def test_rejects_product_toolchain_pins(self):
+        with self.assertRaisesRegex(ConfigError, 'toolchain'):
+            self.load(CONFIG.replace('components:', 'toolchain:\n  node: "22.1.0"\ncomponents:'))
+
+    def test_rejects_component_check_commands(self):
+        with self.assertRaisesRegex(ConfigError, 'checks'):
+            self.load(CONFIG.replace('    build:', '    checks:\n      - [swift, test]\n    build:'))
+
+    def test_rejects_legacy_file_exceptions(self):
+        with self.assertRaisesRegex(ConfigError, 'legacy_files'):
+            self.load(CONFIG.replace('  required_checks:', '  legacy_files:\n    release.sh: ' + 'a' * 64 + '\n  required_checks:'))
+
+    def test_rejects_any_command_field_anywhere(self):
+        for field in ('argv: [deploy]', 'command: deploy', 'script: deploy', 'dev: [pnpm, dev]', 'tasks: [assemble]'):
+            with self.subTest(field=field), self.assertRaises(ConfigError):
+                self.load(CONFIG.replace('      configuration: release', '      configuration: release\n      ' + field))
         with self.assertRaises(ConfigError):
-            self.load(CONFIG.replace('  channels:', '  custom:\n    argv: [native, deploy]\n  channels:'))
+            self.load(CONFIG.replace('    build:', '    dev: [pnpm, run, dev]\n    build:'))
+
+    def test_rejects_unknown_keys_at_every_closed_level(self):
+        for declaration in (CONFIG + 'surprise: true\n',
+                            CONFIG.replace('    path: .', '    path: .\n    surprise: true'),
+                            CONFIG.replace('  required_checks:', '  surprise: true\n  required_checks:')):
+            with self.subTest(declaration=declaration), self.assertRaises(ConfigError):
+                self.load(declaration)
+
+    def test_release_channels_moved_to_component_distribution(self):
+        with self.assertRaisesRegex(ConfigError, 'distribution'):
+            self.load(CONFIG.replace('  required_checks:', '  channels: [direct]\n  required_checks:'))
+
+    def test_macos_requires_a_known_distribution(self):
+        self.assertEqual(channels(self.load(MACOS)), ['direct'])
+        self.assertEqual(channels(self.load(MACOS.replace('distribution: direct', 'distribution: app-store'))), ['app-store'])
+        for declaration in (MACOS.replace('    distribution: direct\n', ''), MACOS.replace('distribution: direct', 'distribution: play')):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ConfigError, 'distribution'):
+                self.load(declaration)
+
+    def test_distribution_must_fit_the_component_kind(self):
+        cases = {'gradle': ('play', 'npm'), 'pnpm': ('npm', 'play'), 'cloudflare-worker': ('workers', 'direct'),
+                 'cloud-run': ('cloud-run', 'workers'), 'static-site': ('workers', 'npm')}
+        for kind, (valid, invalid) in cases.items():
+            body = CONFIG.replace('kind: swiftpm', f'kind: {kind}').replace('    build:\n      configuration: release\n', '')
+            with self.subTest(kind=kind):
+                self.assertEqual(self.load(body.replace('    path: .', f'    path: .\n    distribution: {valid}')).components[0]['distribution'], valid)
+                with self.assertRaisesRegex(ConfigError, 'distribution'):
+                    self.load(body.replace('    path: .', f'    path: .\n    distribution: {invalid}'))
+        with self.assertRaisesRegex(ConfigError, 'distribution'):
+            self.load(CONFIG.replace('    path: .', '    path: .\n    distribution: direct'))
+
+    def test_macos_requires_scheme_and_one_project_or_workspace(self):
+        for declaration in (MACOS.replace('    scheme: Curfew\n', ''), MACOS.replace('    project: Curfew.xcodeproj\n', ''),
+                            MACOS.replace('    project: Curfew.xcodeproj\n', '    project: Curfew.xcodeproj\n    workspace: Curfew.xcworkspace\n')):
+            with self.subTest(declaration=declaration), self.assertRaises(ConfigError):
+                self.load(declaration)
+
+    def test_required_checks_name_declared_components(self):
+        with self.assertRaisesRegex(ConfigError, 'required_checks'):
+            self.load(CONFIG.replace('required_checks: [app]', 'required_checks: [lint-only]'))
+
+    def test_android_facts_are_validated(self):
+        android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    distribution: play\n    application_id: app.logdate\n    emulator:\n      api_levels: [34, 36]\n')
+        config = self.load(android)
+        self.assertEqual(config.components[0]['emulator']['api_levels'], [34, 36])
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('[34, 36]', '[latest]'))
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('    application_id: app.logdate\n', ''))
+
+    def test_health_urls_must_be_https(self):
+        site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n')
+        self.assertEqual(self.load(site).components[0]['health_url'], 'https://example.com/health')
+        with self.assertRaises(ConfigError):
+            self.load(site.replace('https://example.com/health', 'http://example.com/health'))
+
+    def test_test_services_come_from_the_standard_set(self):
+        site = CONFIG.replace('kind: swiftpm', 'kind: pnpm').replace('    build:\n      configuration: release\n', '    services: [postgres]\n')
+        self.assertEqual(self.load(site).components[0]['services'], ['postgres'])
+        with self.assertRaises(ConfigError):
+            self.load(site.replace('[postgres]', '[mysql]'))
