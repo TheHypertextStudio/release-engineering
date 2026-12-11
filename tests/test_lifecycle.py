@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -118,6 +119,15 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(calls[0][0][0], '/tools/swiftformat')
             with self.assertRaises(RuntimeError):
                 run(config, 'check', gate=False, runner=lambda argv, cwd: 1)
+
+    def test_declared_inputs_reach_every_command_of_their_component_only(self):
+        declaration = MULTI_COMPONENT_CONFIG.replace('    path: .\n', '    path: .\n    inputs:\n      WEB_API_ORIGIN: https://api.example.com\n', 1)
+        with tempfile.TemporaryDirectory() as directory:
+            config = self._load_multi_component_config(Path(directory), declaration)
+            seen = []
+            run(config, 'build', runner=lambda argv, cwd: seen.append(os.environ.get('WEB_API_ORIGIN')) or 0)
+            self.assertEqual(seen, ['https://api.example.com', None])
+            self.assertNotIn('WEB_API_ORIGIN', os.environ)
 
     def test_check_runs_the_conformance_gate_first(self):
         with tempfile.TemporaryDirectory() as root:

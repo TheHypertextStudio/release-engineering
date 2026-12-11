@@ -13,7 +13,7 @@ import zipfile
 from .candidate import CandidateError, PromotionJournal, load_candidate, sha256, validate_promotion, write_candidate
 from . import toolchains
 from .config import load_config
-from .lifecycle import run
+from .lifecycle import inputs, run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
 from .product_root import repository_relative_root, validate_product_root
 from .versioning import build_number, version_from_git
@@ -201,7 +201,8 @@ def create(config, output, tooling_revision):
             artifacts.append(artifact(descriptor, output, component['id'], 'service', image=digest,
                                       revision=f'{component["deploy"]["environments"]["production"]["service"]}-{identifier}',source_sha=source_sha))
         elif kind == 'gradle':
-            artifacts += _gradle_candidate(config, component, directory, output, version, number)
+            with inputs(component):
+                artifacts += _gradle_candidate(config, component, directory, output, version, number)
         elif workers.derived(config.root, component):
             artifacts += _worker_candidate(config, component, directory, output, source_sha)
         else:

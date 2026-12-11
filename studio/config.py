@@ -36,7 +36,9 @@ COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
-             'application_id', 'emulator'}
+             'application_id', 'emulator',
+             # Non-secret values the build reads from its environment
+             'inputs'}
 BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
 RETIRED = {
     'toolchain': 'toolchain is pinned once by the standard in studio/toolchains.json; remove it',
@@ -49,6 +51,9 @@ RETIRED = {
 }
 EXECUTABLE = {'argv', 'command', 'commands', 'script', 'scripts', 'run', 'shell', 'exec', 'tasks', 'hook', 'hooks',
               'release_hooks', 'pre_release', 'post_release'}
+# Inputs are public build values. These prefixes belong to the runner, the toolchain and the engine.
+RESERVED_INPUTS = re.compile(r'(?:PATH|HOME|SHELL|TMPDIR|CI|(?:GITHUB|RUNNER|ACTIONS|ANDROID|JAVA|GRADLE|ORG_GRADLE|STUDIO|XDG|NODE|NPM|PNPM)_\w*)')
+SECRET_INPUTS = re.compile(r'\w*(?:SECRET|TOKEN|PASSWORD|PASSPHRASE|KEY|CREDENTIALS?)')
 CREDENTIALS = {'secret', 'secrets', 'password', 'api_token', 'private_key', 'token', 'credentials', 'env'}
 
 
@@ -178,6 +183,17 @@ def _component(root, component):
         emulator = component['emulator']
         if kind != 'gradle' or not isinstance(emulator, dict) or set(emulator) != {'api_levels'} or not isinstance(emulator['api_levels'], list) or not emulator['api_levels'] or any(type(level) is not int or not 21 <= level <= 99 for level in emulator['api_levels']):
             raise ConfigError(f'{identifier}.emulator must list integer Android API levels')
+    if 'inputs' in component:
+        inputs = component['inputs']
+        if not isinstance(inputs, dict) or not inputs:
+            raise ConfigError(f'{identifier}.inputs must map environment names to values')
+        for name, value in inputs.items():
+            if not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) or RESERVED_INPUTS.fullmatch(name):
+                raise ConfigError(f'{identifier}.inputs.{name} must be an upper-case name the runner does not own')
+            if SECRET_INPUTS.fullmatch(name):
+                raise ConfigError(f'{identifier}.inputs.{name} looks like a credential; keep credentials in GitHub environment secrets')
+            if not isinstance(value, str) or not value:
+                raise ConfigError(f'{identifier}.inputs.{name} must be a non-empty string')
     if 'health_url' in component and (not isinstance(component['health_url'], str) or not re.fullmatch(r'https://[^\s]+', component['health_url'])):
         raise ConfigError(f'{identifier}.health_url must be an https URL')
     if 'services' in component and (not isinstance(component['services'], list) or not set(component['services']) <= SERVICES):
