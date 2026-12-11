@@ -11,9 +11,11 @@ import yaml
 
 from . import commits, toolchains
 
-KINDS = {'macos', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak', 'homebrew-tap', 'dotnet'}
+KINDS = {'macos', 'ios', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak',
+         'homebrew-tap', 'dotnet'}
 DISTRIBUTIONS = {
     'macos': {'direct', 'app-store'},
+    'ios': set(),
     'swiftpm': set(),
     'gradle': {'play', 'maven'},
     'pnpm': {'npm'},
@@ -36,6 +38,8 @@ HEALTH_ACCESS = {'cloudflare-access'}
 IMAGE_PINS = {'NODE_VERSION': 'node', 'PNPM_VERSION': 'pnpm'}
 TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components', 'release', 'development', 'infrastructure',
              'commit_scopes', 'commit_identity', 'generated'}
+# Kinds that Xcode builds from a project or workspace and a scheme.
+XCODE = {'macos', 'ios'}
 # Commit facts name product domains, which may share a name with a command word.
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
@@ -194,11 +198,11 @@ def _component(root, component):
     elif distribution not in DISTRIBUTIONS[kind]:
         allowed = ', '.join(sorted(DISTRIBUTIONS[kind])) or 'none'
         raise ConfigError(f'{identifier} distribution must be one of: {allowed}')
-    if kind == 'macos':
+    if kind in XCODE:
         if not isinstance(component.get('scheme'), str) or not component['scheme']:
-            raise ConfigError('macOS component requires scheme')
+            raise ConfigError(f'{kind} component requires scheme')
         if ('project' in component) == ('workspace' in component):
-            raise ConfigError('macOS component requires exactly one of project or workspace')
+            raise ConfigError(f'{kind} component requires exactly one of project or workspace')
         for key in ('project', 'workspace'):
             if key in component:
                 _relative_path(root, component[key], key)

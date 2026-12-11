@@ -15,7 +15,7 @@ import zipfile
 
 from .network import urlopen
 
-APPLE = {'macos', 'swiftpm'}
+APPLE = {'macos', 'ios', 'swiftpm'}
 WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site', 'scripts'}
 NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler', 'cf')
 # Generated, vendored and cached trees that no lint or format tool may read, at any depth.

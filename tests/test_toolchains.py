@@ -20,6 +20,10 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(pins['xcode'], '27.2')
         self.assertEqual(pins['xcode_build'], '27B52')
         self.assertEqual(pins['xcode_runner'], 'xcode-27')
+        # The xcode-27 image carries this device on every iOS runtime it installs.
+        self.assertEqual(pins['ios_simulator'], 'iPhone 17')
+        self.assertIn('ios', toolchains.APPLE)
+        self.assertIn('xcode', toolchains.required_tools({'ios'}))
         self.assertEqual(pins['swiftformat']['version'], '0.64.8')
         self.assertEqual(pins['node'], '24.20.0')
         self.assertEqual(pins['pnpm'], '12.11.2')

@@ -81,6 +81,23 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('platform=macOS', commands[2])
         self.assertEqual(commands[3][-1], 'build')
 
+    def test_ios_checks_test_on_the_pinned_simulator_and_build_unsigned(self):
+        component = {'id': 'phone', 'kind': 'ios', 'project': 'App.xcodeproj', 'scheme': 'App', 'test_plan': 'AppTests'}
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'App.swift').write_text('let value = 1\n')
+            commands = check_commands(component, Path(directory))
+        self.assertEqual(commands[0][:2], ['/tools/swiftformat', '--lint'])
+        self.assertEqual(commands[1][:3], ['/tools/swiftlint', 'lint', '--strict'])
+        test = commands[2]
+        self.assertEqual(test[:2], ['xcodebuild', 'test'])
+        self.assertEqual(test[test.index('-destination') + 1], 'platform=iOS Simulator,name=iPhone 17,OS=latest')
+        self.assertIn('-testPlan', test)
+        self.assertIn('CODE_SIGNING_ALLOWED=NO', test)
+        build = commands[3]
+        self.assertEqual(build[build.index('-destination') + 1], 'generic/platform=iOS Simulator')
+        self.assertIn('CODE_SIGNING_ALLOWED=NO', build)
+        self.assertEqual(native_command(component, 'setup'), ['xcodebuild', '-resolvePackageDependencies', '-project', 'App.xcodeproj', '-scheme', 'App'])
+
     def test_swiftpm_gradle_and_web_checks_are_fixed_per_kind(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'Kit.swift').write_text('let value = 1\n')
