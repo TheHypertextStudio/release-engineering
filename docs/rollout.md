@@ -94,6 +94,8 @@ These parts are implemented and covered by this repository's tests:
   cover the commands. LogDate for Linux is the first product that will run them.
 - Web lanes and candidates on `main` use the shared Turbo remote cache
   through workload identity when the product sets the cache variables.
+- Assets-only Wrangler Workers carry their static files in the candidate and
+  deploy them with `wrangler deploy --assets`.
 
 ### Acceptance
 
