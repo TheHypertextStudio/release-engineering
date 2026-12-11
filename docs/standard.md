@@ -104,14 +104,14 @@ The `scripts` kind holds a product's own repository tooling, such as release or 
 
 | Kind | `./run acceptance` runs |
 | --- | --- |
-| `macos` | `xcodebuild test` on the declared `ui_test_plan`, then exports the screenshots the tests attach to `build/screenshots` |
+| `macos`, `ios` | `xcodebuild test` on the declared `ui_test_plan` on the component's platform with its staging build settings, then exports the screenshots and screen recordings the tests attach to `build/screenshots` |
 | `static-site` | An internal link check over the built Worker assets: every relative link and every root link to a file must resolve to a built file |
 | `static-site`, `cloudflare-worker` | Playwright in Chromium when the component holds a `playwright.config.*` |
 | `homebrew-tap` | On a GitHub-hosted Mac only: every cask from this commit installs, its apps pass `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`, a second install changes nothing, and uninstall removes the apps |
 
 The shared Homebrew tap is a product too. Its repository is named `homebrew-<tap>` and declares one `homebrew-tap` component, and its lane runs on the pinned `xcode_runner` Mac image without selecting Xcode. Direct Mac promotion moves a cask's `version` and `sha256` on the tap's `main`, so that push runs the tap's own pipeline, and the acceptance above proves the moved cask installs on a clean Mac. Acceptance taps the casks with `brew tap-new` and copies them from the checkout, so it installs exactly this commit. It never runs outside a GitHub-hosted Mac, because it writes to `/Applications`.
 
-The lane uploads UI test screenshots even when the tests fail. The engine trims them to 20 MB in name order, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
+A UI test plan whose screen capture format is video records each test. `./run acceptance` re-encodes each test's recording with `avconvert` at 960x540 into `build/screenshots/flows/NN-<suite>-<test>.mp4`, numbered in test order, and deletes the raw recordings. The lane uploads UI test screenshots and flow videos even when the tests fail. The engine keeps flow videos first, in test order, then screenshots in name order, until the 20 MB budget is spent, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
 
 The signed installer job uses only the candidate's reviewed bytes. It checks the DMG digest against the candidate manifest and copies the app into `/Applications` with `ditto`. It then runs `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. It requires `CFBundleIdentifier` to equal `bundle_id`, and `SUFeedURL` and `SUPublicEDKey` to equal the declared Sparkle feed and key. Last, it launches the app by bundle identifier and fails if the app exits within five seconds.
 

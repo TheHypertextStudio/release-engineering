@@ -1,22 +1,32 @@
 """Acceptance that every component of a kind gets after its build: UI tests, links and browsers.
 
-A macOS component runs its declared `ui_test_plan` and keeps the screenshots the
-tests attach, trimmed to a fixed budget so retained artifacts stay small. A Workers
+A Mac or iPhone app runs its declared `ui_test_plan` and keeps the screenshots the
+tests attach and one small video per recorded flow, trimmed to a fixed budget so
+retained artifacts stay small. A Workers
 site has every internal link in its built assets checked, and a component that
 carries a native Playwright configuration runs it in Chromium.
 """
 from html.parser import HTMLParser
 from pathlib import Path
+import json
 import posixpath
+import re
 import urllib.parse
 
 from .toolchains import tool_path  # noqa: F401
 from . import workers
+from .config import XCODE
 
 RESULTS = 'build/ui-tests.xcresult'
 SCREENSHOTS = 'build/screenshots'
 # Short retention and this budget keep a month of runs inside the 0.5 GB artifact cap.
 SCREENSHOT_BUDGET = 20 * 1024 * 1024
+# A UI test plan whose screen capture format is video records each test. Re-encoding at
+# 960x540 keeps a typical flow near a megabyte, so several fit inside the same budget.
+FLOW_PRESET = 'Preset960x540'
+FLOWS = 'flows'
+VIDEO = {'.mov', '.mp4', '.m4v'}
+IMAGE = {'.png', '.jpg', '.jpeg', '.heic'}
 PLAYWRIGHT = ('playwright.config.ts', 'playwright.config.mts', 'playwright.config.js', 'playwright.config.mjs',
               'playwright.config.cjs')
 EXTERNAL = ('http:', 'https:', 'mailto:', 'tel:', 'data:', 'javascript:', 'blob:', '//')
@@ -69,17 +79,40 @@ def broken_links(assets):
     return broken
 
 
+def encode_flows(directory, runner):
+    """Re-encode each test's screen recording as one small video, numbered in test order."""
+    directory = Path(directory)
+    manifest = directory / 'manifest.json'
+    if not manifest.is_file():
+        return []
+    videos = []
+    for test in json.loads(manifest.read_text()):
+        recordings = [directory / item['exportedFileName'] for item in test.get('attachments', [])
+                      if Path(item.get('exportedFileName', '')).suffix.lower() in VIDEO]
+        if not recordings:
+            continue
+        name = re.sub(r'[^A-Za-z0-9_-]+', '-', test.get('testIdentifier', '').replace('()', '')).strip('-')
+        target = directory / FLOWS / f'{len(videos) + 1:02d}-{name}.mp4'
+        target.parent.mkdir(exist_ok=True)
+        if runner(['avconvert', '--preset', FLOW_PRESET, '--source', str(recordings[-1]), '--output', str(target), '--replace'], directory):
+            raise RuntimeError(f'Could not encode the UI flow recording of {test.get("testIdentifier")}')
+        for recording in recordings:
+            recording.unlink(missing_ok=True)
+        videos.append(target.relative_to(directory).as_posix())
+    return videos
+
+
 def trim_screenshots(directory, budget=SCREENSHOT_BUDGET):
-    """Keep image attachments in name order until the budget is spent; delete everything else."""
+    """Keep flow videos in test order, then images in name order, until the budget is spent; delete the rest."""
     directory = Path(directory)
     if not directory.is_dir():
         return []
     kept, used = [], 0
-    for path in sorted(directory.rglob('*'), key=lambda item: item.as_posix()):
-        if not path.is_file():
-            continue
+    files = sorted((path for path in directory.rglob('*') if path.is_file()), key=lambda item: item.as_posix())
+    flows = [path for path in files if path.parent == directory / FLOWS and path.suffix == '.mp4']
+    for path in [*flows, *(path for path in files if path not in flows)]:
         size = path.stat().st_size
-        if path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.heic'} and used + size <= budget:
+        if (path in flows or path.suffix.lower() in IMAGE) and used + size <= budget:
             kept.append(path.relative_to(directory).as_posix())
             used += size
         else:
@@ -87,25 +120,26 @@ def trim_screenshots(directory, budget=SCREENSHOT_BUDGET):
     return kept
 
 
-def mac_steps(component):
-    from .lifecycle import _xcode_target
+def xcode_steps(component):
+    from .lifecycle import _destination, _xcode_target, build_settings
     if not component.get('ui_test_plan'):
         return []
     return [['xcodebuild', 'test', *_xcode_target(component), '-testPlan', str(component['ui_test_plan']),
-             '-destination', 'platform=macOS', '-jobs', '2', '-parallel-testing-enabled', 'NO',
-             '-resultBundlePath', RESULTS, 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO'],
+             '-destination', _destination(component, 'test'), '-jobs', '2', '-parallel-testing-enabled', 'NO',
+             '-resultBundlePath', RESULTS, *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO'],
             ['xcrun', 'xcresulttool', 'export', 'attachments', '--path', RESULTS, '--output-path', SCREENSHOTS]]
 
 
 def run(root, component, runner):
     cwd = (Path(root) / component['path']).resolve()
     kind = component['kind']
-    if kind == 'macos':
-        steps = mac_steps(component)
+    if kind in XCODE:
+        steps = xcode_steps(component)
         if steps:
             failed = runner(steps[0], cwd)
             # Screenshots matter most when a UI test fails, so export them either way.
             runner(steps[1], cwd)
+            encode_flows(cwd / SCREENSHOTS, runner)
             trim_screenshots(cwd / SCREENSHOTS)
             if failed:
                 raise RuntimeError(f'UI tests failed for component {component["id"]}')

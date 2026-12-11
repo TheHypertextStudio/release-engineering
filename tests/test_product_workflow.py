@@ -285,7 +285,7 @@ class AcceptanceLaneTests(unittest.TestCase):
         steps = self.jobs['lane']['steps']
         runs = [step.get('run', '') for step in steps]
         self.assertTrue(any(command.startswith('./run acceptance') for command in runs))
-        upload = next(step for step in steps if step.get('name') == 'Keep UI test screenshots')
+        upload = next(step for step in steps if step.get('name') == 'Keep UI test screenshots and flow videos')
         self.assertLessEqual(int(upload['with']['retention-days']), 3)
 
     def test_signed_installer_acceptance_runs_on_a_fresh_hosted_mac_after_the_candidate(self):
