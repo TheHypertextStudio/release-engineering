@@ -66,6 +66,11 @@ These parts are implemented and covered by this repository's tests:
   and the gate rejects the `.hypertext/`, `.githooks/` and
   `scripts/hypertext.py` copies that `product-standards` used to install. This
   repository dropped its own `.hypertext/` copy at the same time.
+- Gradle lanes, emulator jobs and the candidate job pass `GITHUB_TOKEN` for
+  GitHub Packages. `./run setup` accepts the pinned Android SDK licenses, and a
+  local probe showed the Android Gradle Plugin 9.5.2 then installing platform
+  36, build tools and platform tools into an SDK that held only those licenses.
+  Components declare non-secret build values under `inputs`.
 
 ### Acceptance
 

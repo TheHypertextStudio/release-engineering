@@ -1,4 +1,5 @@
 """Run the standard lifecycle for each component; the kind decides every command."""
+from contextlib import contextmanager
 import os
 import shutil
 import subprocess
@@ -12,6 +13,22 @@ WEB = toolchains.WEB
 
 def execute(command, cwd):
     return subprocess.run(command, cwd=cwd, check=False, env=toolchains.environment()).returncode
+
+
+@contextmanager
+def inputs(component):
+    """Expose the component's declared build inputs to every command it runs, and only to those."""
+    declared = component.get('inputs', {})
+    previous = {name: os.environ.get(name) for name in declared}
+    os.environ.update(declared)
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _xcode_target(component):
@@ -156,6 +173,20 @@ def _services(selected, runner):
     return started
 
 
+def _component_commands(config, item, action, cwd, runner):
+    if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
+        steps = workers.build_steps(config.root, item, 'staging')
+    else:
+        commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
+        steps = [(command, cwd) for command in filter(None, commands)]
+    results = []
+    for command, directory in steps:
+        if runner(command, directory):
+            raise RuntimeError(f'{action} failed for component {item["id"]}')
+        results.append(command)
+    return results
+
+
 def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute):
     if action == 'doctor':
         return doctor(config, runner)
@@ -194,7 +225,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
             raise ConfigError(f'Component directory does not exist: {item["id"]}')
         if action == 'acceptance':
             from . import acceptance
-            acceptance.run(config.root, item, runner)
+            with inputs(item):
+                acceptance.run(config.root, item, runner)
             continue
         if item['kind'] == 'scripts':
             item = {**item, '_locked': (cwd / 'pnpm-lock.yaml').is_file()}
@@ -205,15 +237,6 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
                 raise ConfigError('Static copy paths must be distinct repository directories')
             shutil.copytree(source, target, dirs_exist_ok=True)
             continue
-        if action == 'build' and not item.get('build', {}).get('profile') and workers.derived(config.root, item):
-            for command, directory in workers.build_steps(config.root, item, 'staging'):
-                if runner(command, directory):
-                    raise RuntimeError(f'{action} failed for component {item["id"]}')
-                results.append(command)
-            continue
-        commands = check_commands(item, cwd) if action == 'check' else [native_command(item, action)]
-        for command in filter(None, commands):
-            if runner(command, cwd):
-                raise RuntimeError(f'{action} failed for component {item["id"]}')
-            results.append(command)
+        with inputs(item):
+            results += _component_commands(config, item, action, cwd, runner)
     return results

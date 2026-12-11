@@ -263,6 +263,32 @@ def _select_xcode():
     raise RuntimeError(f'Xcode {version} is not installed; install it from developer.apple.com/download')
 
 
+def _android_sdk():
+    """The runner's SDK, Android Studio's, or else one the standard keeps in its own cache."""
+    for name in ('ANDROID_HOME', 'ANDROID_SDK_ROOT'):
+        if os.environ.get(name):
+            return Path(os.environ[name])
+    for candidate in (Path.home() / 'Library/Android/sdk', Path.home() / 'Android/Sdk'):
+        if candidate.is_dir():
+            return candidate
+    return cache_root() / 'android-sdk'
+
+
+def ensure_android_sdk():
+    """Accept the pinned SDK licenses, so the Android Gradle Plugin installs the platform, build tools and
+    platform tools that the project's own build files name. No product or engine file repeats compileSdk."""
+    root = _android_sdk()
+    licenses = root / 'licenses'
+    licenses.mkdir(parents=True, exist_ok=True)
+    for name, digest in load()['android_sdk_licenses'].items():
+        path = licenses / name
+        accepted = path.read_text().split() if path.is_file() else []
+        if digest not in accepted:
+            path.write_text('\n' + '\n'.join([*accepted, digest]))
+    os.environ['ANDROID_HOME'] = str(root)
+    return root
+
+
 def _probe(command):
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment())
@@ -296,7 +322,7 @@ def required_tools(kinds):
     if kinds & APPLE:
         tools |= {'xcode', 'swiftformat', 'swiftlint'}
     if 'gradle' in kinds:
-        tools |= {'java', 'ktlint'}
+        tools |= {'java', 'ktlint', 'android-sdk'}
     if kinds & WEB:
         tools |= {'node', 'pnpm', 'node-tools'}
     return tools
@@ -315,6 +341,9 @@ def ensure(kinds):
             selected[name] = str(_install_binary(name))
     if 'java' in tools and not _matches(_probe(['java', '-version']), pins['java']['version'].split('+')[0]):
         selected['JAVA_HOME'] = str(_install_java())
+        os.environ['JAVA_HOME'] = selected['JAVA_HOME']
+    if 'android-sdk' in tools:
+        selected['ANDROID_HOME'] = str(ensure_android_sdk())
     if 'node' in tools and not _matches(_probe(['node', '--version']), pins['node']):
         selected['node'] = str(_install_node())
     if 'pnpm' in tools and not _matches(_probe(['pnpm', '--version']), pins['pnpm']):
@@ -329,7 +358,7 @@ def _export(selected):
     if not os.environ.get('GITHUB_ENV'):
         return
     with open(os.environ['GITHUB_ENV'], 'a') as target:
-        for name in ('DEVELOPER_DIR', 'JAVA_HOME'):
+        for name in ('DEVELOPER_DIR', 'JAVA_HOME', 'ANDROID_HOME'):
             if name in selected:
                 target.write(f'{name}={selected[name]}\n')
     if os.environ.get('GITHUB_PATH'):
@@ -362,6 +391,8 @@ def environment(base=None):
     for directory in directories:
         if directory.endswith('/bin') and '/java/' in directory:
             env.setdefault('JAVA_HOME', str(Path(directory).parent))
+    if 'ANDROID_HOME' not in env and (cache_root() / 'android-sdk').is_dir():
+        env['ANDROID_HOME'] = str(cache_root() / 'android-sdk')
     return env
 
 

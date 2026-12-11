@@ -63,7 +63,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 | Platform | Pinned tools |
 | --- | --- |
 | Apple | Xcode 26, the Swift that ships with it, SwiftFormat 0.64.8, SwiftLint |
-| Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint |
+| Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, the accepted Android SDK licenses |
 | Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
 | Tooling | Python 3.14, Ruff |
 
@@ -98,6 +98,10 @@ The `scripts` kind holds a product's own repository tooling, such as release or 
 The lane uploads UI test screenshots even when the tests fail. The engine trims them to 20 MB in name order, and the upload uses maximum compression and two days of retention, so a month of runs stays inside the 0.5 GB artifact cap.
 
 The signed installer job uses only the candidate's reviewed bytes. It checks the DMG digest against the candidate manifest and copies the app into `/Applications` with `ditto`. It then runs `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. It requires `CFBundleIdentifier` to equal `bundle_id`, and `SUFeedURL` and `SUPublicEDKey` to equal the declared Sparkle feed and key. Last, it launches the app by bundle identifier and fails if the app exits within five seconds.
+
+A Gradle build gets three things from the lanes, the emulator jobs and the candidate job. `GITHUB_ACTOR` and `GITHUB_TOKEN` hold the run's own identity and token with `packages: read`, so a build reads GitHub Packages Maven repositories through those two variables. A package in another repository must grant this repository read access in its package settings. `./run setup` writes the Android SDK license digests pinned in `studio/toolchains.json` into the runner's SDK, the Android Studio SDK, or a standard SDK in the tools cache when the machine has none, and it points `ANDROID_HOME` at that SDK. The Android Gradle Plugin then installs the platform, build tools and platform tools that the project's own `compileSdk` names, so no product file and no engine file repeats the SDK level. Accepting the pinned licenses is the same decision the old per-product workflows made with `sdkmanager --licenses`, which no longer writes them.
+
+A component may declare `inputs`, a mapping of upper-case environment names to non-secret string values such as a public API origin. Every command the engine runs for that component sees them, in CI and locally, and no other component does. The schema rejects names that look like credentials (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` and similar) and names that the runner or a toolchain owns (`GITHUB_*`, `ANDROID_*`, `JAVA_*`, `GRADLE_*`, `ORG_GRADLE_*`, `STUDIO_*`, `PATH` and similar). Credentials stay GitHub environment secrets.
 
 The shared lint and format configurations live in `studio/lint/`, and each lane passes them to the tool explicitly, so a product file cannot change a rule. Every lint and format tool skips generated and vendored trees such as `build`, `.build`, `DerivedData` and `node_modules` at any depth. The list lives once in `GENERATED` in `studio/toolchains.py`, and the lanes pass it on the command line, because SwiftFormat and SwiftLint resolve excludes written in a shared configuration against the configuration's own directory.
 

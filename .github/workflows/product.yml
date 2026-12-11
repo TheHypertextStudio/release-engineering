@@ -98,6 +98,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
+      # Gradle builds read GitHub Packages as GITHUB_ACTOR, which Actions sets, with GITHUB_TOKEN.
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -184,6 +186,7 @@ jobs:
         working-directory: product
     env:
       GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -246,6 +249,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
       STUDIO_ENGINE_ROOT: ${{ github.workspace }}/engine
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

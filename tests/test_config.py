@@ -170,6 +170,17 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.load(android.replace('    application_id: app.logdate\n', ''))
 
+    def test_build_inputs_are_named_non_secret_values(self):
+        android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    inputs:\n      DOCKET_API_BASE_URL: https://api.example.com\n      DOCKET_RELEASE_WEBAUTHN_ORIGIN: https://example.com\n')
+        self.assertEqual(self.load(android).components[0]['inputs']['DOCKET_API_BASE_URL'], 'https://api.example.com')
+        for broken in ('      lower_case: value\n', '      DOCKET_COUNT: 3\n', '      DOCKET_EMPTY: ""\n',
+                       '      MAPS_API_KEY: abc\n', '      DOCKET_CLIENT_SECRET: abc\n', '      DOCKET_TOKEN: abc\n',
+                       '      GITHUB_TOKEN: abc\n', '      PATH: /tmp\n'):
+            with self.subTest(broken=broken), self.assertRaises(ConfigError):
+                self.load(android.replace('    inputs:\n', '    inputs:\n' + broken))
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('    inputs:\n      DOCKET_API_BASE_URL: https://api.example.com\n      DOCKET_RELEASE_WEBAUTHN_ORIGIN: https://example.com\n', '    inputs: []\n'))
+
     def test_health_urls_must_be_https(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n')
         self.assertEqual(self.load(site).components[0]['health_url'], 'https://example.com/health')
