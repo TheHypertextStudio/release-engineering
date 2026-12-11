@@ -19,7 +19,7 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(pins['swiftformat']['version'], '0.64.1')
         self.assertEqual(pins['node'], '24.20.0')
         self.assertEqual(pins['pnpm'], '12.11.2')
-        self.assertEqual(pins['python'], '3.14.5')
+        self.assertEqual(pins['python'], '3.14.11')
         self.assertEqual(pins['java']['distribution'], 'temurin')
         self.assertTrue(pins['java']['version'].startswith('21.'))
         for name in ('swiftlint', 'turbo', 'wrangler', 'ktlint', 'gradle', 'kotlin', 'android_gradle_plugin', 'eslint', 'prettier'):
@@ -80,7 +80,7 @@ class ToolchainPinTests(unittest.TestCase):
     def test_github_outputs_flatten_versions_for_workflow_setup_actions(self):
         outputs = toolchains.github_outputs()
         self.assertEqual(outputs['node'], '24.20.0')
-        self.assertEqual(outputs['python'], '3.14.5')
+        self.assertEqual(outputs['python'], '3.14.11')
         self.assertEqual(outputs['java_distribution'], 'temurin')
         self.assertEqual(outputs['xcode'], '26.6')
 
