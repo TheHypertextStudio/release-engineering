@@ -510,9 +510,12 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'health'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Play vitals use the staging identity that already uploads to Play's internal track.
+    environment: staging
     permissions:
       contents: read
       issues: write
+      id-token: write
     defaults:
       run:
         working-directory: product
@@ -538,6 +541,15 @@ jobs:
           python -I -m pip install --disable-pip-version-check ./engine
           python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
           echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - name: Authenticate the product workload identity
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
+      - name: Install the provider CLI
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - run: ./run health
 
   reconcile:

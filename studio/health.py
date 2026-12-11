@@ -1,4 +1,5 @@
 """Probe every production deployment and keep one issue open per failing component."""
+import datetime
 import json
 import subprocess
 from urllib.error import HTTPError, URLError
@@ -22,6 +23,65 @@ def probe(url):
         return False, f'unreachable: {error}'
 
 
+REPORTING = 'https://playdeveloperreporting.googleapis.com'
+# Play's bad behavior thresholds: above these, Play lowers the app's visibility on every device.
+VITALS = (('crashRateMetricSet', 'userPerceivedCrashRate', 'crash rate', 0.0109),
+          ('anrRateMetricSet', 'userPerceivedAnrRate', 'ANR rate', 0.0047))
+
+
+class Reporting:
+    """The Play Developer Reporting API, read with the same workload identity that uploads to Play."""
+    def __init__(self, token=None):
+        self.token = token or subprocess.run(
+            ['gcloud', 'auth', 'print-access-token', '--scopes=https://www.googleapis.com/auth/playdeveloperreporting'],
+            capture_output=True, text=True, check=True).stdout.strip()
+
+    def request(self, method, path, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        request = Request(REPORTING + path, data=body, method=method,
+                          headers={'Authorization': f'Bearer {self.token}', 'Content-Type': 'application/json'})
+        with urlopen(request, timeout=60) as response:
+            return json.loads(response.read() or b'{}')
+
+
+def _day(value):
+    return datetime.date(value['year'], value['month'], value['day'])
+
+
+def _metric(client, application_id, metric_set, metric):
+    base = f'/v1beta1/apps/{application_id}/{metric_set}'
+    freshness = client.request('GET', base)['freshnessInfo']['freshnesses']
+    # Play publishes daily vitals a day or two late, so the query ends where Play says its data ends.
+    end = next(item['latestEndTime'] for item in freshness if item['aggregationPeriod'] == 'DAILY')
+    start = _day(end) - datetime.timedelta(days=7)
+    query = {'timelineSpec': {'aggregationPeriod': 'DAILY', 'endTime': end,
+                              'startTime': {**end, 'year': start.year, 'month': start.month, 'day': start.day}},
+             'metrics': [metric]}
+    rows = client.request('POST', base + ':query', query).get('rows', [])
+    if not rows:
+        raise ValueError(f'Play reported no {metric} for {application_id}')
+    latest = max(rows, key=lambda row: _day(row['startTime']))
+    return float(next(item['decimalValue']['value'] for item in latest['metrics'] if item['metric'] == metric))
+
+
+def play_vitals(component, *, client=None):
+    """Judge a Play app by the latest day of Play's user-perceived crash and ANR rates."""
+    try:
+        client = client or Reporting()
+        rates = [(label, _metric(client, component['application_id'], metric_set, metric), limit)
+                 for metric_set, metric, label, limit in VITALS]
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError) as error:
+        return False, f'Play vitals unavailable: {error}'
+    bad = [f'user-perceived {label} {value:.2%} is above {limit:.2%}' for label, value, limit in rates if value > limit]
+    if bad:
+        return False, 'Play vitals: ' + '; '.join(bad)
+    return True, 'Play vitals: ' + ', '.join(f'user-perceived {label} {value:.2%}' for label, value, _ in rates)
+
+
+def judged_by_vitals(component):
+    return component.get('distribution') == 'play' and not component.get('hold')
+
+
 class GitHubIssues:
     def __init__(self, repository):
         self.repository = repository
@@ -41,15 +101,19 @@ class GitHubIssues:
         self._gh('issue', 'close', str(number), '--comment', comment)
 
 
-def check(config, *, probe=probe, issues=None):
+def check(config, *, probe=probe, issues=None, vitals=play_vitals):
     issues = issues or GitHubIssues(config['repository'])
     known = {item['title']: item for item in issues.open_issues()}
     failing = []
     for component in config.components:
         url = component.get('health_url')
-        if not url:
+        if url:
+            healthy, detail = probe(url)
+        elif judged_by_vitals(component):
+            url = f'Play vitals of {component["application_id"]}'
+            healthy, detail = vitals(component)
+        else:
             continue
-        healthy, detail = probe(url)
         name = title(config, component['id'])
         if healthy:
             if name in known:

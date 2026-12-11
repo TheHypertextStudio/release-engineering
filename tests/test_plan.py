@@ -73,6 +73,12 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(library['apple'])
         self.assertEqual(library['emulators'], [])
 
+    def test_a_delivered_play_app_gets_the_health_lane(self):
+        play_only = PRODUCT.split('  - id: server')[0] + 'release: {}\n'
+        self.assertTrue(plan(self.load(play_only))['health'])
+        held = play_only.replace('    application_id: app.logdate\n', '    application_id: app.logdate\n    hold: true\n')
+        self.assertFalse(plan(self.load(held))['health'])
+
     def test_github_outputs_are_single_line_json_and_keep_lane_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'out'
