@@ -46,9 +46,12 @@ def plan(config):
     for item in components:
         emulator = item.get('emulator', {})
         variants = emulator.get('variants')
-        emulators += [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': ''}
+        # Without a profile the emulator boots a small generic screen that no
+        # product targets; pixel_2 is the phone the products tested on before.
+        profile = emulator.get('profile', 'pixel_2')
+        emulators += [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': '', 'profile': profile}
                       for level in emulator.get('api_levels', []) for variant in variants or ['']]
-        emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device}
+        emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device, 'profile': ''}
                       for device in emulator.get('managed_devices', []) for variant in variants or ['debug']]
     return {
         'lanes': lanes,

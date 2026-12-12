@@ -267,6 +267,7 @@ jobs:
           api-level: ${{ matrix.api_level }}
           arch: x86_64
           target: google_apis
+          profile: ${{ matrix.profile }}
           working-directory: product
           script: ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT"
       - name: Run the suite on its Gradle Managed Device
