@@ -71,6 +71,25 @@ def component_generated(generated, component_path):
     return result
 
 
+def git_ignored(directory):
+    """Paths below this directory that Git ignores, relative to it, with each ignored folder given once.
+
+    Tools write output such as `.cloudflare/` that a product ignores in Git and nowhere else, so no lint or
+    format tool may read what Git ignores. Outside a Git work tree nothing is ignored.
+    """
+    # `git status` looks inside untracked folders, which `git ls-files --directory` stops at, and
+    # --ignored=matching names an ignored folder once rather than every file in it.
+    try:
+        prefix = subprocess.run(['git', 'rev-parse', '--show-prefix'], cwd=directory, capture_output=True, text=True,
+                                check=True).stdout.strip()
+        listing = subprocess.run(['git', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all',
+                                  '--', '.'], cwd=directory, capture_output=True, check=True).stdout
+    except (subprocess.CalledProcessError, OSError):
+        return []
+    entries = (entry[3:] for entry in listing.decode(errors='surrogateescape').split('\0') if entry.startswith('!! '))
+    return sorted({entry[len(prefix):].rstrip('/') for entry in entries if entry.startswith(prefix) and entry[len(prefix):].rstrip('/')})
+
+
 def skip_patterns(generated=()):
     """Globs, relative to where a lint tool runs, for every tree and file it must not read."""
     return ([f'**/{name}/**' for name in GENERATED] + [f'**/{name}' for name in LOCKFILES + GENERATED_FILES]
