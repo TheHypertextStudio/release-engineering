@@ -102,7 +102,9 @@ def write_package_manager(path):
 def github_outputs():
     pins = load()
     return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],
-            'java': pins['java']['version'], 'java_distribution': pins['java']['distribution'],
+            # setup-java matches a version with build metadata only against Adoptium's full semver
+            # (21.0.13+9.0.LTS), so it gets the release without it. ./run setup still installs the pin.
+            'java': pins['java']['version'].split('+')[0], 'java_distribution': pins['java']['distribution'],
             'xcode': pins['xcode'], 'xcode_runner': pins['xcode_runner'], 'gradle': pins['gradle'], 'dotnet': pins['dotnet'],
             'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
 
