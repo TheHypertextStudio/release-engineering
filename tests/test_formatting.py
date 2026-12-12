@@ -146,6 +146,16 @@ class CheckTests(Repository):
         self.commit('new.js')
         self.assertEqual(formatting.main(['--check', base], root=self.root), 1)
 
+    def test_the_check_passes_on_what_format_just_wrote(self):
+        # `git checkout REV -- PATH` stages the file it restores, so its index copy stays unformatted.
+        self.write('src/page.astro', 'one\n')
+        self.commit('src/page.astro')
+        self.write('src/page.astro', 'one   \n')
+        git(self.root, 'add', 'src/page.astro')
+        self.assertEqual(formatting.main(['--check'], root=self.root), 1)
+        self.assertEqual(formatting.main([], root=self.root), 0)
+        self.assertEqual(formatting.main(['--check'], root=self.root), 0)
+
     def test_a_formatter_that_cannot_be_prepared_fails_the_check(self):
         self.write('app.js', 'one\n')
         self.commit('app.js')
@@ -192,6 +202,14 @@ class StandardOwnershipTests(unittest.TestCase):
         # Astro components format with the pinned plugin, installed beside the pinned Prettier.
         self.assertEqual(prettier[prettier.index('--plugin') + 1], '/tools/prettier/node_modules/astro.js')
         self.assertEqual(formatting.CLAIMS['astro'], 'prettier')
+
+    def test_the_check_runs_the_formatter_invocation_with_check_in_place_of_write(self):
+        with patch('studio.toolchains._install_prettier', return_value=Path('/tools/prettier/node_modules/prettier/bin/prettier.cjs')), \
+                patch('studio.toolchains.prettier_plugins', side_effect=lambda modules: ['--plugin', f'{modules}/astro.js']), \
+                patch('studio.toolchains.lint_config', side_effect=lambda name: '/standard/' + name):
+            write = toolchains.formatter('prettier')
+            check = toolchains.formatter('prettier', check=True)
+        self.assertEqual(check, [argument if argument != '--write' else '--check' for argument in write])
 
     def test_the_formatter_module_carries_no_version_digest_or_style_of_its_own(self):
         source = (ROOT / 'studio/formatting.py').read_text()

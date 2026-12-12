@@ -41,6 +41,7 @@ def config_for(root, components):
 @patch('studio.lifecycle.tool_path', tool)
 @patch('studio.lifecycle.lint_config', lambda name: f'/standard/{name}')
 @patch('studio.acceptance.tool_path', tool)
+@patch('studio.toolchains._install_prettier', lambda: Path('/fmt/node_modules/prettier/bin/prettier.cjs'))
 class AcceptanceTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -105,7 +106,8 @@ class AcceptanceTests(unittest.TestCase):
         commands = check_commands(config.components[0], scripts)
         self.assertEqual(commands[0][0], 'env')
         self.assertEqual(commands[0][2:4], ['/tools/eslint', '--config'])
-        self.assertEqual(commands[1][:2], ['/tools/prettier', '--check'])
+        self.assertEqual(commands[1][0], 'node')
+        self.assertIn('--check', commands[1])
         self.assertIn(['node', '--test', 'release.test.mjs'], commands)
         self.assertIn(['bash', 'ownership.test.sh'], commands)
         with self.assertRaisesRegex(ConfigError, 'distribution'):
