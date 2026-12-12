@@ -187,7 +187,7 @@ class FixTests(Repository):
 class StandardOwnershipTests(unittest.TestCase):
     def test_formatter_commands_use_the_pinned_tools_and_shared_style(self):
         with patch('studio.toolchains._install_binary', side_effect=lambda name: Path('/tools') / name), \
-                patch('studio.toolchains._ensure_pinned_java'), \
+                patch('studio.toolchains._pinned_java', return_value='/jdk/bin/java'), \
                 patch('studio.toolchains._install_prettier', return_value=Path('/tools/prettier/node_modules/prettier/bin/prettier.cjs')), \
                 patch('studio.toolchains.prettier_plugins', side_effect=lambda modules: ['--plugin', f'{modules}/astro.js']), \
                 patch('studio.toolchains.lint_config', side_effect=lambda name: '/standard/' + name):
@@ -204,16 +204,17 @@ class StandardOwnershipTests(unittest.TestCase):
         self.assertEqual(prettier[prettier.index('--plugin') + 1], '/tools/prettier/node_modules/astro.js')
         self.assertEqual(formatting.CLAIMS['astro'], 'prettier')
 
-    def test_ktlint_brings_the_pinned_java_when_the_guest_has_none_or_another(self):
+    def test_ktlint_runs_its_jar_on_the_pinned_java_not_its_shell_header(self):
         pin = toolchains.load()['java']['version'].split('+')[0]
-        for found, installs in (('', True), ('openjdk version ".ea" 2026', True),
-                                (f'openjdk version "{pin}" 2025-10-21 LTS', False)):
+        for found, expected in (('', '/cache/jdk/bin/java'), ('openjdk version ".ea" 2026', '/cache/jdk/bin/java'),
+                                (f'openjdk version "{pin}" 2025-10-21 LTS', '/usr/bin/java')):
             with patch('studio.toolchains._install_binary', side_effect=lambda name: Path('/tools') / name), \
                     patch('studio.toolchains.lint_config', side_effect=lambda name: '/standard/' + name), \
                     patch('studio.toolchains._probe', return_value=found), \
-                    patch('studio.toolchains._install_java') as install:
-                toolchains.formatter('ktlint')
-            self.assertEqual(install.called, installs, found)
+                    patch('studio.toolchains.shutil.which', return_value='/usr/bin/java'), \
+                    patch('studio.toolchains._install_java', return_value=Path('/cache/jdk')):
+                command = toolchains.formatter('ktlint')
+            self.assertEqual(command[:4], [expected, '-Xmx512m', '-jar', '/tools/ktlint'], found)
 
     def test_the_check_runs_the_formatter_invocation_with_check_in_place_of_write(self):
         with patch('studio.toolchains._install_prettier', return_value=Path('/tools/prettier/node_modules/prettier/bin/prettier.cjs')), \

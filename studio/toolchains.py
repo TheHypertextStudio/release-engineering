@@ -359,13 +359,12 @@ def formatter(name, check=False):
     if name == 'ruff':
         return [str(_install_binary('ruff')), 'format', '--config', lint_config('ruff.toml'), '--quiet', '--']
     if name == 'ktlint':
-        # ktlint is a shell header on a jar: it runs whatever `java` is first on PATH. A runner
-        # guest may have none, or one whose `java -version` the header cannot parse, so the
-        # pinned JDK is installed here and environment() puts it ahead of anything else.
-        _ensure_pinned_java()
-        # Paths arrive on stdin, so one JVM formats any number of files.
-        return [str(_install_binary('ktlint')), '--format', '--relative', '--editorconfig',
-                lint_config('ktlint.editorconfig'), '--patterns-from-stdin=']
+        # ktlint ships as a jar behind a /bin/sh header that parses `java -version` with sed.
+        # On the Linux runner guests that parse yields "." and the header dies before
+        # formatting anything, so the pinned JDK runs the jar directly. Paths arrive on stdin,
+        # so one JVM formats any number of files.
+        return [_pinned_java(), '-Xmx512m', '-jar', str(_install_binary('ktlint')), '--format', '--relative',
+                '--editorconfig', lint_config('ktlint.editorconfig'), '--patterns-from-stdin=']
     raise ValueError(f'The standard has no formatter named {name}')
 
 
@@ -405,11 +404,14 @@ def _install_java():
     return _install_java()
 
 
-def _ensure_pinned_java():
-    """Install the pinned JDK into the cache unless `java` on PATH already is that version."""
+def _pinned_java():
+    """Path of a `java` that is the pinned version: the one on PATH if it matches, else the cached JDK."""
     pin = load()['java']['version'].split('+')[0]
-    if not _matches(_probe(['java', '-version']), pin):
-        _install_java()
+    if _matches(_probe(['java', '-version']), pin):
+        found = shutil.which('java', path=environment().get('PATH'))
+        if found:
+            return found
+    return str(_install_java() / 'bin' / 'java')
 
 
 def rust_home():

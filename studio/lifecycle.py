@@ -223,7 +223,7 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
                 '-resultBundlePath', 'build/test.xcresult', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO']
         return commands + [test, native_command(component, 'build')]
     if kind == 'gradle':
-        return [[tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
+        return [['java', '-Xmx512m', '-jar', tool_path('ktlint'), '--editorconfig', lint_config('ktlint.editorconfig'), '**/*.kt', '**/*.kts',
                  *(f'!{pattern}' for pattern in skip)],
                 # Full analysis without a classpath resolves each file's own declarations, which the
                 # unused-declaration rules need; unresolved library symbols are never reported as unused.

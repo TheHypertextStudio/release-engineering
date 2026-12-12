@@ -120,7 +120,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(swift[2], ['swift', 'test', '--jobs', '2'])
         self.assertEqual(swift[3], ['swift', 'build', '-c', 'release', '--jobs', '2'])
         gradle = check_commands({'id': 'app', 'kind': 'gradle'})
-        self.assertEqual(gradle[0][:3], ['/tools/ktlint', '--editorconfig', '/standard/ktlint.editorconfig'])
+        self.assertEqual(gradle[0][:6], ['java', '-Xmx512m', '-jar', '/tools/ktlint', '--editorconfig', '/standard/ktlint.editorconfig'])
         self.assertEqual(gradle[1][:7], ['java', '-jar', '/tools/detekt', '--config', '/standard/detekt.yml',
                                          '--analysis-mode', 'full'])
         self.assertIn('**/build/**', gradle[1][gradle[1].index('--excludes') + 1].split(','))
