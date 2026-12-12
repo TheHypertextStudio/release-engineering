@@ -130,6 +130,20 @@ class ConformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'devEngines'):
             check(self.config())
 
+    def test_cloudflare_tools_a_product_declares_must_be_the_standard_versions(self):
+        # cf runs the Wrangler a component installs, and the standard cf reads only what the standard Wrangler writes.
+        pins = toolchains.load()
+        for name in ('wrangler', 'cf'):
+            for section in ('dependencies', 'devDependencies'):
+                with self.subTest(name=name, section=section):
+                    manifest = self.root / 'site/hosting/package.json'
+                    manifest.parent.mkdir(parents=True, exist_ok=True)
+                    manifest.write_text(json.dumps({'name': 'hosting', section: {name: '4.148.0'}}))
+                    with self.assertRaisesRegex(ValueError, rf'site/hosting/package.json.*{name}.*{pins[name]}.*\./run setup'):
+                        check(self.config())
+                    manifest.write_text(json.dumps({'name': 'hosting', section: {name: pins[name]}}))
+                    self.assertEqual(check(self.config())['status'], 'passed')
+
     def test_gradle_wrapper_must_use_the_standard_gradle(self):
         properties = self.root / 'gradle/wrapper/gradle-wrapper.properties'
         properties.parent.mkdir(parents=True)

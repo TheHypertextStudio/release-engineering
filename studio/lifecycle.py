@@ -397,6 +397,21 @@ def _component_commands(config, item, action, cwd, runner, target=None):
     return results
 
 
+def _web_manifests(config, selected):
+    """Each package.json inside a selected web component, paired with the innermost component that holds it."""
+    components = sorted(((item, (config.root / item['path']).resolve()) for item in selected if item['kind'] in WEB),
+                        key=lambda pair: len(pair[1].parts), reverse=True)
+    found = {}
+    for item, base in components:
+        if not base.is_dir():
+            continue
+        for relative in toolchains.sources(base, 'package.json'):
+            path = base / relative
+            if path.name == 'package.json':
+                found.setdefault(path, item)
+    return sorted(((item, path) for path, item in found.items()), key=lambda pair: str(pair[1]))
+
+
 def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute, target=None):
     if action == 'doctor':
         return doctor(config, runner)
@@ -426,11 +441,10 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         # An image-only service builds inside Docker, so it needs none of the Node tools.
         toolchains.ensure({item['kind'] for item in selected
                            if item['kind'] != 'cloud-run' or uses_node(item, config.root / item['path'])})
-        for item in selected:
-            manifest = config.root / item['path'] / 'package.json'
-            if item['kind'] in WEB and manifest.is_file() and toolchains.write_package_manager(manifest):
-                print(f'Set packageManager in {manifest.relative_to(config.root)} to {toolchains.package_manager()}')
-                # pnpm records packageManager in the lockfile, so the write above always leaves it stale.
+        for item, manifest in _web_manifests(config, selected):
+            if toolchains.write_package_manager(manifest, required=manifest.parent == (config.root / item['path']).resolve()):
+                print(f'Set the standard packageManager and Cloudflare tools in {os.path.relpath(manifest, config.root)}')
+                # pnpm records both in the lockfile, so the write above always leaves it stale.
                 rewritten.add(item['id'])
         if any(item['kind'] == 'macos' for item in selected) and 'direct' in channels(config):
             from .tools import prepare_sparkle

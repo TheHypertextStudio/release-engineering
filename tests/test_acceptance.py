@@ -76,7 +76,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_web_acceptance_checks_links_and_runs_playwright_when_declared_natively(self):
         config = config_for(self.root, '  - id: website\n    kind: static-site\n    path: landing\n    distribution: workers\n')
         site = self.root / 'landing'
-        assets = site / '.cloudflare/output/v0/workers/default/assets'
+        assets = site / '.cloudflare/output/v1/workers/default/assets'
         (assets / 'releases').mkdir(parents=True)
         (assets / 'index.html').write_text('<a href="/releases/">Notes</a><a href="/docs/start">Docs</a><img src="/logo.png">')
         (assets / 'releases/index.html').write_text('<a href="0.0.26.html">0.0.26</a><a href="../">Home</a>')

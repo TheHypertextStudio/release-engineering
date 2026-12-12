@@ -86,14 +86,37 @@ def package_manager():
     return f'pnpm@{load()["pnpm"]}'
 
 
-def write_package_manager(path):
-    """Set packageManager in this package.json to the standard pnpm, keeping its indentation and key order."""
+# Packages a product must install itself at the standard version. cf loads `cf/config` from the component and
+# hands control to the component's own cf and Wrangler, so the engine's copies alone cannot set the versions.
+PRODUCT_PACKAGES = ('cf', 'wrangler')
+DEPENDENCY_SECTIONS = ('dependencies', 'devDependencies', 'optionalDependencies')
+
+
+def product_package_pins(manifest):
+    """(section, package, declared version, standard version) for each standard package this manifest pins otherwise."""
+    pins = load()
+    return [(section, name, declared, pins[name]) for section in DEPENDENCY_SECTIONS
+            if isinstance(manifest.get(section), dict)
+            for name, declared in manifest[section].items() if name in PRODUCT_PACKAGES and declared != pins[name]]
+
+
+def write_package_manager(path, *, required=True):
+    """Write the standard pnpm and standard package versions into this package.json, keeping its indentation and
+    key order. A manifest that is not `required` gets packageManager only when it already declares one."""
     path = Path(path)
     text = path.read_text()
     manifest = json.loads(text)
-    if not isinstance(manifest, dict) or manifest.get('packageManager') == package_manager():
+    if not isinstance(manifest, dict):
         return False
-    manifest['packageManager'] = package_manager()
+    changed = False
+    if (required or 'packageManager' in manifest) and manifest.get('packageManager') != package_manager():
+        manifest['packageManager'] = package_manager()
+        changed = True
+    for section, name, _, version in product_package_pins(manifest):
+        manifest[section][name] = version
+        changed = True
+    if not changed:
+        return False
     indent = re.search(r'\n([ \t]+)"', text)
     path.write_text(json.dumps(manifest, indent=indent.group(1) if indent else 2, ensure_ascii=False) + '\n')
     return True

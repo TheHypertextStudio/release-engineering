@@ -78,6 +78,8 @@ def _package_manifest(path, name, web_root):
     if 'packageManager' in manifest or web_root:
         if manifest.get('packageManager') != expected:
             raise ValueError(f'{name} must declare packageManager {expected}, the standard pnpm; run ./run setup to write it')
+    for _, package, declared, version in toolchains.product_package_pins(manifest):
+        raise ValueError(f'{name} pins {package} {declared}; the standard is {version}; run ./run setup to write it')
 
 
 def _gradle_wrapper(path, name):
