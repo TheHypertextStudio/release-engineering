@@ -177,6 +177,9 @@ class ProductPipelineTests(unittest.TestCase):
         # A cold CI emulator often shows a System UI ANR dialog that takes window focus from every test.
         script = runner['with']['script']
         self.assertLess(script.index('hide_error_dialogs 1'), script.index('./run connected'))
+        # The action's default 2.5 GB leaves API 35 and 36 emulators too starved to finish a suite.
+        self.assertEqual(runner['with']['ram-size'], '4096M')
+        self.assertEqual(runner['with']['heap-size'], '1024M')
         self.assertEqual(runner['if'], "matrix.api_level != ''")
         managed = next(step for step in emulator['steps'] if '--device' in step.get('run', ''))
         self.assertEqual(managed['if'], "matrix.device != ''")
