@@ -59,6 +59,37 @@ class ConformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'run'):
             check(self.config())
 
+    def test_conform_fix_rewrites_drifted_missing_and_unexecutable_canonical_files(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from studio.__main__ import main
+        workflow = self.root / '.github/workflows/studio.yml'
+        workflow.write_bytes(b'# the template before the last standard change\n')
+        (self.root / 'run').unlink()
+        with self.assertRaisesRegex(ValueError, r'\./run conform --fix'):
+            check(self.config())
+        output = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(output):
+            self.assertEqual(main(['--root', str(self.root), 'conform', '--fix']), 0)
+        self.assertIn('run', output.getvalue())
+        self.assertIn('.github/workflows/studio.yml', output.getvalue())
+        self.assertEqual(workflow.read_bytes(), template('studio.yml'))
+        self.assertEqual((self.root / 'run').read_bytes(), template('run'))
+        (self.root / 'run').chmod(0o644)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['--root', str(self.root), 'conform', '--fix']), 0)
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+    def test_conform_fix_leaves_every_other_problem_to_the_gate(self):
+        import io
+        from contextlib import redirect_stderr
+        from studio.__main__ import main
+        (self.root / '.nvmrc').write_text('24\n')
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(main(['--root', str(self.root), 'conform', '--fix']), 1)
+        self.assertIn('.nvmrc', errors.getvalue())
+        self.assertTrue((self.root / '.nvmrc').is_file())
+
     def test_launcher_must_be_executable(self):
         (self.root / 'run').chmod(0o644)
         with self.assertRaisesRegex(ValueError, 'executable'):

@@ -441,6 +441,10 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
     if action == 'setup':
         from . import hooks
         from .ci_setup import sign_in_to_packages
+        from .conformance import write_canonical_files
+        # Setup moves a clone to the current v1, and the launcher and caller workflow belong to v1.
+        for relative in write_canonical_files(config.root):
+            print(f'Wrote the standard {relative}; commit it with your next change')
         hooks.install(config.root)
         sign_in_to_packages()
         # An image-only service builds inside Docker, so it needs none of the Node tools.

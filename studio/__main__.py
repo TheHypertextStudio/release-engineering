@@ -21,7 +21,8 @@ def parser():
         if name == 'connected':
             command.add_argument('--variant', help='A variant the component declares under emulator.variants')
             command.add_argument('--device', help='A Gradle Managed Device or group under emulator.managed_devices')
-    commands.add_parser('conform', help='Run the conformance gate alone')
+    conform = commands.add_parser('conform', help='Run the conformance gate alone')
+    conform.add_argument('--fix', action='store_true', help='First rewrite run and studio.yml from the standard templates')
     # These pass their own arguments through; each module documents its usage.
     commands.add_parser('format', help='Format files with the standard formatters', add_help=False)
     commands.add_parser('commits', help='Check a range of commits against the commit policy', add_help=False)
@@ -91,7 +92,10 @@ def main(argv=None):
             print(json.dumps({'candidate_id': candidate.data['id'], 'manifest_sha256': candidate.digest, 'status': 'dispatched'}))
             return 0
         if arguments.command == 'conform':
-            from .conformance import check
+            from .conformance import check, write_canonical_files
+            if arguments.fix:
+                for relative in write_canonical_files(root):
+                    print(f'Wrote the standard {relative}', file=sys.stderr)
             print(json.dumps(check(config)))
             return 0
         if arguments.command == 'installer':

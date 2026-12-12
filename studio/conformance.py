@@ -45,11 +45,35 @@ def _canonical_files(root):
     for relative, name in CANONICAL.items():
         path = root / relative
         if path.is_symlink() or not path.is_file():
-            raise ValueError(f'Product requires the canonical {relative}; copy it from templates/{name}')
+            raise ValueError(f'Product requires the canonical {relative}; run ./run conform --fix to write it')
         if path.read_bytes() != template(name):
-            raise ValueError(f'{relative} differs from the canonical templates/{name}; copy it byte for byte')
+            raise ValueError(f'{relative} differs from the canonical templates/{name}; run ./run conform --fix to rewrite it')
     if not os.access(root / 'run', os.X_OK):
-        raise ValueError('run must be executable: chmod +x run')
+        raise ValueError('run must be executable; run ./run conform --fix to restore its mode')
+
+
+def write_canonical_files(root):
+    """Rewrite the launcher and the caller workflow from this engine's templates; return what changed.
+
+    Every template change would otherwise fail the gate in every product until someone copied
+    the files by hand, so the engine that owns the templates writes them.
+    """
+    root = Path(root)
+    written = []
+    for relative, name in CANONICAL.items():
+        path = root / relative
+        data = template(name)
+        mode = 0o755 if relative == 'run' else 0o644
+        current = path.is_file() and not path.is_symlink()
+        if current and path.read_bytes() == data and (relative != 'run' or os.access(path, os.X_OK)):
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        draft = path.with_name(f'.{path.name}.{os.getpid()}.studio')
+        draft.write_bytes(data)
+        draft.chmod(mode)
+        os.replace(draft, path)
+        written.append(relative)
+    return written
 
 
 def _workflows(root, paths):

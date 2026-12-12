@@ -320,11 +320,12 @@ GitHub Free cannot enforce rules on private repositories, and organization rules
 
 ## Changing the standard
 
-Change it here, in one pull request, with tests. After this repository's own CI passes on `main`, the release workflow moves the `v1` tag to that commit. Every product's next run uses it, so no product can run an older standard than another. Each candidate manifest records the exact commit that built it, so a release stays traceable without per-product pins. Never change a product repository to work around the standard.
+Change it here, in one pull request, with tests. After this repository's own CI passes on `main`, the release workflow moves the `v1` tag to that commit. Every product's next run uses it, so no product can run an older standard than another. A change to `templates/run` or `templates/studio.yml` reaches products through the engine as well. `./run setup` and `./run conform --fix` rewrite both files from the templates of the engine they run, and set the launcher's executable bit, so a product that fails the gate on an older copy runs one command and commits the result. Nobody copies these files by hand. Each candidate manifest records the exact commit that built it, so a release stays traceable without per-product pins. Never change a product repository to work around the standard.
 
 ## Open questions
 
 - Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. A private product therefore runs them only on a push to `main`, so a device-only failure surfaces after merge rather than on the pull request.
 - The health lane reads Play vitals but not App Store or other crash reports.
+- A template change still needs one `./run conform --fix` commit in each product. A scheduled workflow here could open and merge that commit in every product that calls `product.yml@v1`, but GitHub lets no workflow token write another repository's workflow files. It needs a GitHub App with contents, pull requests and workflows write access on the product repositories, and the organization's installed Apps hold only read access.
 - SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.
 - `docs/rollout.md` records each product's migration as it happens.
