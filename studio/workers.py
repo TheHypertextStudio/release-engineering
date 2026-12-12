@@ -20,8 +20,10 @@ ENVIRONMENTS = ('staging', 'production')
 KINDS = {'cloudflare-worker', 'static-site'}
 CF_OUTPUT = Path('.cloudflare/output')
 WRANGLER_OUTPUT = Path('.studio/worker')
-# The Build Output Specification keeps the default Worker's static assets here.
-ASSETS = CF_OUTPUT / 'v0/workers/default/assets'
+# cf builds by running the component's own Wrangler. Wrangler 4.173 writes version 1 of the Build Output
+# Specification, which cf reads from 1.0 and which moves the account ID under `settings`.
+SPECIFICATION = CF_OUTPUT / 'v1'
+ASSETS = SPECIFICATION / 'workers/default/assets'
 
 
 def config_path(root, component):
@@ -169,9 +171,9 @@ def _secrets_file(component, environment):
 
 
 def _output_settings(staged):
-    output = Path(staged) / CF_OUTPUT / 'v0'
+    output = Path(staged) / SPECIFICATION
     try:
-        account = json.loads((output / 'config.json').read_text())['accountId']
+        account = json.loads((output / 'config.json').read_text())['settings']['accountId']
         worker = json.loads((output / 'workers/default/worker.config.json').read_text())
     except (OSError, ValueError, KeyError):
         raise ValueError('The Worker output names no account or bindings to migrate against') from None
@@ -214,7 +216,7 @@ def _migrate(component, staged, environment, directory, secrets, source_sha, run
             window = Path(temporary)
             shutil.copytree(Path(staged) / CF_OUTPUT, window / CF_OUTPUT)
             closed = {**worker, 'env': {**env, maintenance: {'type': 'text', 'value': 'true'}}}
-            (window / CF_OUTPUT / 'v0/workers/default/worker.config.json').write_text(json.dumps(closed))
+            (window / SPECIFICATION / 'workers/default/worker.config.json').write_text(json.dumps(closed))
             _cf_deploy(window, environment, f'maintenance for source {source_sha}', secrets, runner)
     runner([tool_path('cf'), 'd1', 'migrations', 'apply', database['id'], *location], cwd=staged, env=variables)
 

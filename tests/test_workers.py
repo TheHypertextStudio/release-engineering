@@ -146,7 +146,7 @@ class WorkerTests(unittest.TestCase):
     def test_prebuilt_output_deploys_without_rebuilding_and_probes_production(self):
         with tempfile.TemporaryDirectory() as directory:
             staged = Path(directory)
-            (staged / '.cloudflare/output/v0/workers/default/bundle').mkdir(parents=True)
+            (staged / '.cloudflare/output/v1/workers/default/bundle').mkdir(parents=True)
             calls = []
             with patch('studio.workers.probe') as probe:
                 result = workers.deploy(self.license, staged, 'production', 'cf', source_sha='a' * 40,
@@ -162,7 +162,7 @@ class WorkerTests(unittest.TestCase):
     def test_update_files_join_the_hosts_static_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             staged = Path(directory)
-            assets = staged / '.cloudflare/output/v0/workers/default/assets'
+            assets = staged / '.cloudflare/output/v1/workers/default/assets'
             assets.mkdir(parents=True)
             feed = staged / 'appcast.xml'
             feed.write_text('<rss/>')
@@ -187,9 +187,11 @@ class WorkerReleaseTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.temporary = Path(directory.name)
         self.staged = self.temporary / 'staged'
-        output = self.staged / '.cloudflare/output/v0'
+        output = self.staged / '.cloudflare/output/v1'
         (output / 'workers/default/bundle').mkdir(parents=True)
-        (output / 'config.json').write_text(json.dumps({'accountId': 'account-1', 'buildContext': {'mode': 'production'}}))
+        (output / 'config.json').write_text(json.dumps({'producer': {'name': 'wrangler', 'version': '4.173.1'},
+                                                     'settings': {'accountId': 'account-1'},
+                                                     'buildContext': {'mode': 'production'}}))
         self.worker = {'name': 'sync', 'env': {
             'MIGRATION_MAINTENANCE': {'type': 'text', 'value': 'false'},
             'DB': {'type': 'd1', 'name': 'sync-db', 'id': DATABASE}}}
@@ -205,12 +207,12 @@ class WorkerReleaseTests(unittest.TestCase):
         self.database_name = 'sync-db'
 
     def write_worker(self):
-        (self.staged / '.cloudflare/output/v0/workers/default/worker.config.json').write_text(json.dumps(self.worker))
+        (self.staged / '.cloudflare/output/v1/workers/default/worker.config.json').write_text(json.dumps(self.worker))
 
     def runner(self, command, cwd=None, capture=False, env=None):
         maintenance = None
         if command[1] == 'deploy':
-            worker = json.loads((Path(cwd) / '.cloudflare/output/v0/workers/default/worker.config.json').read_text())
+            worker = json.loads((Path(cwd) / '.cloudflare/output/v1/workers/default/worker.config.json').read_text())
             maintenance = worker['env']['MIGRATION_MAINTENANCE']['value']
         self.calls.append((command, (env or {}).get('CLOUDFLARE_ACCOUNT_ID'), maintenance))
         if command[1:3] == ['d1', 'get']:
@@ -235,7 +237,7 @@ class WorkerReleaseTests(unittest.TestCase):
             # The reviewed output itself ships last, so production always ends outside maintenance.
             (['deploy', '--prebuilt', '--mode'], None, 'false')])
         self.assertEqual(self.calls[3][0], ['/tools/cf', 'd1', 'migrations', 'apply', DATABASE, '--dir', str(self.migrations)])
-        self.assertEqual(json.loads((self.staged / '.cloudflare/output/v0/workers/default/worker.config.json').read_text()), self.worker)
+        self.assertEqual(json.loads((self.staged / '.cloudflare/output/v1/workers/default/worker.config.json').read_text()), self.worker)
 
     def test_a_database_with_nothing_pending_deploys_once_without_maintenance(self):
         self.pending = []
@@ -301,7 +303,7 @@ class WorkerReleaseTests(unittest.TestCase):
         (output / 'coordinator').mkdir(parents=True)
 
         def build(command, cwd=None, **keywords):
-            target = Path(cwd) / '.cloudflare/output/v0'
+            target = Path(cwd) / '.cloudflare/output/v1'
             target.mkdir(parents=True, exist_ok=True)
             (target / 'config.json').write_text('{}')
         with patch('studio.ci.execute', build):
@@ -317,7 +319,7 @@ class WorkerPromotionTests(unittest.TestCase):
         from studio.config import Config
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            built = root / 'built/.cloudflare/output/v0/workers/default/assets'
+            built = root / 'built/.cloudflare/output/v1/workers/default/assets'
             built.mkdir(parents=True)
             (built / 'index.html').write_text('site')
             (root / 'candidate/website').mkdir(parents=True)
@@ -339,7 +341,7 @@ class WorkerPromotionTests(unittest.TestCase):
             seen = {}
 
             def deploy(component, staged, environment, kind, **kwargs):
-                assets = Path(staged) / '.cloudflare/output/v0/workers/default/assets'
+                assets = Path(staged) / '.cloudflare/output/v1/workers/default/assets'
                 seen[environment] = sorted(path.name for path in assets.iterdir())
                 return {'state': 'completed'}
 
@@ -353,8 +355,8 @@ class WorkerPromotionTests(unittest.TestCase):
         from studio.config import Config
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'built/.cloudflare/output/v0').mkdir(parents=True)
-            (root / 'built/.cloudflare/output/v0/config.json').write_text('{}')
+            (root / 'built/.cloudflare/output/v1').mkdir(parents=True)
+            (root / 'built/.cloudflare/output/v1/config.json').write_text('{}')
             (root / 'drizzle').mkdir()
             (root / 'drizzle/0001_init.sql').write_text('CREATE TABLE t (id INTEGER);')
             (root / 'candidate/coordinator').mkdir(parents=True)

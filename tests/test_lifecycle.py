@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -395,6 +396,31 @@ class LifecycleTests(unittest.TestCase):
                              '{\n    "name": "web",\n    "packageManager": "' + expected + '",\n    "private": true\n}\n')
             self.assertEqual((root / 'packages/tokens/package.json').read_text(),
                              '{\n  "name": "tokens",\n  "packageManager": "' + expected + '"\n}\n')
+
+    def test_setup_writes_the_standard_cloudflare_tools_wherever_a_component_declares_them(self):
+        from studio import toolchains
+        pins = toolchains.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            manager = toolchains.package_manager()
+            (root / 'package.json').write_text(json.dumps({'name': 'web', 'packageManager': manager}, indent=2) + '\n')
+            (root / 'packages/tokens/package.json').write_text(json.dumps({'name': 'tokens', 'packageManager': manager}, indent=2) + '\n')
+            nested = root / 'packages/tokens/hosting/package.json'
+            nested.parent.mkdir(parents=True)
+            nested.write_text(json.dumps({'name': 'hosting', 'devDependencies': {'cf': '1.0.0-beta.16', 'wrangler': '4.148.0'}},
+                                         indent=2) + '\n')
+            ignored = root / 'packages/tokens/node_modules/wrangler/package.json'
+            ignored.parent.mkdir(parents=True)
+            ignored.write_text(json.dumps({'name': 'wrangler', 'dependencies': {'cf': '0.1.0'}}))
+            calls = []
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
+            self.assertEqual(json.loads(nested.read_text())['devDependencies'], {'cf': pins['cf'], 'wrangler': pins['wrangler']})
+            self.assertEqual(json.loads(ignored.read_text())['dependencies'], {'cf': '0.1.0'})
+            installs = {cwd: argv for argv, cwd in calls if argv[:2] == ['pnpm', 'install']}
+            self.assertEqual(installs[(root / 'packages/tokens').resolve()], ['pnpm', 'install', '--no-frozen-lockfile'])
+            self.assertEqual(installs[root.resolve()], ['pnpm', 'install', '--frozen-lockfile'])
 
     def test_setup_refreshes_the_lockfile_only_where_it_wrote_the_package_manager(self):
         from studio import toolchains
