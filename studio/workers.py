@@ -50,7 +50,7 @@ def _build_script(directory):
     return isinstance(manifest, dict) and isinstance(manifest.get('scripts'), dict) and 'build' in manifest['scripts']
 
 
-def _jsonc(text):
+def jsonc(text):
     """JSON with the comments and trailing commas Wrangler accepts, read without touching strings."""
     output, index, quoted = [], 0, False
     while index < len(text):
@@ -90,7 +90,7 @@ def settings(config):
     if config.suffix == '.toml':
         return tomllib.loads(config.read_text())
     if config.suffix in {'.json', '.jsonc'}:
-        return _jsonc(config.read_text())
+        return jsonc(config.read_text())
     return {}
 
 

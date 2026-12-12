@@ -1,10 +1,13 @@
 """Run the standard lifecycle for each component; the kind decides every command."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+import yaml
 
 from . import toolchains, workers
 from .config import IMAGE_PINS, XCODE, ConfigError, channels
@@ -254,9 +257,67 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     if kind in WEB:
         if not uses_node(component, root if root is not None else os.getcwd()):
             return []
-        return _web_lint(skip, component) + [[tool_path('turbo'), 'run', 'typecheck', 'test', 'build', '--concurrency=2'],
-                                             ['pnpm', 'audit', '--prod', '--audit-level', 'high']]
+        directory = root if root is not None else os.getcwd()
+        turbo = _turbo(directory)
+        return [*_web_lint(skip, component), *([turbo] if turbo else []), ['pnpm', 'audit', '--prod', '--audit-level', 'high']]
     raise ConfigError(f'Unsupported kind {kind}')
+
+
+TURBO_TASKS = ('typecheck', 'test', 'build')
+
+
+def _scripts(manifest):
+    try:
+        scripts = json.loads(Path(manifest).read_text()).get('scripts')
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return set(scripts) if isinstance(scripts, dict) else set()
+
+
+def _workspace_packages(directory):
+    """The package.json of every package that pnpm-workspace.yaml lists below the component."""
+    try:
+        patterns = yaml.safe_load((directory / 'pnpm-workspace.yaml').read_text()).get('packages') or []
+    except (OSError, yaml.YAMLError, AttributeError):
+        return []
+    included = {path for pattern in patterns if isinstance(pattern, str) and not pattern.startswith('!')
+                for path in directory.glob(pattern)}
+    excluded = {path for pattern in patterns if isinstance(pattern, str) and pattern.startswith('!')
+                for path in directory.glob(pattern[1:])}
+    return sorted(path / 'package.json' for path in included - excluded
+                  if (path / 'package.json').is_file() and 'node_modules' not in path.parts)
+
+
+def _turbo(directory):
+    """Run the standard tasks that this component defines, with the component as Turbo's root.
+
+    Turbo rejects a task no package defines, so a component without a build script skips build.
+    --skip-infer keeps the engine's pinned Turbo instead of one the product installs, and it
+    also stops Turbo from climbing to an enclosing directory, so the mode is named here.
+    """
+    directory = Path(directory)
+    if not (directory / 'pnpm-workspace.yaml').is_file():
+        tasks = _scripts(directory / 'package.json')
+        mode = ['--single-package']
+    else:
+        members = set().union(*(_scripts(manifest) for manifest in _workspace_packages(directory)))
+        config = next((directory / name for name in ('turbo.json', 'turbo.jsonc') if (directory / name).is_file()), None)
+        if config is None:
+            # Without a turbo.json, Turbo runs each package's own scripts, the root's included.
+            tasks = members | _scripts(directory / 'package.json')
+            mode = ['--experimental-allow-no-turbo-json']
+        else:
+            try:
+                defined = set(workers.jsonc(config.read_text()).get('tasks') or {})
+            except (ValueError, AttributeError):
+                defined = set()
+            # A root script is a Turbo task only when turbo.json declares it as //#task.
+            tasks = members | {task for task in _scripts(directory / 'package.json') if f'//#{task}' in defined}
+            mode = []
+    selected = [task for task in TURBO_TASKS if task in tasks]
+    if not selected:
+        return None
+    return [tool_path('turbo'), '--skip-infer', 'run', *selected, *mode, '--concurrency=2']
 
 
 def _web_lint(skip, component):
