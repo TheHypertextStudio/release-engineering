@@ -102,7 +102,7 @@ def write_package_manager(path):
 def github_outputs():
     pins = load()
     return {'python': pins['python'], 'node': pins['node'], 'pnpm': pins['pnpm'],
-            'java': pins['java']['version'], 'java_distribution': pins['java']['distribution'],
+            'java': pins['java']['setup_java'], 'java_distribution': pins['java']['distribution'],
             'xcode': pins['xcode'], 'xcode_runner': pins['xcode_runner'], 'gradle': pins['gradle'], 'dotnet': pins['dotnet'],
             'turbo': pins['turbo'], 'wrangler': pins['wrangler']}
 

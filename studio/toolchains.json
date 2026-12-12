@@ -114,6 +114,7 @@
   "java": {
     "distribution": "temurin",
     "version": "21.0.13+9",
+    "setup_java": "21.0.13+9.0.LTS",
     "platforms": {
       "darwin-arm64": {
         "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%2B9/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13_9.tar.gz",
