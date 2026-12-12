@@ -161,7 +161,9 @@ def run(root, component, runner):
             listing = ', '.join(f'{page} -> {link}' for page, link in broken[:20])
             raise RuntimeError(f'{component["id"]} has broken internal links: {listing}')
     if any((cwd / name).is_file() for name in PLAYWRIGHT):
-        for command in (['pnpm', 'exec', 'playwright', 'install', '--with-deps', 'chromium'],
+        # With no browser named, Playwright installs every browser the
+        # product's config runs, so a Firefox or WebKit project has its browser.
+        for command in (['pnpm', 'exec', 'playwright', 'install', '--with-deps'],
                         ['pnpm', 'exec', 'playwright', 'test', '--workers=2']):
             if runner(command, cwd):
                 raise RuntimeError(f'Browser acceptance failed for component {component["id"]}')

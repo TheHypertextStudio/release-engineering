@@ -110,7 +110,7 @@ A `pnpm`, `cloudflare-worker`, `static-site` or `scripts` component whose tests 
 | --- | --- |
 | `macos`, `ios` | `xcodebuild test` on the declared `ui_test_plan` on the component's platform with its staging build settings, then exports the screenshots and screen recordings the tests attach to `build/screenshots` |
 | `static-site` | An internal link check over the built Worker assets: every relative link and every root link to a file must resolve to a built file |
-| `static-site`, `cloudflare-worker` | Playwright in Chromium when the component holds a `playwright.config.*` |
+| `static-site`, `cloudflare-worker` | Playwright in every browser its config runs (Chromium, Firefox or WebKit) when the component holds a `playwright.config.*` |
 | `homebrew-tap` | On a GitHub-hosted Mac only: every cask from this commit installs, its apps pass `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`, a second install changes nothing, and uninstall removes the apps |
 
 The shared Homebrew tap is a product too. Its repository is named `homebrew-<tap>` and declares one `homebrew-tap` component, and its lane runs on the pinned `xcode_runner` Mac image without selecting Xcode. Direct Mac promotion moves a cask's `version` and `sha256` on the tap's `main`, so that push runs the tap's own pipeline, and the acceptance above proves the moved cask installs on a clean Mac. Acceptance taps the casks with `brew tap-new` and copies them from the checkout, so it installs exactly this commit. It never runs outside a GitHub-hosted Mac, because it writes to `/Applications`.
