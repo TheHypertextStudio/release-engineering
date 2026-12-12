@@ -112,6 +112,10 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(outputs['node'], '24.20.0')
         self.assertEqual(outputs['python'], '3.14.11')
         self.assertEqual(outputs['java_distribution'], 'temurin')
+        # setup-java compares a version with build metadata to Adoptium's full semver, such as
+        # 21.0.13+9.0.LTS, and finds no match, so the workflow asks for the release without it.
+        self.assertEqual(outputs['java'], toolchains.load()['java']['version'].split('+')[0])
+        self.assertNotIn('+', outputs['java'])
         self.assertEqual(outputs['xcode'], '27.2')
         self.assertEqual(outputs['xcode_runner'], 'xcode-27')
 
