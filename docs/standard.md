@@ -85,7 +85,9 @@ The component kind decides the checks. No product lists commands.
 | `pnpm`, `cloudflare-worker`, `cloud-run`, `static-site` | ESLint, Prettier check, then `turbo run typecheck test build` |
 | `scripts` | ESLint, Prettier check, `node --test` on every `*.test.mjs`, `*.test.js` and `*.test.cjs`, and `bash` on every `*.test.sh` |
 
-The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about.
+The `scripts` kind holds a product's own repository tooling, such as release or migration scripts and their tests. It never declares `distribution`, and its setup installs its dependencies only when it has its own `pnpm-lock.yaml`. A test that lives outside every component either moves into a component of the kind that runs it or is deleted with the script it tested. No product runs a test the engine does not know about. Its lane runs on hosted Linux. A `scripts` component whose tests call Apple tools, such as `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a hosted Mac lane instead. No other kind takes `platform`, because each one already fixes its runner.
+
+`./run setup` signs pnpm in to GitHub Packages whenever `NODE_AUTH_TOKEN` is set. It writes a user config that holds only the registry token and points `NPM_CONFIG_USERCONFIG` at it, so a lane, the candidate job and a developer's machine install `@thehypertextstudio` packages the same way.
 
 `./run acceptance` runs after `build` and also depends only on the kind.
 

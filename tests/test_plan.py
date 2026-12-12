@@ -79,3 +79,33 @@ class PlanTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ScriptsPlatformTests(unittest.TestCase):
+    def load(self, platform_line):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'scripts').mkdir()
+        (root / 'studio.yaml').write_text(f'''schema: 1
+product: tooling
+repository: TheHypertextStudio/tooling
+owner_repository: TheHypertextStudio/tooling
+components:
+  - id: tooling
+    kind: scripts
+    path: scripts
+{platform_line}release: {{}}
+''')
+        return load_config(root / 'studio.yaml')
+
+    def test_scripts_run_on_linux_unless_they_declare_macos(self):
+        self.assertFalse(plan(self.load(''))['lanes'][0]['apple'])
+
+    def test_scripts_that_need_apple_tools_get_a_mac_lane(self):
+        self.assertTrue(plan(self.load('    platform: macos\n'))['lanes'][0]['apple'])
+
+    def test_only_scripts_can_choose_a_platform(self):
+        from studio.config import ConfigError
+        with self.assertRaises(ConfigError):
+            self.load('    platform: windows\n')

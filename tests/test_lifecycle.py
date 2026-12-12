@@ -259,6 +259,23 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual((root / 'packages/tokens/package.json').read_text(),
                              '{\n  "name": "tokens",\n  "packageManager": "' + expected + '"\n}\n')
 
+    def test_setup_signs_pnpm_in_to_github_packages_when_a_token_is_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            seen = []
+
+            def runner(argv, cwd):
+                seen.append(os.environ.get('NPM_CONFIG_USERCONFIG'))
+                return 0
+            environment = {'NODE_AUTH_TOKEN': 'fake-token', 'RUNNER_TEMP': directory, 'PATH': os.environ.get('PATH', '')}
+            with patch.dict(os.environ, environment, clear=True), \
+                    patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+                run(config, 'setup', runner=runner)
+                npmrc = Path(os.environ['NPM_CONFIG_USERCONFIG'])
+            self.assertEqual(npmrc.read_text(), '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
+            self.assertTrue(seen and all(value == str(npmrc) for value in seen))
+
     def test_provision_requires_environment(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'studio.yaml'
