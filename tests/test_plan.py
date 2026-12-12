@@ -119,31 +119,42 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class ScriptsPlatformTests(unittest.TestCase):
-    def load(self, platform_line):
+class PlatformTests(unittest.TestCase):
+    def load(self, kind, platform_line, facts=''):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        (root / 'scripts').mkdir()
+        (root / 'component').mkdir()
         (root / 'studio.yaml').write_text(f'''schema: 1
 product: tooling
 repository: TheHypertextStudio/tooling
 owner_repository: TheHypertextStudio/tooling
 components:
   - id: tooling
-    kind: scripts
-    path: scripts
-{platform_line}release: {{}}
+    kind: {kind}
+    path: component
+{facts}{platform_line}release: {{}}
 ''')
         return load_config(root / 'studio.yaml')
 
-    def test_scripts_run_on_linux_unless_they_declare_macos(self):
-        self.assertFalse(plan(self.load(''))['lanes'][0]['apple'])
+    def test_node_kinds_and_scripts_run_on_linux_unless_they_declare_macos(self):
+        for kind in ('scripts', 'pnpm', 'cloudflare-worker', 'static-site'):
+            with self.subTest(kind=kind):
+                self.assertFalse(plan(self.load(kind, ''))['lanes'][0]['apple'])
+                self.assertFalse(plan(self.load(kind, '    platform: linux\n'))['lanes'][0]['apple'])
 
-    def test_scripts_that_need_apple_tools_get_a_mac_lane(self):
-        self.assertTrue(plan(self.load('    platform: macos\n'))['lanes'][0]['apple'])
+    def test_node_kinds_and_scripts_that_need_apple_tools_get_a_mac_lane_with_node(self):
+        # Curfew's extension tests run /usr/bin/swift, which only a Mac has.
+        for kind in ('scripts', 'pnpm', 'cloudflare-worker', 'static-site'):
+            with self.subTest(kind=kind):
+                lane = plan(self.load(kind, '    platform: macos\n'))['lanes'][0]
+                self.assertTrue(lane['apple'])
+                self.assertTrue(lane['node'])
 
-    def test_only_scripts_can_choose_a_platform(self):
+    def test_kinds_that_fix_their_own_runner_cannot_choose_a_platform(self):
         from studio.config import ConfigError
+        for kind in ('macos', 'ios', 'swiftpm', 'gradle', 'flatpak', 'dotnet', 'homebrew-tap', 'cloud-run'):
+            with self.subTest(kind=kind), self.assertRaises(ConfigError):
+                self.load(kind, '    platform: macos\n')
         with self.assertRaises(ConfigError):
-            self.load('    platform: windows\n')
+            self.load('pnpm', '    platform: windows\n')

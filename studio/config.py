@@ -40,6 +40,10 @@ TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components'
              'commit_scopes', 'commit_identity', 'generated'}
 # Kinds that Xcode builds from a project or workspace and a scheme.
 XCODE = {'macos', 'ios'}
+# Kinds whose lane may run on a hosted Mac when their tests call Apple tools. Every other kind
+# fixes its runner: Apple kinds need Xcode, Gradle needs KVM for emulators, Flatpak and Cloud Run
+# need Linux and Docker, .NET runs on Windows and a Homebrew tap installs on a Mac.
+PLATFORM_KINDS = {'pnpm', 'cloudflare-worker', 'static-site', 'scripts'}
 # Settings the engine owns for signing, versioning and updates; a product never sets them.
 ENGINE_SETTINGS = re.compile(r'(?:CODE_SIGN|PROVISIONING_PROFILE|DEVELOPMENT_TEAM|MARKETING_VERSION|CURRENT_PROJECT_VERSION'
                              r'|ARCHS|ONLY_ACTIVE_ARCH|INFOPLIST_KEY_SU|STUDIO_PROFILE_)')
@@ -218,9 +222,9 @@ def _component(root, component):
     if not isinstance(identifier, str) or not re.fullmatch(r'[\w.-]+', identifier):
         raise ConfigError('Component identifiers must be unique')
     _relative_path(root, component.get('path'), 'Component path')
-    # Every other kind already fixes its runner; only tooling scripts can need Apple tools.
-    if 'platform' in component and (kind != 'scripts' or component['platform'] not in {'linux', 'macos'}):
-        raise ConfigError(f'{identifier}.platform applies only to scripts and must be linux or macos')
+    if 'platform' in component and (kind not in PLATFORM_KINDS or component['platform'] not in {'linux', 'macos'}):
+        raise ConfigError(f'{identifier}.platform applies only to {", ".join(sorted(PLATFORM_KINDS))} '
+                          'and must be linux or macos')
     distribution = component.get('distribution')
     if distribution is None:
         if kind in REQUIRED_DISTRIBUTION:

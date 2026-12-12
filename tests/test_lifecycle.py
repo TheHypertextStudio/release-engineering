@@ -127,8 +127,12 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('src/gen/**', detekt_excludes)
         self.assertEqual(gradle[2], ['./gradlew', 'check', '--init-script', '/standard/verification.init.gradle',
                                      '--max-workers=2', '--no-daemon'])
+        package = tempfile.TemporaryDirectory()
+        self.addCleanup(package.cleanup)
+        (Path(package.name) / 'package.json').write_text(
+            '{"scripts": {"typecheck": "tsc", "test": "vitest run", "build": "vite build"}}')
         for kind in ('pnpm', 'cloudflare-worker', 'static-site'):
-            web = check_commands({'id': 'web', 'kind': kind, 'frameworks': ['next']})
+            web = check_commands({'id': 'web', 'kind': kind, 'frameworks': ['next']}, Path(package.name))
             # eslint-plugin-astro finds jsx-a11y and the TypeScript parser from the working
             # directory, so the engine's own packages must be on Node's fallback path.
             self.assertEqual(web[0][:5], ['env', 'NODE_PATH=/tools/node_modules', '/tools/eslint', '--config',
@@ -138,9 +142,46 @@ class LifecycleTests(unittest.TestCase):
             self.assertIn('--no-error-on-unmatched-pattern', web[0])
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
             self.assertEqual(web[1][web[1].index('--plugin') + 1], '/tools/node_modules/astro.js')
-            self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])
+            # --skip-infer keeps the engine's pinned Turbo even when the product installs its own.
+            self.assertEqual(web[2], ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'test', 'build',
+                                      '--single-package', '--concurrency=2'])
             # Every web product fails on a known high-severity advisory in what it ships.
             self.assertEqual(web[-1], ['pnpm', 'audit', '--prod', '--audit-level', 'high'])
+
+    def turbo(self, files):
+        with tempfile.TemporaryDirectory() as directory:
+            for relative, text in files.items():
+                (Path(directory) / relative).parent.mkdir(parents=True, exist_ok=True)
+                (Path(directory) / relative).write_text(text)
+            commands = check_commands({'id': 'web', 'kind': 'cloudflare-worker'}, Path(directory))
+        self.assertEqual(commands[-1], ['pnpm', 'audit', '--prod', '--audit-level', 'high'])
+        return next((command for command in commands if command[0] == '/tools/turbo'), None)
+
+    def test_a_package_runs_only_the_tasks_it_has_scripts_for(self):
+        # Curfew's license Worker has typecheck and test scripts and nothing to build.
+        worker = self.turbo({'package.json': '{"scripts": {"test": "vitest run", "typecheck": "tsc", "dev": "cf dev"}}'})
+        self.assertEqual(worker, ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'test', '--single-package',
+                                  '--concurrency=2'])
+        self.assertIsNone(self.turbo({'package.json': '{"scripts": {"dev": "cf dev"}}'}))
+        self.assertIsNone(self.turbo({'package.json': '{}'}))
+
+    def test_a_workspace_runs_the_tasks_turbo_defines_for_its_packages(self):
+        workspace = {'package.json': '{"scripts": {"test": "node --test", "build": "pnpm -r build"}}',
+                     'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - "!apps/legacy"\n',
+                     'apps/site/package.json': '{"scripts": {"build": "astro build"}}',
+                     'apps/legacy/package.json': '{"scripts": {"typecheck": "tsc"}}',
+                     'turbo.json': '{\n  // Root tests run as //#test.\n  "tasks": {"build": {}, "//#test": {}}\n}\n'}
+        self.assertEqual(self.turbo(workspace), ['/tools/turbo', '--skip-infer', 'run', 'test', 'build', '--concurrency=2'])
+        # A root script reaches Turbo only through a //# task, so an undeclared one is not a task.
+        workspace['turbo.json'] = '{"tasks": {"build": {}}}'
+        self.assertEqual(self.turbo(workspace), ['/tools/turbo', '--skip-infer', 'run', 'build', '--concurrency=2'])
+
+    def test_a_workspace_without_turbo_json_runs_its_package_scripts(self):
+        # Curfew's landing site is a pnpm workspace with no turbo.json, and only a build script.
+        landing = {'package.json': '{"scripts": {"build": "astro build", "dev": "astro dev"}}',
+                   'pnpm-workspace.yaml': 'packages:\n  - hosting\n', 'hosting/package.json': '{"name": "hosting"}'}
+        self.assertEqual(self.turbo(landing), ['/tools/turbo', '--skip-infer', 'run', 'build',
+                                               '--experimental-allow-no-turbo-json', '--concurrency=2'])
 
     def test_cloud_run_checks_its_image_and_its_node_sources_only_when_it_has_them(self):
         pins = {'node': '24.20.0', 'pnpm': '12.11.2'}

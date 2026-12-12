@@ -198,7 +198,9 @@ class EslintBehaviorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             # Shell files under tests/ and scripts/ match the Node globals globs by directory,
             # and ESLint must still leave them alone.
-            for name in ('vm.sh', 'tests/vm.test.sh', 'scripts/tool.sh', 'public/serve.sh'):
+            # ownership.test.sh matches only the test-file glob, as in Curfew's scripts component.
+            for name in ('vm.sh', 'tests/vm.test.sh', 'scripts/tool.sh', 'public/serve.sh', 'ownership.test.sh',
+                         'tests/acceptance/serve.spec.sh', 'e2e/boot.sh'):
                 (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
                 (Path(folder) / name).write_text('#!/bin/sh\necho "$1"\n')
             command = next(command for command in check_commands({'id': 'tools', 'kind': 'scripts'}, Path(folder))
@@ -208,6 +210,22 @@ class EslintBehaviorTests(unittest.TestCase):
 
     def test_runtime_globals_and_unused_conventions_need_no_product_config(self):
         self.assertEqual(self.lint('cloudflare-worker', []), set())
+
+    def test_playwright_specs_see_node_and_browser_globals(self):
+        # page.evaluate callbacks run in the browser, while the spec itself runs in Node.
+        spec = ("import { test } from '@playwright/test';\n"
+                "test('fits', async ({ page }) => {\n  console.log(process.env.BASE_URL);\n"
+                "  await page.evaluate(() => [document.title, window.scrollY, getComputedStyle(document.body), innerHeight]);\n"
+                "});\n")
+        for kind in ('static-site', 'pnpm', 'scripts'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                for name in ('tests/acceptance/site.spec.mjs', 'e2e/home.js', 'landing.spec.js'):
+                    (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(folder) / name).write_text(spec)
+                result = subprocess.run(['env', 'NODE_PATH=' + toolchains.node_modules(), toolchains.tool_path('eslint'),
+                                         '--config', toolchains.eslint_config(kind, []), '.'],
+                                        cwd=folder, capture_output=True, text=True, env=toolchains.environment())
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_declared_frameworks_add_their_rules(self):
         found = self.lint('static-site', ['astro', 'next'])

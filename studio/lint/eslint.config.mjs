@@ -17,6 +17,8 @@ const NODE = ['**/*.cjs', '**/*.mjs', '**/scripts/**', '**/bin/**', '**/*.config
 const BROWSER = ['**/public/**', '**/static/**', '**/assets/**', '**/client/**', '**/browser/**',
   '**/*.{jsx,tsx}', '**/*.astro/*.{js,ts}'];
 const WORKERS = ['**/worker/**', '**/workers/**'];
+// Playwright specs run in Node, but the callbacks they hand to page.evaluate run in the page.
+const PLAYWRIGHT = ['**/*.spec.*', '**/{e2e,acceptance}/**'];
 const UNUSED = {
   args: 'after-used',
   argsIgnorePattern: '^_',
@@ -81,6 +83,10 @@ export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
     { files: NODE.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.node } },
     { files: BROWSER.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.browser } },
     { files: WORKERS.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.serviceworker } },
+    {
+      files: PLAYWRIGHT.map((glob) => [glob, SCRIPTS]),
+      languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    },
     ...frameworkConfigs(new Set(frameworks)),
   );
 }
