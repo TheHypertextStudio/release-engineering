@@ -201,7 +201,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
                 # Full analysis without a classpath resolves each file's own declarations, which the
                 # unused-declaration rules need; unresolved library symbols are never reported as unused.
                 ['java', '-jar', tool_path('detekt'), '--config', lint_config('detekt.yml'), '--analysis-mode', 'full',
-                 '--excludes', ','.join(skip)],
+                 # detekt matches excludes below the working directory, where **/ needs a parent
+                 # directory, so each pattern also gets a top-level form.
+                 '--excludes', ','.join([*skip, *(pattern[3:] for pattern in skip if pattern.startswith('**/'))])],
                 _gradle('check', '--init-script', lint_config('verification.init.gradle'), wrapper=wrapper)]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()

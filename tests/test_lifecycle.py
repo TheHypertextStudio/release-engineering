@@ -92,6 +92,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(gradle[1][:7], ['java', '-jar', '/tools/detekt', '--config', '/standard/detekt.yml',
                                          '--analysis-mode', 'full'])
         self.assertIn('**/build/**', gradle[1][gradle[1].index('--excludes') + 1].split(','))
+        # detekt matches excludes against the path below the working directory, where
+        # **/ needs at least one parent, so a top-level generated tree needs its own pattern.
+        detekt_excludes = check_commands({'id': 'app', 'kind': 'gradle'}, generated=('src/gen',))[1]
+        detekt_excludes = detekt_excludes[detekt_excludes.index('--excludes') + 1].split(',')
+        self.assertIn('generated/**', detekt_excludes)
+        self.assertIn('build/**', detekt_excludes)
+        self.assertIn('src/gen/**', detekt_excludes)
         self.assertEqual(gradle[2], ['./gradlew', 'check', '--init-script', '/standard/verification.init.gradle',
                                      '--max-workers=2', '--no-daemon'])
         for kind in ('pnpm', 'cloudflare-worker', 'static-site'):
