@@ -71,6 +71,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(native_command({'kind': 'pnpm'}, 'build'), ['pnpm', 'run', 'build'])
         self.assertEqual(native_command({'kind': 'gradle'}, 'build'), ['./gradlew', 'assemble', '--max-workers=2', '--no-daemon'])
         self.assertIn('bundleRelease', native_command({'kind': 'gradle', 'distribution': 'play'}, 'build'))
+        self.assertIn('bundleGmsRelease', native_command({'kind': 'gradle', 'distribution': 'play', 'release_variant': 'gmsRelease'}, 'build'))
 
     def test_macos_checks_come_from_the_kind_with_shared_configs(self):
         component = {'id': 'app', 'kind': 'macos', 'project': 'Curfew.xcodeproj', 'scheme': 'Curfew', 'test_plan': 'Curfew'}

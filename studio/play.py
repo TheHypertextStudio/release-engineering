@@ -21,15 +21,23 @@ def track(name, component):
     return name if form_factor == 'phone' else f'{form_factor}:{name}'
 
 
-def bundle_command(version, build_number, keystore, wrapper='./gradlew'):
-    """AGP reads injected signing and version properties, so no product build script holds release policy."""
-    return [wrapper, 'bundleRelease', '--max-workers=2', '--no-daemon',
-            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}',
-            f'-Pandroid.injected.signing.store.file={keystore}']
+def bundle_directory(component):
+    """A flavored app names the variant Play ships, such as gmsRelease; AGP writes its bundle under that name."""
+    return component.get('release_variant', 'release')
 
 
-def bundle_env(environ):
+def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release'):
+    """AGP reads injected signing and version properties, so no product build script holds release policy.
+    Without a keystore AGP leaves the bundle unsigned, which only a held component may record."""
+    signing = [f'-Pandroid.injected.signing.store.file={keystore}'] if keystore else []
+    return [wrapper, f'bundle{variant[:1].upper()}{variant[1:]}', '--max-workers=2', '--no-daemon',
+            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}', *signing]
+
+
+def bundle_env(environ, signed=True):
     """Gradle maps ORG_GRADLE_PROJECT_ variables to properties, which keeps secrets off the command line."""
+    if not signed:
+        return dict(environ)
     names = {'ANDROID_UPLOAD_KEYSTORE_PASSWORD': 'android.injected.signing.store.password',
              'ANDROID_UPLOAD_KEY_ALIAS': 'android.injected.signing.key.alias',
              'ANDROID_UPLOAD_KEY_PASSWORD': 'android.injected.signing.key.password'}
