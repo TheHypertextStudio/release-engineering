@@ -15,14 +15,39 @@ CODEQL = {kind: 'javascript-typescript' for kind in toolchains.WEB}
 DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-run'}
 
 
-# Hosted Linux and Windows runner labels. A Flatpak bundle builds natively on each architecture
-# it ships for. Apple lanes run on the Xcode image that studio/toolchains.json pins instead.
+# Hosted runner labels. Public repositories run every job on these, because GitHub charges no
+# minutes for them. Windows and the x86_64 Flatpak have no Studio pool, so they stay hosted
+# everywhere. Apple lanes on hosted runners use the Xcode image studio/toolchains.json pins.
 LINUX = 'ubuntu-latest'
 WINDOWS = 'windows-latest'
 FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
 
 
-def _lanes(item, root):
+def private(value=None):
+    """Whether this run belongs to a private repository, from the event's repository.private.
+
+    Only an explicit `false` means public. A schedule event carries no repository, and an
+    unknown repository must never start paying for hosted minutes, so it counts as private.
+    """
+    value = os.environ.get('STUDIO_PRIVATE', '') if value is None else value
+    return str(value).strip().lower() != 'false'
+
+
+def runners(is_private):
+    """The runs-on value for each kind of machine a job needs.
+
+    A private repository pays for every hosted minute, so its jobs run on the Studio's
+    self-hosted pools, which studio/toolchains.json names once. Google ships no Linux ARM64
+    aapt2, so Android builds on a private repository take the macOS pool.
+    """
+    pins = toolchains.load()
+    if is_private:
+        pools = pins['runners']
+        return {'linux': pools['linux'], 'mac': pools['macos'], 'android': pools['macos']}
+    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'android': LINUX}
+
+
+def _lanes(item, root, machines):
     lane = {'component': item['id'], 'kind': item['kind'],
             'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
             'java': item['kind'] == 'gradle',
@@ -30,18 +55,27 @@ def _lanes(item, root):
             'flatpak': item['kind'] == 'flatpak',
             'dotnet': item['kind'] == 'dotnet',
             'services': bool(item.get('services')),
-            # A tap needs a Mac but no Xcode project, so it keeps apple off and names the pinned Mac image.
-            'runner': toolchains.load()['xcode_runner'] if item['kind'] == 'homebrew-tap' else LINUX}
+            'runner': machines['linux']}
+    if lane['apple']:
+        lane['runner'] = machines['mac']
+    elif lane['java']:
+        lane['runner'] = machines['android']
+    if item['kind'] == 'homebrew-tap':
+        # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
+        lane['runner'] = toolchains.load()['xcode_runner']
     if item['kind'] == 'dotnet':
         lane['runner'] = WINDOWS
     if item['kind'] == 'flatpak':
-        return [{**lane, 'arch': arch, 'runner': runner} for arch, runner in FLATPAK_ARCHITECTURES.items()]
+        arm = machines['linux'] if isinstance(machines['linux'], dict) else FLATPAK_ARCHITECTURES['aarch64']
+        return [{**lane, 'arch': 'x86_64', 'runner': FLATPAK_ARCHITECTURES['x86_64']},
+                {**lane, 'arch': 'aarch64', 'runner': arm}]
     return [lane]
 
 
-def plan(config):
+def plan(config, is_private=None):
     components = config.components
-    lanes = [lane for item in components for lane in _lanes(item, config.root)]
+    machines = runners(private() if is_private is None else is_private)
+    lanes = [lane for item in components for lane in _lanes(item, config.root, machines)]
     emulators = []
     for item in components:
         emulator = item.get('emulator', {})
@@ -65,12 +99,24 @@ def plan(config):
         'health': any(item.get('health_url') or judged_by_vitals(item) for item in components),
         'health_access': any(item.get('health_access') for item in components),
         'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),
+        # Each job's machine, as the JSON its runs-on reads with fromJSON.
+        'linux_runner': machines['linux'],
+        'mac_runner': machines['mac'],
+        # The candidate builds every packaged component on one machine: Apple needs a Mac, and an
+        # Android bundle on a private repository needs the macOS pool for aapt2.
+        'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else
+        machines['android'] if any(lane['java'] for lane in lanes) else machines['linux'],
+        'promote_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
+        # The signed installer copies the app into /Applications, which a pool's job account
+        # cannot write, so it stays on the hosted Xcode image.
+        'installer_runner': toolchains.load()['xcode_runner'],
     }
 
 
 def outputs(config):
     result = plan(config)
-    values = {key: json.dumps(value, separators=(',', ':')) if isinstance(value, list) else str(value).lower()
+    values = {key: json.dumps(value, separators=(',', ':'))
+              if isinstance(value, list) or key.endswith('_runner') else str(value).lower()
               for key, value in result.items()}
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as target:

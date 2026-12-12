@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studio.config import load_config
-from studio.plan import outputs, plan
+from studio import toolchains
+from studio.plan import outputs, plan, private
 
 PRODUCT = '''schema: 1
 product: logdate
@@ -60,6 +61,45 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result['lanes'][0]['kind'], 'ios')
         self.assertTrue(result['lanes'][0]['apple'])
         self.assertTrue(result['apple'])
+
+    def test_private_repositories_run_on_the_studio_pools(self):
+        pools = toolchains.load()['runners']
+        result = plan(self.load(), is_private=True)
+        android, server, protocol = result['lanes']
+        # No Linux ARM64 aapt2 exists, so Android builds take the macOS pool.
+        self.assertEqual(android['runner'], pools['macos'])
+        self.assertEqual((server['runner'], protocol['runner']), (pools['linux'], pools['linux']))
+        self.assertEqual(result['linux_runner'], pools['linux'])
+        self.assertEqual(result['candidate_runner'], pools['macos'])
+        self.assertEqual(result['promote_runner'], pools['linux'])
+
+    def test_public_repositories_run_on_free_hosted_runners(self):
+        result = plan(self.load(), is_private=False)
+        self.assertEqual({lane['runner'] for lane in result['lanes']}, {'ubuntu-latest'})
+        self.assertEqual((result['linux_runner'], result['candidate_runner']), ('ubuntu-latest', 'ubuntu-latest'))
+
+    def test_apple_lanes_use_the_mac_pool_or_the_hosted_xcode_image(self):
+        ios = PRODUCT.split('  - id: android')[0] + '  - id: phone\n    kind: ios\n    path: .\n    project: App.xcodeproj\n    scheme: App\nrelease: {}\n'
+        pins = toolchains.load()
+        self.assertEqual(plan(self.load(ios), is_private=True)['lanes'][0]['runner'], pins['runners']['macos'])
+        self.assertEqual(plan(self.load(ios), is_private=False)['lanes'][0]['runner'], pins['xcode_runner'])
+        # The installer writes /Applications, so it stays on the hosted image either way.
+        self.assertEqual(plan(self.load(ios), is_private=True)['installer_runner'], pins['xcode_runner'])
+
+    def test_only_an_explicitly_public_repository_counts_as_public(self):
+        # A schedule event carries no repository, and an unknown one must not spend hosted minutes.
+        self.assertEqual([private(value) for value in ('false', 'False', 'true', '', 'null')],
+                         [False, False, True, True, True])
+
+    def test_runner_outputs_are_json_for_fromjson(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'STUDIO_PRIVATE': 'true'}):
+            output = Path(directory) / 'output'
+            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}):
+                values = outputs(self.load())
+            written = output.read_text()
+        self.assertEqual(json.loads(values['linux_runner']), toolchains.load()['runners']['linux'])
+        self.assertEqual(json.loads(values['installer_runner']), toolchains.load()['xcode_runner'])
+        self.assertIn('linux_runner={"group":"studio-linux"', written)
 
     def test_emulator_matrix_expands_declared_api_levels(self):
         self.assertEqual(plan(self.load())['emulators'], [
