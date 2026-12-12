@@ -174,6 +174,9 @@ class ProductPipelineTests(unittest.TestCase):
         runner = next(step for step in emulator['steps'] if 'android-emulator-runner@' in step.get('uses', ''))
         self.assertIn('./run connected', runner['with']['script'])
         self.assertIn('--variant', runner['with']['script'])
+        # A cold CI emulator often shows a System UI ANR dialog that takes window focus from every test.
+        script = runner['with']['script']
+        self.assertLess(script.index('hide_error_dialogs 1'), script.index('./run connected'))
         self.assertEqual(runner['if'], "matrix.api_level != ''")
         managed = next(step for step in emulator['steps'] if '--device' in step.get('run', ''))
         self.assertEqual(managed['if'], "matrix.device != ''")
