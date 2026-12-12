@@ -31,6 +31,10 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(pins['python'], '3.14.11')
         self.assertEqual(pins['java']['distribution'], 'temurin')
         self.assertTrue(pins['java']['version'].startswith('21.'))
+        # actions/setup-java compares Temurin's full semver, build metadata
+        # included, so CI must ask for the pinned build in that exact form.
+        self.assertEqual(pins['java']['setup_java'], pins['java']['version'] + '.0.LTS')
+        self.assertEqual(toolchains.github_outputs()['java'], pins['java']['setup_java'])
         for name in ('swiftlint', 'turbo', 'wrangler', 'ktlint', 'gradle', 'kotlin', 'android_gradle_plugin', 'eslint', 'prettier'):
             value = pins[name]['version'] if isinstance(pins[name], dict) else pins[name]
             self.assertRegex(value, r'^\d+\.\d+\.\d+$', name)
