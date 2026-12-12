@@ -254,9 +254,36 @@ A `cloudflare-worker` or `static-site` component needs no build facts. The engin
 
 An assets-only Worker has no script, so it carries no `STUDIO_SOURCE_SHA` variable, and its `health_url` probe checks only that production answers. A repository with several Workers declares one component per Worker, each naming its configuration in `deploy.config`, and the components may share a directory. The environments are always `staging` and `production`. A component that declares no `distribution` ships nowhere, so its lane bundles a Wrangler configuration as written, without `--env`, and the configuration needs neither environment. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
 
+A Worker that needs runtime secrets, such as OAuth or payment provider keys, lists their names under `deploy.secret_names`, one list per environment:
+
+```yaml
+deploy:
+  secret_names:
+    staging: [GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET]
+    production: [GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, STRIPE_SECRET_KEY]
+```
+
+Each name is a GitHub secret of that environment, or a repository secret, with exactly that name. The credentials step of the candidate (`staging`) and promotion (`production`) jobs receives the job's secrets context as `STUDIO_ENVIRONMENT_SECRETS`. The engine takes that variable out of its own environment, writes only the declared names to a mode-0600 file under `$RUNNER_TEMP/studio-signing`, and masks each value. Every deployment of that environment then passes the file with `--secrets-file` to `cf deploy` or `wrangler deploy`, and the job's cleanup step deletes it. Cloudflare keeps every secret a deployment does not name, so a secret set by hand survives. A declared name that the environment lacks, or that is empty, fails the job by name before anything deploys. The schema rejects the pipeline's own credentials, such as `CLOUDFLARE_API_TOKEN`, so they never reach a Worker.
+
+A Worker that owns a D1 database declares the migrations the engine applies before each deployment:
+
+```yaml
+migrations:
+  type: d1
+  binding: DB            # the D1 binding in cloudflare.config.ts
+  directory: drizzle     # inside the component, flat *.sql files
+  maintenance: MIGRATION_MAINTENANCE   # optional
+```
+
+The candidate packs `directory` next to the Worker outputs, so promotion applies exactly the migrations that were reviewed with those bytes. Migrations need a Worker built from `cloudflare.config.ts`, because its build output names the account and the database. The engine reads both from the reviewed output, then runs `cf d1 get` and refuses to continue unless the database with that id has the name the binding declares. It lists the unapplied migrations with `cf d1 migrations list`, applies them with `cf d1 migrations apply`, and deploys the Worker only afterwards, in staging and again in production.
+
+`maintenance` names a text binding that the Worker reads to refuse writes while its database changes. The reviewed output must bind it to the text `false`, and the engine fails otherwise. When migrations are pending, the engine first deploys a copy of the reviewed output whose only difference is that binding set to `true`, then applies the migrations, then deploys the reviewed output itself. The last deployment is always the reviewed output, so a run that stops halfway leaves the Worker in maintenance until the next deployment applies the rest and ends it. Nothing is pending most of the time, and then the engine deploys once with no maintenance window.
+
+A Worker that builds from `build.output` keeps the older `migrations` facts (`database` and `compatible_contract`) that its Wrangler promotion reads.
+
 ## Credentials
 
-The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in `studio/credentials.py`. Each is a repository or environment secret with exactly this name, or a `release.credential_bindings` entry that names a Secret Manager version. The pipeline masks every value and never prints it. Cloud access uses workload identity through the `STUDIO_STAGING_*` and `STUDIO_PRODUCTION_*` variables.
+The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in `studio/credentials.py`. Each is a repository or environment secret with exactly this name, or a `release.credential_bindings` entry that names a Secret Manager version. The pipeline masks every value and never prints it. A Worker adds the names it lists under `deploy.secret_names`, which deploy as Worker secrets, as the Workers section describes. Cloud access uses workload identity through the `STUDIO_STAGING_*` and `STUDIO_PRODUCTION_*` variables.
 
 | Secret | Holds |
 | --- | --- |

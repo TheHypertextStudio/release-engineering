@@ -105,3 +105,48 @@ class CredentialEnvironmentTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     prepare(config, signing=False)
             self.assertFalse(output.exists())
+
+
+class WorkerSecretTests(unittest.TestCase):
+    COMPONENT = {'id': 'coordinator', 'kind': 'cloudflare-worker', 'path': '.', 'distribution': 'workers',
+                 'deploy': {'secret_names': {'staging': ['GOOGLE_CLIENT_ID'],
+                                             'production': ['GOOGLE_CLIENT_ID', 'STRIPE_SECRET_KEY']}}}
+
+    def prepare(self, environment, secrets, temporary):
+        from studio.credentials import worker_secrets_path
+        config = Config(Path('.'), {'components': [self.COMPONENT], 'release': {}})
+        log = io.StringIO()
+        with patch.dict(os.environ, {'RUNNER_TEMP': temporary, 'STUDIO_ENVIRONMENT_SECRETS': json.dumps(secrets)}, clear=True), \
+                redirect_stdout(log):
+            prepare(config, signing=False, environment=environment)
+            leaked = 'STUDIO_ENVIRONMENT_SECRETS' in os.environ
+        return worker_secrets_path('coordinator', temporary), log.getvalue(), leaked
+
+    def test_each_environment_stages_only_its_declared_worker_secrets(self):
+        secrets = {'GOOGLE_CLIENT_ID': 'google-id', 'STRIPE_SECRET_KEY': 'sk_live', 'APPLE_PRIVATE_KEY': 'apple',
+                   'github_token': 'ghs'}
+        with tempfile.TemporaryDirectory() as temporary:
+            path, log, leaked = self.prepare('production', secrets, temporary)
+            self.assertEqual(json.loads(path.read_text()), {'GOOGLE_CLIENT_ID': 'google-id', 'STRIPE_SECRET_KEY': 'sk_live'})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            # Later steps and child processes never see the whole secrets context.
+            self.assertFalse(leaked)
+            self.assertNotIn('google-id\n', log.replace('::add-mask::google-id\n', ''))
+            self.assertIn('::add-mask::sk_live', log)
+        with tempfile.TemporaryDirectory() as temporary:
+            path, _, _ = self.prepare('staging', secrets, temporary)
+            self.assertEqual(json.loads(path.read_text()), {'GOOGLE_CLIENT_ID': 'google-id'})
+
+    def test_a_missing_worker_secret_fails_by_name_without_its_neighbours(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, 'STRIPE_SECRET_KEY') as raised:
+                self.prepare('production', {'GOOGLE_CLIENT_ID': 'google-id', 'STRIPE_SECRET_KEY': ''}, temporary)
+            self.assertNotIn('google-id', str(raised.exception))
+
+    def test_jobs_without_an_environment_stage_no_worker_secrets(self):
+        from studio.credentials import worker_secrets_path
+        config = Config(Path('.'), {'components': [self.COMPONENT], 'release': {}})
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {'RUNNER_TEMP': temporary}, clear=True), redirect_stdout(io.StringIO()):
+                prepare(config, signing=False)
+            self.assertFalse(worker_secrets_path('coordinator', temporary).exists())

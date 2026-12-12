@@ -420,7 +420,9 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python -I -m studio.credentials --signing --root .
+          # The engine keeps only the Worker secrets studio.yaml declares, writes them to a private file and drops the rest.
+          STUDIO_ENVIRONMENT_SECRETS: ${{ toJSON(secrets) }}
+        run: python -I -m studio.credentials --signing --root . --environment staging
       - name: Record release prerequisites
         run: python -I -m studio.diagnostics --root . --output "$RUNNER_TEMP/studio/prerequisites.json"
       - name: Prepare dependencies
@@ -619,13 +621,19 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python -I -m studio.credentials --root .
+          # The engine keeps only the Worker secrets studio.yaml declares, writes them to a private file and drops the rest.
+          STUDIO_ENVIRONMENT_SECRETS: ${{ toJSON(secrets) }}
+        run: python -I -m studio.credentials --root . --environment production
       - name: Promote the reviewed bytes without rebuilding
         working-directory: source
         env:
           STUDIO_MANIFEST_SHA256: ${{ steps.review.outputs.manifest_sha256 }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: python -I -m studio.ci "$STUDIO_RELEASE_ACTION" --root . --output "$RUNNER_TEMP/studio/candidate" --manifest-sha256 "$STUDIO_MANIFEST_SHA256"
+      - name: Remove ephemeral credentials
+        if: always()
+        working-directory: source
+        run: python -I -m studio.credentials cleanup --root .
 
   health:
     name: Production health

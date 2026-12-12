@@ -175,6 +175,142 @@ class WorkerTests(unittest.TestCase):
                 workers.add_assets(staged, {'appcast.xml': feed})
 
 
+DATABASE = 'e183e66c-dcd1-4219-ab05-f78b9e952ef3'
+
+
+@patch('studio.workers.tool_path', tool)
+class WorkerReleaseTests(unittest.TestCase):
+    """Secrets, D1 migrations and maintenance around a prebuilt Worker deployment."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.temporary = Path(directory.name)
+        self.staged = self.temporary / 'staged'
+        output = self.staged / '.cloudflare/output/v0'
+        (output / 'workers/default/bundle').mkdir(parents=True)
+        (output / 'config.json').write_text(json.dumps({'accountId': 'account-1', 'buildContext': {'mode': 'production'}}))
+        self.worker = {'name': 'sync', 'env': {
+            'MIGRATION_MAINTENANCE': {'type': 'text', 'value': 'false'},
+            'DB': {'type': 'd1', 'name': 'sync-db', 'id': DATABASE}}}
+        self.write_worker()
+        self.migrations = self.temporary / 'migrations'
+        self.migrations.mkdir()
+        (self.migrations / '0001_init.sql').write_text('CREATE TABLE t (id INTEGER);')
+        self.component = {'id': 'coordinator', 'kind': 'cloudflare-worker', 'path': '.', 'distribution': 'workers',
+                          'health_url': 'https://sync.example.app/health',
+                          'migrations': {'type': 'd1', 'binding': 'DB', 'directory': 'drizzle', 'maintenance': 'MIGRATION_MAINTENANCE'}}
+        self.calls = []
+        self.pending = [{'Name': '0001_init.sql'}]
+        self.database_name = 'sync-db'
+
+    def write_worker(self):
+        (self.staged / '.cloudflare/output/v0/workers/default/worker.config.json').write_text(json.dumps(self.worker))
+
+    def runner(self, command, cwd=None, capture=False, env=None):
+        maintenance = None
+        if command[1] == 'deploy':
+            worker = json.loads((Path(cwd) / '.cloudflare/output/v0/workers/default/worker.config.json').read_text())
+            maintenance = worker['env']['MIGRATION_MAINTENANCE']['value']
+        self.calls.append((command, (env or {}).get('CLOUDFLARE_ACCOUNT_ID'), maintenance))
+        if command[1:3] == ['d1', 'get']:
+            return json.dumps({'uuid': DATABASE, 'name': self.database_name})
+        if command[1:4] == ['d1', 'migrations', 'list']:
+            return json.dumps(self.pending)
+        return '' if capture else None
+
+    def deploy(self, environment='production', component=None):
+        with patch('studio.workers.probe'):
+            return workers.deploy(component or self.component, self.staged, environment, 'cf', source_sha='a' * 40,
+                                  migrations=self.migrations, runner=self.runner)
+
+    def test_pending_migrations_apply_inside_a_maintenance_window(self):
+        self.deploy()
+        steps = [(command[1:4], account, maintenance) for command, account, maintenance in self.calls]
+        self.assertEqual(steps, [
+            (['d1', 'get', DATABASE], 'account-1', None),
+            (['d1', 'migrations', 'list'], 'account-1', None),
+            (['deploy', '--prebuilt', '--mode'], None, 'true'),
+            (['d1', 'migrations', 'apply'], 'account-1', None),
+            # The reviewed output itself ships last, so production always ends outside maintenance.
+            (['deploy', '--prebuilt', '--mode'], None, 'false')])
+        self.assertEqual(self.calls[3][0], ['/tools/cf', 'd1', 'migrations', 'apply', DATABASE, '--dir', str(self.migrations)])
+        self.assertEqual(json.loads((self.staged / '.cloudflare/output/v0/workers/default/worker.config.json').read_text()), self.worker)
+
+    def test_a_database_with_nothing_pending_deploys_once_without_maintenance(self):
+        self.pending = []
+        self.deploy()
+        self.assertEqual([command[1] for command, _, _ in self.calls], ['d1', 'd1', 'deploy'])
+        self.assertEqual(self.calls[-1][2], 'false')
+
+    def test_migrations_without_maintenance_still_apply_before_the_deployment(self):
+        component = {**self.component, 'migrations': {key: value for key, value in self.component['migrations'].items() if key != 'maintenance'}}
+        self.deploy(component=component)
+        self.assertEqual([command[1:3] for command, _, _ in self.calls],
+                         [['d1', 'get'], ['d1', 'migrations'], ['d1', 'migrations'], ['deploy', '--prebuilt']])
+
+    def test_a_database_that_is_not_the_bound_one_stops_before_any_change(self):
+        self.database_name = 'someone-else'
+        with self.assertRaisesRegex(ValueError, 'sync-db'):
+            self.deploy()
+        self.assertEqual([command[1:3] for command, _, _ in self.calls], [['d1', 'get']])
+
+    def test_the_reviewed_output_must_bind_maintenance_off_and_the_database(self):
+        self.worker['env']['MIGRATION_MAINTENANCE']['value'] = 'true'
+        self.write_worker()
+        with self.assertRaisesRegex(ValueError, 'MIGRATION_MAINTENANCE'):
+            self.deploy()
+        self.worker['env']['MIGRATION_MAINTENANCE']['value'] = 'false'
+        del self.worker['env']['DB']['id']
+        self.write_worker()
+        with self.assertRaisesRegex(ValueError, 'DB'):
+            self.deploy()
+        self.assertEqual(self.calls, [])
+
+    def test_migrations_need_the_cloudflare_cli_output(self):
+        with self.assertRaisesRegex(ValueError, 'cloudflare.config.ts'):
+            workers.deploy(self.component, self.staged, 'production', 'wrangler', source_sha='a' * 40,
+                           config=self.staged / 'wrangler.jsonc', migrations=self.migrations, runner=self.runner)
+
+    def test_declared_secrets_upload_with_every_deployment(self):
+        from studio.credentials import worker_secrets_path
+        component = {**self.component, 'deploy': {'secret_names': {'production': ['STRIPE_SECRET_KEY']}}}
+        with patch.dict('os.environ', {'RUNNER_TEMP': str(self.temporary)}):
+            with self.assertRaisesRegex(ValueError, 'secrets'):
+                self.deploy(component=component)
+            secrets = worker_secrets_path('coordinator')
+            secrets.parent.mkdir(parents=True)
+            secrets.write_text(json.dumps({'STRIPE_SECRET_KEY': 'sk'}))
+            self.deploy(component=component)
+            deploys = [command for command, _, _ in self.calls if command[1] == 'deploy']
+            self.assertTrue(all(command[-2:] == ['--secrets-file', str(secrets)] for command in deploys))
+            # Staging declares no secrets, so it uploads none.
+            self.calls.clear()
+            self.deploy('staging', component=component)
+            self.assertNotIn('--secrets-file', [part for command, _, _ in self.calls for part in command])
+
+    def test_the_candidate_carries_the_reviewed_migrations(self):
+        import zipfile
+        from studio import ci
+        from studio.config import Config
+        root = self.temporary / 'product'
+        (root / 'drizzle').mkdir(parents=True)
+        (root / 'drizzle/0001_init.sql').write_text('CREATE TABLE t (id INTEGER);')
+        (root / 'cloudflare.config.ts').write_text('export default {}\n')
+        output = self.temporary / 'candidate'
+        (output / 'coordinator').mkdir(parents=True)
+
+        def build(command, cwd=None, **keywords):
+            target = Path(cwd) / '.cloudflare/output/v0'
+            target.mkdir(parents=True, exist_ok=True)
+            (target / 'config.json').write_text('{}')
+        with patch('studio.ci.execute', build):
+            entries = ci._worker_candidate(Config(root, {}), self.component, output / 'coordinator', output, 'a' * 40)
+        migrations, = [entry for entry in entries if entry['channel'] == 'migrations']
+        with zipfile.ZipFile(output / migrations['path']) as archive:
+            self.assertEqual(archive.namelist(), ['0001_init.sql'])
+
+
 class WorkerPromotionTests(unittest.TestCase):
     def test_the_update_host_ships_the_feed_only_to_production(self):
         from studio.ci import pack_tree, promote_component
@@ -211,6 +347,38 @@ class WorkerPromotionTests(unittest.TestCase):
                 promote_component(config, Candidate, website, 'staging')
                 promote_component(config, Candidate, website, 'production')
             self.assertEqual(seen, {'staging': ['index.html'], 'production': ['appcast.xml', 'index.html']})
+
+    def test_promotion_hands_the_candidates_migrations_to_the_deployment(self):
+        from studio.ci import pack_tree, promote_component
+        from studio.config import Config
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'built/.cloudflare/output/v0').mkdir(parents=True)
+            (root / 'built/.cloudflare/output/v0/config.json').write_text('{}')
+            (root / 'drizzle').mkdir()
+            (root / 'drizzle/0001_init.sql').write_text('CREATE TABLE t (id INTEGER);')
+            (root / 'candidate/coordinator').mkdir(parents=True)
+            pack_tree(root / 'built/.cloudflare/output', root / 'candidate/coordinator/production.zip')
+            pack_tree(root / 'drizzle', root / 'candidate/coordinator/migrations.zip')
+            artifacts = [{'component': 'coordinator', 'channel': 'production', 'path': 'coordinator/production.zip',
+                          'flavor': 'cf', 'source_sha': 'a' * 40},
+                         {'component': 'coordinator', 'channel': 'migrations', 'path': 'coordinator/migrations.zip'}]
+
+            class Candidate:
+                path = root / 'candidate/candidate.json'
+                data = {'artifacts': artifacts}
+
+            coordinator = {'id': 'coordinator', 'kind': 'cloudflare-worker', 'path': '.', 'distribution': 'workers',
+                           'migrations': {'type': 'd1', 'binding': 'DB', 'directory': 'drizzle'}}
+            seen = {}
+
+            def deploy(component, staged, environment, kind, *, migrations=None, **kwargs):
+                seen['migrations'] = sorted(path.name for path in Path(migrations).iterdir())
+                return {'state': 'completed'}
+
+            with patch('studio.ci.workers.deploy', deploy):
+                promote_component(Config(root, {'product': 'sync', 'components': [], 'release': {}}), Candidate, coordinator, 'production')
+            self.assertEqual(seen, {'migrations': ['0001_init.sql']})
 
 if __name__ == '__main__':
     unittest.main()

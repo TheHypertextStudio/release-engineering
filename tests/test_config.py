@@ -297,3 +297,65 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(self.load(site).components[0]['services'], ['postgres'])
         with self.assertRaises(ConfigError):
             self.load(site.replace('[postgres]', '[mysql]'))
+
+
+WORKER = '''schema: 1
+product: sync
+repository: studio/sync
+owner_repository: studio/sync
+components:
+  - id: coordinator
+    kind: cloudflare-worker
+    path: .
+    distribution: workers
+    migrations:
+      type: d1
+      binding: DB
+      directory: drizzle
+      maintenance: MIGRATION_MAINTENANCE
+    deploy:
+      secret_names:
+        staging: [GOOGLE_CLIENT_ID]
+        production: [GOOGLE_CLIENT_ID, STRIPE_SECRET_KEY]
+release: {}
+'''
+
+
+class WorkerReleaseConfigTests(unittest.TestCase):
+    def load(self, content):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'studio.yaml'
+            path.write_text(content)
+            return load_config(path)
+
+    def test_a_worker_declares_its_d1_migrations_and_maintenance_variable(self):
+        component = self.load(WORKER).components[0]
+        self.assertEqual(component['migrations'], {'type': 'd1', 'binding': 'DB', 'directory': 'drizzle',
+                                                   'maintenance': 'MIGRATION_MAINTENANCE'})
+        self.assertEqual(self.load(WORKER.replace('      maintenance: MIGRATION_MAINTENANCE\n', '')).components[0]['migrations']['binding'], 'DB')
+
+    def test_worker_migrations_reject_anything_but_the_standard_facts(self):
+        for broken in (WORKER.replace('type: d1', 'type: postgres'),
+                       WORKER.replace('binding: DB', 'binding: db-main'),
+                       WORKER.replace('      binding: DB\n', ''),
+                       WORKER.replace('directory: drizzle', 'directory: ../drizzle'),
+                       WORKER.replace('maintenance: MIGRATION_MAINTENANCE', 'maintenance: maintenance'),
+                       WORKER.replace('      maintenance: MIGRATION_MAINTENANCE\n', '      maintenance: X\n      database: main\n'),
+                       WORKER.replace('    distribution: workers\n', '')):
+            with self.subTest(broken=broken), self.assertRaises(ConfigError):
+                self.load(broken)
+
+    def test_worker_secret_names_map_each_environment_to_environment_secrets(self):
+        component = self.load(WORKER).components[0]
+        self.assertEqual(component['deploy']['secret_names'], {'staging': ['GOOGLE_CLIENT_ID'],
+                                                               'production': ['GOOGLE_CLIENT_ID', 'STRIPE_SECRET_KEY']})
+        for broken in (WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'preview: [GOOGLE_CLIENT_ID]'),
+                       WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'staging: [google_client_id]'),
+                       WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'staging: []'),
+                       WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'staging: [GOOGLE_CLIENT_ID, GOOGLE_CLIENT_ID]'),
+                       # The pipeline's own credentials never become Worker secrets.
+                       WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'staging: [CLOUDFLARE_API_TOKEN]'),
+                       WORKER.replace('staging: [GOOGLE_CLIENT_ID]', 'staging: [MIGRATION_MAINTENANCE]'),
+                       WORKER.replace('kind: cloudflare-worker', 'kind: pnpm').replace('distribution: workers', 'distribution: npm')):
+            with self.subTest(broken=broken), self.assertRaises(ConfigError):
+                self.load(broken)

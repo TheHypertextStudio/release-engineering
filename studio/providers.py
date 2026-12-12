@@ -11,8 +11,8 @@ import urllib.request
 from . import network
 
 
-def execute(command, *, cwd=None, capture=False):
-    result = subprocess.run(command, cwd=cwd, check=True, text=True, capture_output=capture)
+def execute(command, *, cwd=None, capture=False, env=None):
+    result = subprocess.run(command, cwd=cwd, check=True, text=True, capture_output=capture, env=env)
     return result.stdout.strip() if capture else None
 
 
