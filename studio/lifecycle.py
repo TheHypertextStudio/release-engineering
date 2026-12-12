@@ -188,7 +188,10 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
         if kind in XCODE:
             return ['xcodebuild', *_xcode_target(component), '-configuration', build.get('configuration', 'Release'), '-destination', _destination(component, 'build'), '-jobs', '2', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'build']
         if kind == 'gradle':
-            return _gradle({'play': 'bundleRelease', 'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'), wrapper=wrapper)
+            if component.get('distribution') == 'play':
+                variant = component.get('release_variant', 'release')
+                return _gradle(f'bundle{variant[:1].upper()}{variant[1:]}', wrapper=wrapper)
+            return _gradle({'maven': 'publishToMavenLocal'}.get(component.get('distribution'), 'assemble'), wrapper=wrapper)
         if kind in WEB:
             return ['pnpm', 'run', 'build']
     raise ConfigError(f'Unsupported {action} for {kind}')

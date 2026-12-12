@@ -29,6 +29,19 @@ class PlayTests(unittest.TestCase):
         self.assertIn('-Pandroid.injected.signing.store.file=/tmp/upload.jks', command)
         self.assertFalse(any('PASSWORD' in item and '=' in item and not item.endswith('_PASSWORD') for item in command))
 
+    def test_a_flavored_app_bundles_the_variant_it_ships(self):
+        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), variant='gmsRelease')
+        self.assertEqual(command[:2], ['./gradlew', 'bundleGmsRelease'])
+        self.assertEqual(play.bundle_directory({'release_variant': 'gmsRelease'}), 'gmsRelease')
+        self.assertEqual(play.bundle_directory({}), 'release')
+
+    def test_an_unsigned_bundle_needs_no_upload_key(self):
+        command = play.bundle_command('1.4.0', 1201, None)
+        self.assertFalse(any('signing' in item for item in command))
+        self.assertEqual(play.bundle_env({'PATH': '/bin'}, signed=False), {'PATH': '/bin'})
+        with self.assertRaisesRegex(ValueError, 'Play signing requires'):
+            play.bundle_env({'PATH': '/bin'})
+
     def test_beta_uploads_the_candidate_bundle_to_the_internal_track(self):
         client = Client()
         with tempfile.TemporaryDirectory() as directory:

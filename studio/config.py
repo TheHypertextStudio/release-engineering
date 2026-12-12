@@ -59,7 +59,7 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy'
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
              'store_provisioning_profiles', 'macos',
              # Android facts
-             'application_id', 'emulator', 'form_factor', 'google_services',
+             'application_id', 'emulator', 'form_factor', 'google_services', 'release_variant',
              # Builds and records the candidate artifact without delivering it
              'hold',
              # Non-secret values the build reads from its environment
@@ -268,6 +268,9 @@ def _component(root, component):
             raise ConfigError(f'{identifier}.google_services must be a google-services.json path inside the component')
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier}.google_services requires the application_id the Firebase config must cover')
+    if 'release_variant' in component and (kind != 'gradle' or distribution != 'play' or not isinstance(component['release_variant'], str)
+                                           or not re.fullmatch(r'[a-z][A-Za-z0-9]*Release', component['release_variant'])):
+        raise ConfigError(f'{identifier}.release_variant must name the release variant a Play component ships, such as gmsRelease')
     if 'form_factor' in component and (kind != 'gradle' or distribution != 'play' or component['form_factor'] not in FORM_FACTORS):
         raise ConfigError(f'{identifier}.form_factor must be one of {", ".join(FORM_FACTORS)} on a Play component')
     if 'hold' in component and (type(component['hold']) is not bool or distribution is None):

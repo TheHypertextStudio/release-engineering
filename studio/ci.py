@@ -307,17 +307,20 @@ def _gradle_candidate(config, component, directory, output, version, number):
     wrapper = gradle_wrapper(config.root, cwd)
     if component['distribution'] == 'play':
         keystore = Path(os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-signing' / 'upload.jks'
-        if not keystore.is_file():
+        signed = keystore.is_file()
+        # A held component never leaves the candidate, so it proves the build before the upload key exists.
+        if not signed and not component.get('hold'):
             raise CandidateError('Play candidates require the prepared upload keystore')
         code = play.version_code(number, component)
-        subprocess.run(play.bundle_command(version, code, keystore, wrapper), cwd=cwd, check=True,
-                       env=play.bundle_env(toolchains.environment()))
-        bundles = sorted(cwd.glob('**/build/outputs/bundle/release/*.aab'))
+        variant = play.bundle_directory(component)
+        subprocess.run(play.bundle_command(version, code, keystore if signed else None, wrapper, variant), cwd=cwd,
+                       check=True, env=play.bundle_env(toolchains.environment(), signed=signed))
+        bundles = sorted(cwd.glob(f'**/build/outputs/bundle/{variant}/*.aab'))
         if len(bundles) != 1:
             raise CandidateError('A Play candidate must produce exactly one release bundle')
         target = directory / 'app-release.aab'
         shutil.copyfile(bundles[0], target)
-        return [artifact(target, output, component['id'], 'play', version_code=code)]
+        return [artifact(target, output, component['id'], 'play', version_code=code, signed=signed)]
     staged = Path(tempfile.mkdtemp(prefix='studio-maven-'))
     subprocess.run(maven.stage_command(staged, wrapper), cwd=cwd, check=True, env=toolchains.environment())
     target = directory / 'maven.zip'
