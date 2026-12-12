@@ -25,7 +25,7 @@ class DetektTests(unittest.TestCase):
                   for rule, settings in rules.items() if isinstance(settings, dict) and settings.get('active')}
         self.assertEqual(active, {'complexity.LargeClass', 'complexity.LongMethod', 'style.UnusedImport',
                                   'style.UnusedParameter', 'style.UnusedPrivateClass', 'style.UnusedPrivateFunction',
-                                  'style.UnusedPrivateProperty', 'style.UnusedVariable'})
+                                  'style.UnusedPrivateProperty'})
         self.assertEqual(config['complexity']['LongMethod']['allowedLines'], 60)
         self.assertEqual(config['complexity']['LargeClass']['allowedLines'], 600)
         self.assertTrue(config['config']['validation'])
@@ -35,6 +35,12 @@ class DetektTests(unittest.TestCase):
         ignored = set(config['style']['UnusedPrivateFunction'].get('ignoreAnnotated', []))
         self.assertTrue({'Preview', 'PreviewLightDark', 'PreviewScreenSizes', 'PreviewFontScale',
                          'PreviewDynamicColors'} <= ignored)
+
+    def test_variables_are_left_to_the_compiler(self):
+        # Without the build classpath, detekt cannot resolve a call through a local whose type comes
+        # from a library, such as `val done by rememberUpdatedState(onDone)` followed by `done()`.
+        config = yaml.safe_load((LINT / 'detekt.yml').read_text())
+        self.assertFalse(config['style']['UnusedVariable']['active'])
 
 
 class VerificationGateTests(unittest.TestCase):

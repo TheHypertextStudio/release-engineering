@@ -1032,7 +1032,7 @@ style:
     - unused
     allowedNames: ignored|expected|serialVersionUID
   UnusedVariable:
-    active: true
+    active: false
     aliases:
     - UNUSED_VARIABLE
     - unused
