@@ -92,7 +92,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(calls, [])
         (site / 'playwright.config.mjs').write_text('export default {}\n')
         run(config, 'acceptance', component='website', runner=lambda argv, cwd: calls.append(argv) or 0)
-        self.assertEqual(calls, [['pnpm', 'exec', 'playwright', 'install', '--with-deps', 'chromium'],
+        self.assertEqual(calls, [['pnpm', 'exec', 'playwright', 'install', '--with-deps'],
                                  ['pnpm', 'exec', 'playwright', 'test', '--workers=2']])
 
     def test_repository_scripts_are_a_component_kind_with_native_test_runners(self):
