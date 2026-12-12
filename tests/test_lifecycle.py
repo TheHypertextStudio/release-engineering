@@ -203,6 +203,16 @@ class LifecycleTests(unittest.TestCase):
         workspace['turbo.json'] = '{"tasks": {"build": {}}}'
         self.assertEqual(self.turbo(workspace), ['/tools/turbo', '--skip-infer', 'run', 'build', '--concurrency=2'])
 
+    def test_a_workspace_of_only_the_root_package_is_a_single_package(self):
+        # Curfew Sync keeps pnpm-workspace.yaml for pnpm settings and lists only itself.
+        for listed in ("'.'", '"./"'):
+            with self.subTest(listed=listed):
+                sync = {'package.json': '{"scripts": {"test": "vitest run", "typecheck": "tsc"}}',
+                        'pnpm-workspace.yaml': f'packages:\n  - {listed}\nallowBuilds:\n  esbuild: true\n',
+                        'turbo.json': '{"tasks": {"typecheck": {}, "test": {}, "build": {}}}'}
+                self.assertEqual(self.turbo(sync), ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'test',
+                                                    '--single-package', '--concurrency=2'])
+
     def test_a_workspace_without_turbo_json_runs_its_package_scripts(self):
         # Curfew's landing site is a pnpm workspace with no turbo.json, and only a build script.
         landing = {'package.json': '{"scripts": {"build": "astro build", "dev": "astro dev"}}',
