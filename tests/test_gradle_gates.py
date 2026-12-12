@@ -30,6 +30,12 @@ class DetektTests(unittest.TestCase):
         self.assertEqual(config['complexity']['LargeClass']['allowedLines'], 600)
         self.assertTrue(config['config']['validation'])
 
+    def test_compose_previews_are_not_reported_as_unused(self):
+        config = yaml.safe_load((LINT / 'detekt.yml').read_text())
+        ignored = set(config['style']['UnusedPrivateFunction'].get('ignoreAnnotated', []))
+        self.assertTrue({'Preview', 'PreviewLightDark', 'PreviewScreenSizes', 'PreviewFontScale',
+                         'PreviewDynamicColors'} <= ignored)
+
 
 class VerificationGateTests(unittest.TestCase):
     def test_check_runs_every_coverage_and_api_verification_the_build_defines(self):
