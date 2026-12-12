@@ -412,6 +412,19 @@ class LifecycleTests(unittest.TestCase):
             run(config, 'build', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
             self.assertEqual([call[0] for call in calls], [['pnpm', 'run', 'build'], ['pnpm', 'run', 'build']])
 
+    def test_setup_brings_the_launcher_and_caller_workflow_up_to_the_standard(self):
+        from studio.conformance import template
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            (root / '.github/workflows').mkdir(parents=True)
+            (root / '.github/workflows/studio.yml').write_text('# an older caller\n')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: 0)
+            self.assertEqual((root / '.github/workflows/studio.yml').read_bytes(), template('studio.yml'))
+            self.assertEqual((root / 'run').read_bytes(), template('run'))
+            self.assertTrue(os.access(root / 'run', os.X_OK))
+
     def test_setup_never_runs_a_product_script(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
