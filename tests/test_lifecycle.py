@@ -200,6 +200,9 @@ class LifecycleTests(unittest.TestCase):
             kotlin = check_commands({'id': 'android', 'kind': 'gradle'}, root)
             self.assertIn('!**/node_modules/**', kotlin[0])
             self.assertIn('!**/build/**', kotlin[0])
+            # React Router writes route types into .react-router on every typecheck.
+            self.assertIn('**/.react-router/**', web[0])
+            self.assertIn('!**/.react-router/**', web[1])
 
     def test_swift_lint_without_sources_skips_swiftlint(self):
         with tempfile.TemporaryDirectory() as directory:

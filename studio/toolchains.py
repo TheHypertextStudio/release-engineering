@@ -21,7 +21,7 @@ NODE_TOOLS = ('eslint', 'prettier', 'turbo', 'wrangler', 'cf')
 # Generated, vendored and cached trees that no lint or format tool may read, at any depth.
 GENERATED = ('build', '.build', 'DerivedData', 'node_modules', '.swiftpm', 'Pods', 'Carthage', 'dist',
              '.gradle', '.turbo', '.wrangler', '.next', '.open-next', '.astro', '.svelte-kit', '.vercel', '.output',
-             'coverage', 'generated')
+             'coverage', 'generated', '.react-router')
 # Files that tools write and own, by name at any depth. Package managers rewrite their
 # lock files in their own format, so a formatter must never touch one.
 LOCKFILES = ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'npm-shrinkwrap.json',
