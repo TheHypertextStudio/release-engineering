@@ -12,6 +12,7 @@ import sys
 
 NAMES = ('pre-commit', 'commit-msg', 'pre-push', 'post-commit')
 MARKER = '# Studio hook from TheHypertextStudio/release-engineering; ./run setup rewrites it.'
+ENGINE_OUTPUT = '.studio/'
 # Text that marks a hook installed by tooling the standard replaced: product-standards'
 # .githooks and .hypertext/formatting/commit.py, and the scripts/validation hooks.
 RETIRED_TOOLING = ('.hypertext/', '.githooks', 'hypertext-formatting-hooks', 'scripts/validation/', 'scripts/hypertext.py')
@@ -65,12 +66,24 @@ def _retire_hooks(directory):
     return retired
 
 
+def _exclude_engine_output(common):
+    # The engine writes build output and journals under .studio/ in any component, and the
+    # clone's own exclude file covers every worktree without a line in each product's .gitignore.
+    exclude = common / 'info' / 'exclude'
+    text = exclude.read_text() if exclude.is_file() else ''
+    if ENGINE_OUTPUT in text.splitlines():
+        return
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text(text + ('' if not text or text.endswith('\n') else '\n') + ENGINE_OUTPUT + '\n')
+
+
 def install(root):
     """Install the standard hooks; return their names, or [] where there is nothing to install."""
     root = Path(root)
     if os.environ.get('GITHUB_ACTIONS') == 'true' or _git(root, 'rev-parse', '--is-inside-work-tree') != 'true':
         return []
     common = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    _exclude_engine_output(common)
     _retire_hooks_paths(common)
     directory = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'))
     if directory.resolve() != (common / 'hooks').resolve():

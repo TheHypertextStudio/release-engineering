@@ -48,6 +48,16 @@ class InstallTests(Checkout):
             self.assertIn(f'exec ./run hook {name} "$@"', text)
             self.assertNotIn('python', text)
 
+    def test_install_keeps_the_engines_output_out_of_git_status(self):
+        (self.root / 'web/.studio/worker').mkdir(parents=True)
+        (self.root / 'web/.studio/worker/index.js').write_text('export default {}\n')
+        with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
+            hooks.install(self.root)
+            hooks.install(self.root)
+        self.assertEqual(git(self.root, 'status', '--porcelain', '--untracked-files=all').stdout, '')
+        exclude = Path(git(self.root, 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.strip()) / 'info/exclude'
+        self.assertEqual(exclude.read_text().count('.studio/'), 1)
+
     def test_install_is_idempotent_and_retires_a_hook_it_replaces(self):
         with patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
             hooks.install(self.root)
