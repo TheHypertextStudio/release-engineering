@@ -1,0 +1,54 @@
+name: Set up the Studio's pinned Python
+description: >-
+  Puts the toolchains.json Python first on PATH. Hosted and Linux runners use actions/setup-python.
+  Self-hosted macOS guests run jobs as a user without sudo, and setup-python's macOS build installs
+  a .pkg with sudo, so there the pinned python-build-standalone tarball is unpacked instead.
+inputs:
+  python-version:
+    description: The Python version toolchains.json pins.
+    required: true
+  engine:
+    description: Path of the release-engineering checkout that holds studio/toolchains.json.
+    required: false
+    default: engine
+runs:
+  using: composite
+  steps:
+    - if: runner.environment != 'self-hosted' || runner.os != 'macOS'
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: ${{ inputs.python-version }}
+    - if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+      shell: bash
+      env:
+        PIN_VERSION: ${{ inputs.python-version }}
+        TOOLCHAINS: ${{ inputs.engine }}/studio/toolchains.json
+      run: |
+        set -euo pipefail
+        asset="$(jq -r '.python_standalone.platforms["darwin-arm64"].asset' "$TOOLCHAINS")"
+        digest="$(jq -r '.python_standalone.platforms["darwin-arm64"].sha256' "$TOOLCHAINS")"
+        release="$(jq -r '.python_standalone.release' "$TOOLCHAINS")"
+        pinned="$(jq -r '.python_standalone.version' "$TOOLCHAINS")"
+        if [[ "$pinned" != "$PIN_VERSION" ]]; then
+          echo "::error::python_standalone pins $pinned but the workflow asks for $PIN_VERSION" >&2
+          exit 1
+        fi
+        root="${RUNNER_TOOL_CACHE:-}"
+        # Guest images may point the tool cache at /Users/runner, which this account cannot write.
+        if [[ -z "$root" || "$root" == /Users/runner/* ]] || ! mkdir -p "$root" 2>/dev/null; then
+          root="$HOME/.cache/hypertext-studio"
+        fi
+        home="$root/python-standalone/$PIN_VERSION"
+        if [[ ! -x "$home/python/bin/python3" ]]; then
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 -o "$tmp/python.tar.gz" \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/$release/${asset//+/%2B}"
+          echo "$digest  $tmp/python.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$home"
+          tar -xzf "$tmp/python.tar.gz" -C "$home"
+          rm -rf "$tmp"
+        fi
+        "$home/python/bin/python3" -c "import platform, sys; sys.exit(platform.python_version() != '$PIN_VERSION')"
+        ln -sf python3 "$home/python/bin/python"
+        echo "$home/python/bin" >> "$GITHUB_PATH"
+        echo "pythonLocation=$home/python" >> "$GITHUB_ENV"

@@ -165,5 +165,15 @@
   "services": {
     "postgres": "postgres:17-alpine",
     "redis": "redis:8-alpine"
+  },
+  "python_standalone": {
+    "version": "3.14.11",
+    "release": "20261211",
+    "platforms": {
+      "darwin-arm64": {
+        "asset": "cpython-3.14.11+20261211-aarch64-apple-darwin-install_only.tar.gz",
+        "sha256": "a1dc7f402ad6c4939b080bf2d63ba9cd2b1a47d33d21402cec1f97c58a5d89f6"
+      }
+    }
   }
 }
