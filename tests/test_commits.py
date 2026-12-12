@@ -213,6 +213,23 @@ class PushTests(Repository):
         with self.assertRaisesRegex(ValueError, 'main'):
             commits.verify_push(self.root, 'origin', f'(delete) {self.zero} refs/heads/main {published}\n', POLICY)
 
+    def test_rebased_branch_checks_only_commits_no_remote_has(self):
+        # A pull request branch cut before main moved, then rebased onto main,
+        # must not re-check main's history, which predates today's policy.
+        git(self.root, 'switch', '--quiet', '-c', 'topic')
+        stale = self.commit('feat(ui): Show the countdown')
+        git(self.root, 'update-ref', 'refs/remotes/origin/topic', stale)
+        git(self.root, 'switch', '--quiet', 'main')
+        self.commit('docs(docs): Explain an old rule')
+        main = self.commit('feat(ui): Show the bedtime')
+        git(self.root, 'update-ref', 'refs/remotes/origin/main', main)
+        git(self.root, 'switch', '--quiet', '-c', 'rebased')
+        rebased = self.commit('feat(ui): Show the countdown', name='countdown.txt')
+        self.assertEqual(commits.verify_push(self.root, 'origin', f'refs/heads/rebased {rebased} refs/heads/topic {stale}\n', POLICY), 1)
+        bad = self.commit('wip')
+        with self.assertRaisesRegex(ValueError, bad[:12]):
+            commits.verify_push(self.root, 'origin', f'refs/heads/rebased {bad} refs/heads/topic {stale}\n', POLICY)
+
     def test_fast_forward_of_main_checks_only_new_commits(self):
         head = self.commit('feat(ui): Show the countdown')
         self.assertEqual(commits.verify_push(self.root, 'origin', f'refs/heads/main {head} refs/heads/main {self.base}\n', POLICY), 1)

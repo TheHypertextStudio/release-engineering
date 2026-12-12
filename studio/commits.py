@@ -253,7 +253,9 @@ def verify_push(root, remote, updates, policy):
                 raise ValueError(f'The published {remote_ref} is missing locally; fetch {remote} before pushing')
             if remote_ref == 'refs/heads/main' and git(root, 'merge-base', '--is-ancestor', published, local, check=False) is None:
                 raise ValueError('Rewriting main history is prohibited; main only moves forward')
-            commits = _listed(root, f'{published}..{local}')
+            # A rebased branch carries the remote's history; those commits were
+            # checked when they were published, under whatever policy held then.
+            commits = _listed(root, f'{published}..{local}', '--not', f'--remotes={remote}')
         validate_commits(root, [commit for commit in commits if commit not in inspected], policy)
         inspected.update(commits)
     return len(inspected)
