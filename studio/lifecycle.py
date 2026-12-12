@@ -86,12 +86,16 @@ def _gradle(*tasks, wrapper='./gradlew'):
     return [wrapper, *tasks, '--max-workers=2', '--no-daemon']
 
 
+def _pnpm_install(component):
+    return ['pnpm', 'install', '--no-frozen-lockfile' if component.get('_refresh_lockfile') else '--frozen-lockfile']
+
+
 def native_command(component, action, wrapper='./gradlew', root=None):
     kind = component['kind']
     build = component.get('build', {})
     if kind == 'scripts' and action in {'setup', 'build'}:
         # Repository tooling installs only what its own lockfile pins and builds nothing.
-        return ['pnpm', 'install', '--frozen-lockfile'] if action == 'setup' and component.get('_locked') else None
+        return _pnpm_install(component) if action == 'setup' and component.get('_locked') else None
     if kind == 'cloud-run' and action in {'setup', 'build'}:
         if action == 'build':
             return image_build_command(component)
@@ -107,7 +111,7 @@ def native_command(component, action, wrapper='./gradlew', root=None):
         if kind == 'macos':
             return ['xcodebuild', '-resolvePackageDependencies', *_xcode_target(component)]
         if kind in WEB:
-            return ['pnpm', 'install', '--frozen-lockfile']
+            return _pnpm_install(component)
         if kind == 'gradle':
             return _gradle('dependencies', wrapper=wrapper)
     if action == 'connected':
@@ -282,6 +286,7 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
     if not selected:
         raise ConfigError(f'Unknown component: {selected_component}')
     results = []
+    rewritten = set()
     if action == 'setup':
         from . import hooks
         from .ci_setup import sign_in_to_packages
@@ -294,6 +299,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
             manifest = config.root / item['path'] / 'package.json'
             if item['kind'] in WEB and manifest.is_file() and toolchains.write_package_manager(manifest):
                 print(f'Set packageManager in {manifest.relative_to(config.root)} to {toolchains.package_manager()}')
+                # pnpm records packageManager in the lockfile, so the write above always leaves it stale.
+                rewritten.add(item['id'])
         if any(item['kind'] == 'macos' for item in selected) and 'direct' in channels(config):
             from .tools import prepare_sparkle
             prepare_sparkle()
@@ -316,6 +323,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
                 raise ConfigError('Static copy paths must be distinct repository directories')
             shutil.copytree(source, target, dirs_exist_ok=True)
             continue
+        if item['id'] in rewritten:
+            item = {**item, '_refresh_lockfile': True}
         with inputs(item):
             results += _component_commands(config, item, action, cwd, runner)
     return results
