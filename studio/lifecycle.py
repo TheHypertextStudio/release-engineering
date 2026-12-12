@@ -200,7 +200,8 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     `generated` lists the product's declared generated paths, relative to the repository.
     """
     kind = component['kind']
-    generated = toolchains.component_generated(generated, component.get('path', '.'))
+    generated = [*toolchains.component_generated(generated, component.get('path', '.')),
+                 *toolchains.git_ignored(root if root is not None else os.getcwd())]
     skip = toolchains.skip_patterns(generated)
     if kind in toolchains.APPLE:
         # Tools resolve excludes written in a shared config against the config's own

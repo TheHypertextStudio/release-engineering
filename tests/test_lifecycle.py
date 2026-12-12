@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -148,6 +149,31 @@ class LifecycleTests(unittest.TestCase):
                                       '--single-package', '--concurrency=2'])
             # Every web product fails on a known high-severity advisory in what it ships.
             self.assertEqual(web[-1], ['pnpm', 'audit', '--prod', '--audit-level', 'high'])
+
+    def test_lint_and_format_checks_skip_every_git_ignored_path(self):
+        # cf writes .cloudflare/ inside a Worker, and a product ignores it in Git rather than in any lint config.
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+            worker = repository / 'web/worker'
+            files = {'.gitignore': 'web/worker/.cloudflare/\n*.local.js\n', 'web/worker/.gitignore': 'scratch/\n',
+                     'web/worker/package.json': '{}', 'web/worker/src/index.ts': 'export {}\n',
+                     'web/worker/.cloudflare/output/v1/bundle.js': 'var x\n', 'web/worker/scratch/a.py': 'x = 1\n',
+                     'web/worker/src/debug.local.js': 'var y\n', 'web/worker/tools/check.py': 'x = 1\n'}
+            for relative, text in files.items():
+                (repository / relative).parent.mkdir(parents=True, exist_ok=True)
+                (repository / relative).write_text(text)
+            subprocess.run(['git', 'init', '-q', str(repository)], check=True)
+            for kind in ('cloudflare-worker', 'scripts'):
+                with self.subTest(kind=kind):
+                    commands = check_commands({'id': 'license', 'kind': kind, 'path': 'web/worker'}, worker)
+                    eslint, prettier = commands[0], commands[1]
+                    ignored = {eslint[index + 1] for index, argument in enumerate(eslint) if argument == '--ignore-pattern'}
+                    self.assertTrue({'.cloudflare/**', 'scratch/**', 'src/debug.local.js'} <= ignored, ignored)
+                    self.assertTrue({'!.cloudflare/**', '!scratch/**', '!src/debug.local.js'} <= set(prettier), prettier)
+                    self.assertFalse(any('src/index.ts' in pattern or 'tools' in pattern for pattern in ignored))
+                    if kind == 'scripts':
+                        ruff = next(command for command in commands if command[0] == '/tools/ruff')
+                        self.assertEqual(ruff[-1:], ['tools/check.py'])
 
     def turbo(self, files):
         with tempfile.TemporaryDirectory() as directory:
