@@ -11,6 +11,7 @@ from studio import flatpak, toolchains
 from studio.config import ConfigError, load_config
 from studio.conformance import check
 from studio.lifecycle import check_commands, native_command, run
+from studio import toolchains
 from studio.plan import plan
 
 PRODUCT = '''schema: 1
@@ -77,10 +78,16 @@ class FlatpakConfigTests(FlatpakProduct):
 
 class FlatpakPlanTests(FlatpakProduct):
     def test_each_architecture_gets_its_own_hosted_lane(self):
-        lanes = plan(self.config())['lanes']
+        lanes = plan(self.config(), is_private=False)['lanes']
         self.assertEqual([(lane['arch'], lane['runner']) for lane in lanes],
                          [('x86_64', 'ubuntu-latest'), ('aarch64', 'ubuntu-24.04-arm')])
         self.assertTrue(all(lane['flatpak'] and not lane['node'] for lane in lanes))
+
+    def test_a_private_repository_builds_arm64_on_the_linux_pool(self):
+        # The Studio has no x86_64 pool, so only that architecture stays hosted.
+        lanes = plan(self.config(), is_private=True)['lanes']
+        self.assertEqual([(lane['arch'], lane['runner']) for lane in lanes],
+                         [('x86_64', 'ubuntu-latest'), ('aarch64', toolchains.load()['runners']['linux'])])
 
 
 @patch('studio.flatpak.tool_path', lambda name: f'/tools/{name}')

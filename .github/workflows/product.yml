@@ -16,7 +16,11 @@ jobs:
   plan:
     name: Conformance
     if: github.event.action != 'closed'
-    runs-on: ubuntu-latest
+    # A private repository pays for every hosted minute, so it runs on the Studio's Linux pool
+    # (studio/toolchains.json names the pools; this literal must match it). Only an event that
+    # says the repository is public uses free hosted minutes; a schedule says nothing, so it
+    # stays on the pool.
+    runs-on: ${{ github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","ARM64","studio-linux"]}') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -39,6 +43,11 @@ jobs:
       java_distribution: ${{ steps.toolchain.outputs.java_distribution }}
       xcode_runner: ${{ steps.toolchain.outputs.xcode_runner }}
       dotnet: ${{ steps.toolchain.outputs.dotnet }}
+      linux_runner: ${{ steps.plan.outputs.linux_runner }}
+      mac_runner: ${{ steps.plan.outputs.mac_runner }}
+      candidate_runner: ${{ steps.plan.outputs.candidate_runner }}
+      promote_runner: ${{ steps.plan.outputs.promote_runner }}
+      installer_runner: ${{ steps.plan.outputs.installer_runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -81,13 +90,17 @@ jobs:
       - name: Plan lanes from studio.yaml
         id: plan
         working-directory: product
+        env:
+          STUDIO_PRIVATE: ${{ github.event.repository.private }}
         run: python -I -m studio.plan --root .
 
   lane:
     name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
     needs: plan
     if: github.event_name == 'pull_request' || github.event_name == 'push'
-    runs-on: ${{ matrix.apple && needs.plan.outputs.xcode_runner || matrix.runner }}
+    # The plan names each lane's machine: a Studio pool for a private repository, a hosted
+    # runner for a public one, and hosted Windows or x86_64 where no pool exists.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -145,7 +158,8 @@ jobs:
         with:
           dotnet-version: ${{ needs.plan.outputs.dotnet }}
       - name: Install the Flatpak builder
-        if: matrix.flatpak
+        # The Linux pool's image already carries Flatpak, and its job account has no sudo.
+        if: matrix.flatpak && runner.environment == 'github-hosted'
         working-directory: .
         run: |
           sudo apt-get update
@@ -211,8 +225,12 @@ jobs:
   emulator:
     name: ${{ matrix.component }} on ${{ matrix.device || format('Android {0}', matrix.api_level) }} ${{ matrix.variant }}
     needs: plan
-    if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.plan.outputs.emulators != '[]'
-    # Android emulators need x86 KVM, which only GitHub-hosted Linux provides.
+    # Android emulators need x86 KVM, which only GitHub-hosted Linux provides. A private
+    # repository pays for those minutes, so it runs the devices once per change to main
+    # rather than on every pull request push; a public repository runs them on both.
+    if: >-
+      (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.repository.private == false)) &&
+      needs.plan.outputs.emulators != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -324,7 +342,7 @@ jobs:
       contains(fromJSON('["success","skipped"]'), needs.emulator.result) &&
       needs.plan.outputs.candidate == 'true' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'repository_dispatch')
-    runs-on: ${{ needs.plan.outputs.apple == 'true' && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.candidate_runner) }}
     timeout-minutes: 90
     environment: staging
     permissions:
@@ -471,7 +489,8 @@ jobs:
     name: Signed installer on a clean Mac
     needs: [plan, candidate]
     if: always() && needs.candidate.result == 'success' && needs.plan.outputs.direct == 'true'
-    runs-on: ${{ needs.plan.outputs.xcode_runner }}
+    # It copies the app into /Applications, which a pool's job account cannot write.
+    runs-on: ${{ fromJSON(needs.plan.outputs.installer_runner) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -510,7 +529,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.event.inputs.promote != '' &&
       contains(fromJSON('["promote","withdraw","reconcile-one"]'), github.event.inputs.action)
-    runs-on: ${{ needs.plan.outputs.apple == 'true' && needs.plan.outputs.xcode_runner || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.promote_runner) }}
     timeout-minutes: 60
     environment: production
     concurrency:
@@ -614,7 +633,7 @@ jobs:
     if: >-
       needs.plan.outputs.health == 'true' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'health'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
     timeout-minutes: 10
     # A probe behind Cloudflare Access needs the production service token, and Play
     # vitals use the staging identity that already uploads to Play's internal track.
@@ -669,7 +688,7 @@ jobs:
     name: App Store reconciliation
     needs: plan
     if: github.event_name == 'schedule' && needs.plan.outputs.app_store == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -703,7 +722,7 @@ jobs:
     name: Credential prerequisites
     needs: plan
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'diagnose'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
     timeout-minutes: 5
     environment: staging
     permissions:
@@ -761,7 +780,10 @@ jobs:
     name: studio
     needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, diagnose]
     if: always() && github.event.action != 'closed'
-    runs-on: ubuntu-latest
+    # The plan's machine when it ran; otherwise the same choice the plan job made.
+    runs-on: >-
+      ${{ needs.plan.outputs.linux_runner && fromJSON(needs.plan.outputs.linux_runner) ||
+      (github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","ARM64","studio-linux"]}')) }}
     timeout-minutes: 5
     permissions: {}
     steps:

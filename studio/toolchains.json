@@ -3,6 +3,10 @@
   "xcode": "27.2",
   "xcode_build": "27B52",
   "xcode_runner": "xcode-27",
+  "runners": {
+    "linux": {"group": "studio-linux", "labels": ["self-hosted", "Linux", "ARM64", "studio-linux"]},
+    "macos": {"group": "studio-macos", "labels": ["self-hosted", "macOS", "ARM64", "studio-macos"]}
+  },
   "ios_simulator": "iPhone 17",
   "swiftformat": {
     "version": "0.64.8",

@@ -56,6 +56,23 @@ flowchart LR
 
 Runner selection, concurrency, cancellation of superseded and closed-pull-request runs, caching, timeouts and retries live once in `product.yml`. No product configures any of them.
 
+### Runners
+
+GitHub charges for every hosted minute a private repository uses and charges nothing for a public one. So a private product runs on the Studio's self-hosted pools, and a public product runs on hosted runners. The conformance job reads `repository.private` from the event and the plan names every later job's machine from it. Only an event that says the repository is public counts as public. A schedule carries no repository, so it runs on the pool.
+
+`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Google ships no Linux ARM64 `aapt2`, so Android lanes and candidates of a private product take the macOS pool.
+
+Some jobs stay hosted for every product, because no pool can run them:
+
+| Job | Why it stays hosted |
+| --- | --- |
+| Android emulators | They need x86 KVM. A private product runs them once per push to `main`, before the candidate, and skips them on pull requests. A public product runs them on both. |
+| Signed installer and Homebrew tap acceptance | They write `/Applications`, which a pool's job account cannot do. |
+| .NET lanes and `x86_64` Flatpak lanes | The Studio has no Windows or x86_64 pool. |
+| CodeQL | It runs only for public products. |
+
+The pools run each job in a fresh VM as an account without `sudo`, so a lane step that installs packages runs only when `runner.environment` is `github-hosted`. The pool image carries what those steps would install.
+
 ## Toolchains
 
 `studio/toolchains.json` is the only toolchain pin for every product. `./run setup` installs exactly these versions, and `./run doctor` fails on any other.
@@ -119,7 +136,7 @@ A UI test plan whose screen capture format is video records each test. `./run ac
 
 The signed installer job uses only the candidate's reviewed bytes. It checks the DMG digest against the candidate manifest and copies the app into `/Applications` with `ditto`. It then runs `codesign --verify --deep --strict`, `spctl --assess` and `stapler validate`. It requires `CFBundleIdentifier` to equal `bundle_id`, and `SUFeedURL` and `SUPublicEDKey` to equal the declared Sparkle feed and key. Last, it launches the app by bundle identifier and fails if the app exits within five seconds.
 
-A `gradle` component declares its device suites under `emulator`. `api_levels` lists emulator API levels, which the emulator job boots with the `google_apis` x86_64 image on the AVD hardware profile named by `profile`, `pixel_2` unless the component names another, such as `pixel_6`. Without a profile the emulator boots a small generic screen, and layout tests fail on it. `managed_devices` lists Gradle Managed Device or device-group names from the product's build, such as `phoneApi34` or `acceptanceGroup`, and Gradle boots those itself with software rendering. `variants` lists the variants every suite runs, such as `plainDebug` and `gmsDebug`. Each API level and each managed device becomes one hosted KVM job per variant. An API level without variants runs `connectedCheck`, and a managed device without variants runs the `debug` variant. Every job keeps its test results and captures for two days, even when the tests fail. A product selects tests inside a suite with its own managed device groups and test filters, never with CI arguments.
+A `gradle` component declares its device suites under `emulator`. `api_levels` lists emulator API levels, which the emulator job boots with the `google_apis` x86_64 image on the AVD hardware profile named by `profile`, `pixel_2` unless the component names another, such as `pixel_6`. Without a profile the emulator boots a small generic screen, and layout tests fail on it. `managed_devices` lists Gradle Managed Device or device-group names from the product's build, such as `phoneApi34` or `acceptanceGroup`, and Gradle boots those itself with software rendering. `variants` lists the variants every suite runs, such as `plainDebug` and `gmsDebug`. Each API level and each managed device becomes one hosted KVM job per variant. A private product runs these jobs only on a push to `main`, as described under [Runners](#runners). An API level without variants runs `connectedCheck`, and a managed device without variants runs the `debug` variant. Every job keeps its test results and captures for two days, even when the tests fail. A product selects tests inside a suite with its own managed device groups and test filters, never with CI arguments.
 
 `./run dev` also depends only on the kind. A web component runs its `dev` script. A `gradle` component with an `application_id` installs its first declared device variant, or `debug`, on the connected device or emulator, and any other `gradle` component runs Gradle's `run` task, such as a server built with the `application` plugin. `./run setup` has already started the component's declared test services.
 
@@ -151,7 +168,7 @@ A Linux desktop app is a `flatpak` component. It declares one fact beyond the co
 
 `./run setup` installs the runtime, the SDK and the SDK extensions the manifest names from Flathub, and it installs the pinned Rust with rustfmt and Clippy through a digest-checked `rustup-init`. The checks run that Rust inside the SDK build directory that `flatpak-builder --build-only` prepares, so they see the same system libraries the app ships against. The bundle itself compiles with the manifest's own SDK extension, which the pinned Freedesktop branch fixes. Build state lives in `~/.cache/hypertext-studio/flatpak`, outside the checkout, because a manifest's directory source copies the whole component into the build.
 
-`product.yml` runs every `flatpak` component twice: on `ubuntu-latest` for `x86_64` and on `ubuntu-24.04-arm` for `aarch64`. Each lane builds natively, so no lane emulates the other architecture. The plan names each Linux lane's hosted runner, and `product.yml` only reads it. Apple lanes run on the pinned `xcode_runner` image.
+`product.yml` runs every `flatpak` component twice: on `ubuntu-latest` for `x86_64` and on `ubuntu-24.04-arm`, or the Linux pool for a private product, for `aarch64`. Each lane builds natively, so no lane emulates the other architecture. The plan names each lane's machine, and `product.yml` only reads it.
 
 ## Supply chain
 
@@ -276,7 +293,7 @@ Change it here, in one pull request, with tests. After this repository's own CI 
 
 ## Open questions
 
-- Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. The Android lane runs them there for every product.
+- Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. A private product therefore runs them only on a push to `main`, so a device-only failure surfaces after merge rather than on the pull request.
 - The health lane reads Play vitals but not App Store or other crash reports.
 - SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.
 - `docs/rollout.md` records each product's migration as it happens.

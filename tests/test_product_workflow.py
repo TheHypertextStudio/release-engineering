@@ -1,5 +1,6 @@
 """The shared product pipeline and its canonical caller."""
 from pathlib import Path
+import json
 import re
 import unittest
 import yaml
@@ -64,7 +65,7 @@ class ProductPipelineTests(unittest.TestCase):
 
     def test_conformance_job_checks_formatting_and_commits_of_the_change(self):
         plan = self.jobs['plan']
-        self.assertEqual(plan['runs-on'], 'ubuntu-latest')
+        self.assertIn("github.event.repository.private == false && 'ubuntu-latest'", plan['runs-on'])
         self.assertIn('timeout-minutes', plan)
         product = next(step for step in plan['steps'] if step.get('with', {}).get('path') == 'product')
         # The commit range needs the base commit, which a shallow checkout lacks.
@@ -78,16 +79,38 @@ class ProductPipelineTests(unittest.TestCase):
         runs = [step.get('run', '') for step in plan['steps']]
         self.assertLess(runs.index(formatting['run']), next(i for i, run in enumerate(runs) if 'studio.plan' in run))
 
-    def test_every_job_has_a_timeout_and_hosted_runner(self):
+    def test_every_job_has_a_timeout_and_a_planned_runner(self):
         for name, job in self.jobs.items():
             self.assertIn('timeout-minutes', job, name)
-        self.assertNotIn('self-hosted', self.text)
         for label in re.findall(r"'((?:ubuntu|macos|xcode)[\w.-]*)'", self.text):
             self.assertEqual(label, 'ubuntu-latest')
-        # The Apple image is part of the toolchain pin, so only toolchains.json names it.
-        for name in ('lane', 'candidate', 'promote', 'installer'):
-            self.assertIn('needs.plan.outputs.xcode_runner', self.jobs[name]['runs-on'], name)
-        self.assertEqual(self.jobs['plan']['outputs']['xcode_runner'], '${{ steps.toolchain.outputs.xcode_runner }}')
+        # The plan names every machine from studio/toolchains.json, so the workflow names no image.
+        planned = {'lane': '${{ matrix.runner }}',
+                   'candidate': '${{ fromJSON(needs.plan.outputs.candidate_runner) }}',
+                   'promote': '${{ fromJSON(needs.plan.outputs.promote_runner) }}',
+                   'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
+                   'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
+                   'reconcile': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
+                   'diagnose': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
+        for name, runs_on in planned.items():
+            self.assertEqual(self.jobs[name]['runs-on'], runs_on, name)
+        for name in ('linux_runner', 'mac_runner', 'candidate_runner', 'promote_runner', 'installer_runner'):
+            self.assertEqual(self.jobs['plan']['outputs'][name], '${{ steps.plan.outputs.%s }}' % name)
+
+    def test_the_jobs_before_a_plan_use_the_pinned_linux_pool(self):
+        # The plan job and the summary run before or without a plan, so they carry the pool
+        # literal; it must stay equal to the pin the plan reads.
+        from studio import toolchains
+        pool = json.dumps(toolchains.load()['runners']['linux'], separators=(',', ':'))
+        for name in ('plan', 'studio'):
+            self.assertIn("fromJSON('%s')" % pool, self.jobs[name]['runs-on'], name)
+        plan = next(step for step in self.jobs['plan']['steps'] if 'studio.plan' in step.get('run', ''))
+        self.assertEqual(plan['env']['STUDIO_PRIVATE'], '${{ github.event.repository.private }}')
+
+    def test_only_hosted_only_jobs_name_a_hosted_runner(self):
+        # Emulators need x86 KVM and CodeQL runs only for public repositories.
+        hosted = {name for name, job in self.jobs.items() if job['runs-on'] == 'ubuntu-latest'}
+        self.assertEqual(hosted, {'emulator', 'codeql'})
 
     def test_third_party_actions_are_pinned_by_commit(self):
         for action in re.findall(r'uses:\s*([^\s#]+)', self.text):
@@ -116,7 +139,7 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertIn('fromJSON(needs.plan.outputs.lanes)', str(lane['strategy']['matrix']))
         # Apple lanes run on the pinned Xcode image. The plan names every other lane's hosted
         # runner, so a kind that needs another architecture never edits this workflow.
-        self.assertEqual(lane['runs-on'], '${{ matrix.apple && needs.plan.outputs.xcode_runner || matrix.runner }}')
+        self.assertEqual(lane['runs-on'], '${{ matrix.runner }}')
         from studio import plan
         self.assertEqual({plan.LINUX, plan.WINDOWS, *plan.FLATPAK_ARCHITECTURES.values()},
                          {'ubuntu-latest', 'ubuntu-24.04-arm', 'windows-latest'})
@@ -135,13 +158,17 @@ class ProductPipelineTests(unittest.TestCase):
         for command in ('./run setup', './run check', './run build'):
             self.assertIn(command, runs)
         tooling = next(step for step in steps if 'flatpak-builder' in step.get('run', ''))
-        self.assertEqual(tooling['if'], 'matrix.flatpak')
+        # The pool's image carries Flatpak and its job account has no sudo.
+        self.assertEqual(tooling['if'], "matrix.flatpak && runner.environment == 'github-hosted'")
         cache = next(step for step in steps if 'actions/cache@' in step.get('uses', ''))
         self.assertIn('runner.arch', cache['with']['key'])
 
     def test_android_emulators_run_on_hosted_kvm(self):
         emulator = self.jobs['emulator']
         self.assertEqual(emulator['runs-on'], 'ubuntu-latest')
+        # A private repository pays for these minutes, so its pull requests skip them.
+        self.assertIn("github.event_name == 'push'", emulator['if'])
+        self.assertIn("github.event_name == 'pull_request' && github.event.repository.private == false", emulator['if'])
         self.assertIn('fromJSON(needs.plan.outputs.emulators)', str(emulator['strategy']['matrix']))
         self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
         runner = next(step for step in emulator['steps'] if 'android-emulator-runner@' in step.get('uses', ''))
@@ -298,7 +325,7 @@ class AcceptanceLaneTests(unittest.TestCase):
 
     def test_signed_installer_acceptance_runs_on_a_fresh_hosted_mac_after_the_candidate(self):
         job = self.jobs['installer']
-        self.assertEqual(job['runs-on'], '${{ needs.plan.outputs.xcode_runner }}')
+        self.assertEqual(job['runs-on'], '${{ fromJSON(needs.plan.outputs.installer_runner) }}')
         self.assertIn('candidate', needs(job))
         self.assertIn('timeout-minutes', job)
         self.assertIn("needs.plan.outputs.direct == 'true'", job['if'])
