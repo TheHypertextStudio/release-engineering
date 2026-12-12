@@ -359,6 +359,10 @@ def formatter(name, check=False):
     if name == 'ruff':
         return [str(_install_binary('ruff')), 'format', '--config', lint_config('ruff.toml'), '--quiet', '--']
     if name == 'ktlint':
+        # ktlint is a shell header on a jar: it runs whatever `java` is first on PATH. A runner
+        # guest may have none, or one whose `java -version` the header cannot parse, so the
+        # pinned JDK is installed here and environment() puts it ahead of anything else.
+        _ensure_pinned_java()
         # Paths arrive on stdin, so one JVM formats any number of files.
         return [str(_install_binary('ktlint')), '--format', '--relative', '--editorconfig',
                 lint_config('ktlint.editorconfig'), '--patterns-from-stdin=']
@@ -399,6 +403,13 @@ def _install_java():
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         archive.extractall(directory, filter='data')
     return _install_java()
+
+
+def _ensure_pinned_java():
+    """Install the pinned JDK into the cache unless `java` on PATH already is that version."""
+    pin = load()['java']['version'].split('+')[0]
+    if not _matches(_probe(['java', '-version']), pin):
+        _install_java()
 
 
 def rust_home():
