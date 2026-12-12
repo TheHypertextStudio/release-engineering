@@ -1,0 +1,144 @@
+"""./run land puts a branch on main through its one pull request, by rebase."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from studio import land
+
+
+def git(root, *args):
+    result = subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return result.stdout.strip()
+
+
+class FakeGitHub:
+    """Stands in for gh; records every call and answers from `state`."""
+
+    def __init__(self, open_pull=None, required_checks=False):
+        self.calls = []
+        self.open_pull = open_pull
+        self.required_checks = required_checks
+
+    def __call__(self, *arguments):
+        self.calls.append(arguments)
+        if arguments[:2] == ('pr', 'list'):
+            return str(self.open_pull) if self.open_pull else ''
+        if arguments[:2] == ('pr', 'create'):
+            self.open_pull = 9
+            return 'https://github.com/owner/product/pull/9'
+        if arguments[0] == 'api':
+            return 'true' if self.required_checks else 'false'
+        return ''
+
+    def verbs(self):
+        return [' '.join(call[:2]) for call in self.calls]
+
+
+class Checkout(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name).resolve()
+        self.remote = base / 'remote.git'
+        git(base, 'init', '--quiet', '--bare', '--initial-branch=main', str(self.remote))
+        self.root = base / 'product'
+        git(base, 'clone', '--quiet', str(self.remote), str(self.root))
+        for key, value in (('user.name', 'Dev'), ('user.email', 'dev@hypertext.studio'), ('commit.gpgsign', 'false')):
+            git(self.root, 'config', key, value)
+        self.commit('a.txt', 'chore(dx): Start the product')
+        git(self.root, 'push', '--quiet', 'origin', 'main')
+        git(self.root, 'checkout', '--quiet', '-b', 'feature')
+
+    def commit(self, name, subject):
+        (self.root / name).write_text(subject)
+        git(self.root, 'add', name)
+        git(self.root, 'commit', '--quiet', '-m', subject)
+
+    def advance_main(self, name):
+        git(self.root, 'checkout', '--quiet', 'main')
+        self.commit(name, f'chore(dx): Move main with {name}')
+        git(self.root, 'push', '--quiet', 'origin', 'main')
+        git(self.root, 'checkout', '--quiet', 'feature')
+
+    def land(self, github, policy=lambda root, base, head: None):
+        return land.land(self.root, github=github, check_commits=policy)
+
+
+class LandTests(Checkout):
+    def test_rebases_onto_the_moved_main_and_pushes_only_the_branch(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        self.advance_main('c.txt')
+        github = FakeGitHub()
+        self.land(github)
+        self.assertEqual(git(self.root, 'rev-list', '--merges', 'origin/main..HEAD'), '')
+        self.assertEqual(git(self.root, 'merge-base', 'HEAD', 'origin/main'), git(self.root, 'rev-parse', 'origin/main'))
+        self.assertEqual(git(self.remote, 'rev-parse', 'feature'), git(self.root, 'rev-parse', 'HEAD'))
+        self.assertNotEqual(git(self.remote, 'rev-parse', 'main'), git(self.root, 'rev-parse', 'HEAD'))
+
+    def test_reuses_the_open_pull_request_instead_of_creating_one(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        github = FakeGitHub(open_pull=7)
+        self.land(github)
+        self.assertNotIn('pr create', github.verbs())
+        self.assertIn(('pr', 'merge', '7', '--rebase'), github.calls)
+
+    def test_creates_the_pull_request_once_when_none_is_open(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        github = FakeGitHub()
+        self.land(github)
+        self.assertEqual(github.verbs().count('pr create'), 1)
+
+    def test_merges_with_auto_only_where_main_requires_checks(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        guarded = FakeGitHub(open_pull=7, required_checks=True)
+        self.land(guarded)
+        self.assertIn(('pr', 'merge', '7', '--rebase', '--auto'), guarded.calls)
+        self.assertNotIn('pr checks', guarded.verbs())
+
+    def test_waits_for_checks_before_merging_where_main_requires_none(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        open_ruleset = FakeGitHub(open_pull=7)
+        self.land(open_ruleset)
+        verbs = open_ruleset.verbs()
+        self.assertLess(verbs.index('pr checks'), verbs.index('pr merge'))
+        self.assertNotIn('--auto', open_ruleset.calls[-1])
+
+    def test_refuses_to_land_main(self):
+        git(self.root, 'checkout', '--quiet', 'main')
+        with self.assertRaisesRegex(ValueError, 'main'):
+            self.land(FakeGitHub())
+
+    def test_refuses_a_dirty_tree(self):
+        (self.root / 'a.txt').write_text('edited')
+        with self.assertRaisesRegex(ValueError, 'uncommitted'):
+            self.land(FakeGitHub())
+
+    def test_stops_on_a_rebase_conflict_and_leaves_no_rebase_running(self):
+        self.commit('a.txt', 'feat(ui): Rewrite a')
+        git(self.root, 'checkout', '--quiet', 'main')
+        self.commit('a.txt', 'chore(dx): Rewrite a on main')
+        git(self.root, 'push', '--quiet', 'origin', 'main')
+        git(self.root, 'checkout', '--quiet', 'feature')
+        github = FakeGitHub()
+        with self.assertRaisesRegex(ValueError, 'conflict'):
+            self.land(github)
+        self.assertFalse((Path(git(self.root, 'rev-parse', '--git-path', 'rebase-merge'))).exists())
+        self.assertEqual(github.calls, [])
+
+    def test_a_commit_policy_failure_stops_before_any_push(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+
+        def reject(root, base, head):
+            raise ValueError('bad message')
+
+        with self.assertRaisesRegex(ValueError, 'bad message'):
+            self.land(FakeGitHub(), policy=reject)
+        self.assertEqual(subprocess.run(['git', '-C', str(self.remote), 'rev-parse', '--verify', 'feature'],
+                                        capture_output=True).returncode, 128)
+
+
+if __name__ == '__main__':
+    unittest.main()

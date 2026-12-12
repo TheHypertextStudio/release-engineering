@@ -26,6 +26,7 @@ def parser():
     # These pass their own arguments through; each module documents its usage.
     commands.add_parser('format', help='Format files with the standard formatters', add_help=False)
     commands.add_parser('commits', help='Check a range of commits against the commit policy', add_help=False)
+    commands.add_parser('land', help='Rebase the current branch onto main and merge its pull request', add_help=False)
     commands.add_parser('hook', help='Run one standard Git hook (installed by setup)', add_help=False)
     install = commands.add_parser('installer', help='Install the candidate DMG on this Mac and verify it')
     install.add_argument('--candidate', type=Path, required=True)
@@ -41,7 +42,7 @@ def parser():
     return result
 
 
-PASSTHROUGH = {'format', 'commits', 'hook'}
+PASSTHROUGH = {'format', 'commits', 'hook', 'land'}
 
 
 def main(argv=None):
@@ -60,6 +61,9 @@ def main(argv=None):
                 raise ValueError('Name the hook to run')
             return hook(root, extra[0], extra[1:], lambda: load_config(path))
         config = load_config(path)
+        if arguments.command == 'land':
+            from .land import main as land_main
+            return land_main(config, extra)
         if arguments.command == 'commits':
             from .commits import main as commits_main
             return commits_main(config, extra)
