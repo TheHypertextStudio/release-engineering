@@ -1015,6 +1015,17 @@ style:
     aliases:
     - unused
     allowedNames: ''
+    ignoreAnnotated:
+    - Preview
+    - PreviewLightDark
+    - PreviewScreenSizes
+    - PreviewFontScale
+    - PreviewDynamicColors
+    - WearPreviewDevices
+    - WearPreviewFontScales
+    - WearPreviewLargeRound
+    - WearPreviewSmallRound
+    - WearPreviewSquare
   UnusedPrivateProperty:
     active: true
     aliases:
