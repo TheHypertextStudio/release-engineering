@@ -297,6 +297,21 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual((root / 'packages/tokens/package.json').read_text(),
                              '{\n  "name": "tokens",\n  "packageManager": "' + expected + '"\n}\n')
 
+    def test_setup_refreshes_the_lockfile_only_where_it_wrote_the_package_manager(self):
+        from studio import toolchains
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            (root / 'package.json').write_text('{\n  "name": "web",\n  "packageManager": "pnpm@9.0.0"\n}\n')
+            (root / 'packages/tokens/package.json').write_text(
+                '{\n  "name": "tokens",\n  "packageManager": "' + toolchains.package_manager() + '"\n}\n')
+            calls = []
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+                run(config, 'setup', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
+            installs = {cwd: argv for argv, cwd in calls if argv[:2] == ['pnpm', 'install']}
+            self.assertEqual(installs[root.resolve()], ['pnpm', 'install', '--no-frozen-lockfile'])
+            self.assertEqual(installs[(root / 'packages/tokens').resolve()], ['pnpm', 'install', '--frozen-lockfile'])
+
     def test_setup_signs_pnpm_in_to_github_packages_when_a_token_is_present(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
