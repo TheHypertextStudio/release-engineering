@@ -135,8 +135,10 @@ def build_steps(root, component, environment):
     if flavor(config) == 'cf':
         steps.append(([tool_path('cf'), 'build', '--mode', environment], config.parent))
     else:
+        # Only a component the engine deploys must declare the staging and production environments.
+        selected = ['--env', environment] if component.get('distribution') else []
         steps.append(([tool_path('wrangler'), 'deploy', '--dry-run', '--config', config.name,
-                       '--outdir', (WRANGLER_OUTPUT / environment).as_posix(), '--env', environment], config.parent))
+                       '--outdir', (WRANGLER_OUTPUT / environment).as_posix(), *selected], config.parent))
     return steps
 
 

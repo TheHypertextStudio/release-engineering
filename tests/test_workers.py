@@ -128,6 +128,16 @@ class WorkerTests(unittest.TestCase):
         workers.stage_assets(self.root, self.license, 'production')
         self.assertFalse((workers.output_directory(self.root, self.license, 'production') / 'assets').exists())
 
+    def test_a_worker_that_ships_nowhere_bundles_its_configuration_as_written(self):
+        # Without a distribution no engine deploy reads a staging or production environment,
+        # so the lane only proves the Worker bundles.
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/wrangler.jsonc').write_text('{"name": "portal"}')
+        portal = {key: value for key, value in self.license.items() if key != 'distribution'}
+        (command, _), = workers.build_steps(self.root, portal, 'staging')
+        self.assertEqual(command, ['/tools/wrangler', 'deploy', '--dry-run', '--config', 'wrangler.jsonc',
+                                   '--outdir', '.studio/worker/staging'])
+
     def test_the_lane_build_needs_no_product_build_script(self):
         calls = []
         run(self.config, 'build', component='license', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
