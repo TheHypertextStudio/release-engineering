@@ -33,7 +33,7 @@ TOP_LEVEL = {'schema', 'product', 'repository', 'owner_repository', 'components'
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
-COMPONENT = {'id', 'kind', 'path', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
+COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url', 'services',
              # Apple facts
              'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_store_id', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
@@ -158,6 +158,9 @@ def _component(root, component):
     if not isinstance(identifier, str) or not re.fullmatch(r'[\w.-]+', identifier):
         raise ConfigError('Component identifiers must be unique')
     _relative_path(root, component.get('path'), 'Component path')
+    # Every other kind already fixes its runner; only tooling scripts can need Apple tools.
+    if 'platform' in component and (kind != 'scripts' or component['platform'] not in {'linux', 'macos'}):
+        raise ConfigError(f'{identifier}.platform applies only to scripts and must be linux or macos')
     distribution = component.get('distribution')
     if distribution is None:
         if kind in REQUIRED_DISTRIBUTION:

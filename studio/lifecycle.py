@@ -239,7 +239,9 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
     results = []
     if action == 'setup':
         from . import hooks
+        from .ci_setup import sign_in_to_packages
         hooks.install(config.root)
+        sign_in_to_packages()
         toolchains.ensure({item['kind'] for item in selected})
         for item in selected:
             manifest = config.root / item['path'] / 'package.json'

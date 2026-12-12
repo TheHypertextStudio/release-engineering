@@ -27,6 +27,20 @@ def _verify_candidate(root, config, candidate_directory):
     return candidate
 
 
+def sign_in_to_packages():
+    # pnpm reads only its user config for registry tokens, so every job that installs
+    # packages needs this file, not just the token in its environment.
+    if not os.environ.get('NODE_AUTH_TOKEN'):
+        return
+    path = Path(os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-npmrc'
+    path.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
+    path.chmod(0o600)
+    os.environ['NPM_CONFIG_USERCONFIG'] = str(path)
+    if os.environ.get('GITHUB_ENV'):
+        with open(os.environ['GITHUB_ENV'], 'a') as target:
+            target.write(f'NPM_CONFIG_USERCONFIG={path}\n')
+
+
 def setup(root, *, candidate_directory=None, validate_only=False):
     config = load_config(root / 'studio.yaml')
     if candidate_directory:
@@ -36,14 +50,7 @@ def setup(root, *, candidate_directory=None, validate_only=False):
             target.writelines(f'{key}={value}\n' for key, value in toolchains.github_outputs().items())
     if validate_only:
         return config
-    if os.environ.get('NODE_AUTH_TOKEN'):
-        path = Path(os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-npmrc'
-        path.write_text('//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n')
-        path.chmod(0o600)
-        os.environ['NPM_CONFIG_USERCONFIG'] = str(path)
-        if os.environ.get('GITHUB_ENV'):
-            with open(os.environ['GITHUB_ENV'], 'a') as target:
-                target.write(f'NPM_CONFIG_USERCONFIG={path}\n')
+    sign_in_to_packages()
     toolchains.ensure({component['kind'] for component in config.components})
     return config
 

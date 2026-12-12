@@ -13,7 +13,7 @@ DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-ru
 def plan(config):
     components = config.components
     lanes = [{'component': item['id'], 'kind': item['kind'],
-              'apple': item['kind'] in toolchains.APPLE,
+              'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
               'java': item['kind'] == 'gradle',
               'node': item['kind'] in toolchains.WEB,
               'services': bool(item.get('services'))} for item in components]
