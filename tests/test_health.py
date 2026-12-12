@@ -97,6 +97,39 @@ class HealthTests(unittest.TestCase):
         check(held, probe=lambda url: (True, 'HTTP 200'), issues=Issues(), vitals=lambda c: judged.append(c['id']) or (True, ''))
         self.assertEqual(judged, [])
 
+    def test_access_protected_components_send_the_service_token_and_others_do_not(self):
+        text = PRODUCT.replace('    health_url: https://cloud.logdate.app/health\n',
+                               '    health_url: https://cloud.logdate.app/health\n    health_access: cloudflare-access\n')
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'studio.yaml'
+        path.write_text(text)
+        calls = []
+        def probe(url, access=None):
+            calls.append((url, access))
+            return True, 'HTTP 200'
+        with patch.dict(os.environ, {'CLOUDFLARE_ACCESS_CLIENT_ID': 'client.access', 'CLOUDFLARE_ACCESS_CLIENT_SECRET': 'fixture'}):
+            check(load_config(path), probe=probe, issues=Issues(), vitals=HEALTHY)
+        self.assertEqual(calls, [('https://cloud.logdate.app/health', ('client.access', 'fixture'))])
+        calls.clear()
+        check(self.config, probe=probe, issues=Issues(), vitals=HEALTHY)
+        self.assertEqual(calls, [('https://cloud.logdate.app/health', None)])
+
+    def test_access_protected_component_without_a_token_fails_without_a_request(self):
+        text = PRODUCT.replace('    health_url: https://cloud.logdate.app/health\n',
+                               '    health_url: https://cloud.logdate.app/health\n    health_access: cloudflare-access\n')
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'studio.yaml'
+        path.write_text(text)
+        issues = Issues()
+        environment = {key: value for key, value in os.environ.items() if not key.startswith('CLOUDFLARE_ACCESS_')}
+        with patch.dict(os.environ, environment, clear=True):
+            result = check(load_config(path), probe=lambda *arguments, **keywords: self.fail('probed without a token'), issues=issues,
+                           vitals=HEALTHY)
+        self.assertEqual(result['failing'], ['server'])
+        self.assertIn('CLOUDFLARE_ACCESS_CLIENT_ID', issues.created[0][1])
+
     def _write(self, text):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -135,39 +168,6 @@ class PlayVitalsTests(unittest.TestCase):
         healthy, detail = play_vitals(self.COMPONENT, client=Broken())
         self.assertFalse(healthy)
         self.assertIn('no credentials', detail)
-
-
-    def test_access_protected_components_send_the_service_token_and_others_do_not(self):
-        text = PRODUCT.replace('    health_url: https://cloud.logdate.app/health\n',
-                               '    health_url: https://cloud.logdate.app/health\n    health_access: cloudflare-access\n')
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / 'studio.yaml'
-        path.write_text(text)
-        calls = []
-        def probe(url, access=None):
-            calls.append((url, access))
-            return True, 'HTTP 200'
-        with patch.dict(os.environ, {'CLOUDFLARE_ACCESS_CLIENT_ID': 'client.access', 'CLOUDFLARE_ACCESS_CLIENT_SECRET': 'fixture'}):
-            check(load_config(path), probe=probe, issues=Issues())
-        self.assertEqual(calls, [('https://cloud.logdate.app/health', ('client.access', 'fixture'))])
-        calls.clear()
-        check(self.config, probe=probe, issues=Issues())
-        self.assertEqual(calls, [('https://cloud.logdate.app/health', None)])
-
-    def test_access_protected_component_without_a_token_fails_without_a_request(self):
-        text = PRODUCT.replace('    health_url: https://cloud.logdate.app/health\n',
-                               '    health_url: https://cloud.logdate.app/health\n    health_access: cloudflare-access\n')
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / 'studio.yaml'
-        path.write_text(text)
-        issues = Issues()
-        environment = {key: value for key, value in os.environ.items() if not key.startswith('CLOUDFLARE_ACCESS_')}
-        with patch.dict(os.environ, environment, clear=True):
-            result = check(load_config(path), probe=lambda *arguments, **keywords: self.fail('probed without a token'), issues=issues)
-        self.assertEqual(result['failing'], ['server'])
-        self.assertIn('CLOUDFLARE_ACCESS_CLIENT_ID', issues.created[0][1])
 
 
 class AccessProbeTests(unittest.TestCase):
