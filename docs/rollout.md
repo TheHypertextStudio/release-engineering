@@ -59,6 +59,10 @@ These parts are implemented and covered by this repository's tests:
 - Every lane runs `./run acceptance`: Mac UI test plans with retained
   screenshots, a link check for static sites and Playwright where a component
   declares it. A direct Mac candidate is installed and launched on a clean Mac.
+  Playwright installs OS libraries with `--with-deps` only where the job is
+  root or has sudo without a password. Studio's self-hosted Linux guests have
+  neither and carry Playwright's system dependencies in their image, so there
+  the lane downloads only the browsers.
 - The `scripts` kind owns repository tooling tests.
 - Direct Mac promotion creates the GitHub Release with notes from
   `release-notes/<version>.md`, updates the shared Homebrew tap and publishes

@@ -9,8 +9,10 @@ carries a native Playwright configuration runs it in Chromium.
 from html.parser import HTMLParser
 from pathlib import Path
 import json
+import os
 import posixpath
 import re
+import subprocess
 import urllib.parse
 
 from .toolchains import tool_path  # noqa: F401
@@ -30,6 +32,24 @@ IMAGE = {'.png', '.jpg', '.jpeg', '.heic'}
 PLAYWRIGHT = ('playwright.config.ts', 'playwright.config.mts', 'playwright.config.js', 'playwright.config.mjs',
               'playwright.config.cjs')
 EXTERNAL = ('http:', 'https:', 'mailto:', 'tel:', 'data:', 'javascript:', 'blob:', '//')
+
+
+def can_install_system_packages():
+    """Whether this job may install OS packages: it is root, or sudo needs no password.
+
+    Playwright's `--with-deps` installs browser libraries through sudo. GitHub-hosted
+    runners allow that. Studio's self-hosted guests run jobs as an account without sudo
+    and install every Playwright system dependency when their image is built, so there
+    only the browsers are downloaded. A library that is still missing fails the browser
+    test itself, with Playwright naming it, rather than a sudo password prompt.
+    """
+    if os.geteuid() == 0:
+        return True
+    try:
+        return subprocess.run(['sudo', '-n', 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 class _Links(HTMLParser):
@@ -163,7 +183,9 @@ def run(root, component, runner):
     if any((cwd / name).is_file() for name in PLAYWRIGHT):
         # With no browser named, Playwright installs every browser the
         # product's config runs, so a Firefox or WebKit project has its browser.
-        for command in (['pnpm', 'exec', 'playwright', 'install', '--with-deps'],
-                        ['pnpm', 'exec', 'playwright', 'test', '--workers=2']):
+        install = ['pnpm', 'exec', 'playwright', 'install']
+        if can_install_system_packages():
+            install.append('--with-deps')
+        for command in (install, ['pnpm', 'exec', 'playwright', 'test', '--workers=2']):
             if runner(command, cwd):
                 raise RuntimeError(f'Browser acceptance failed for component {component["id"]}')

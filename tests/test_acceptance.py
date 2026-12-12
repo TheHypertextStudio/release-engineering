@@ -92,9 +92,30 @@ class AcceptanceTests(unittest.TestCase):
         run(config, 'acceptance', component='website', runner=lambda argv, cwd: calls.append(argv) or 0)
         self.assertEqual(calls, [])
         (site / 'playwright.config.mjs').write_text('export default {}\n')
-        run(config, 'acceptance', component='website', runner=lambda argv, cwd: calls.append(argv) or 0)
+        with patch.object(acceptance, 'can_install_system_packages', return_value=True):
+            run(config, 'acceptance', component='website', runner=lambda argv, cwd: calls.append(argv) or 0)
         self.assertEqual(calls, [['pnpm', 'exec', 'playwright', 'install', '--with-deps'],
                                  ['pnpm', 'exec', 'playwright', 'test', '--workers=2']])
+        # A self-hosted guest has no sudo and its image already carries the browser libraries.
+        calls.clear()
+        with patch.object(acceptance, 'can_install_system_packages', return_value=False):
+            run(config, 'acceptance', component='website', runner=lambda argv, cwd: calls.append(argv) or 0)
+        self.assertEqual(calls, [['pnpm', 'exec', 'playwright', 'install'],
+                                 ['pnpm', 'exec', 'playwright', 'test', '--workers=2']])
+
+    def test_system_packages_need_root_or_sudo_without_a_password(self):
+        with patch.object(acceptance.os, 'geteuid', return_value=0), \
+                patch.object(acceptance.subprocess, 'run') as sudo:
+            self.assertTrue(acceptance.can_install_system_packages())
+            sudo.assert_not_called()
+        with patch.object(acceptance.os, 'geteuid', return_value=1001):
+            for code, expected in ((0, True), (1, False)):
+                with patch.object(acceptance.subprocess, 'run') as sudo:
+                    sudo.return_value.returncode = code
+                    self.assertEqual(acceptance.can_install_system_packages(), expected)
+                    self.assertEqual(sudo.call_args.args[0], ['sudo', '-n', 'true'])
+            with patch.object(acceptance.subprocess, 'run', side_effect=FileNotFoundError('sudo')):
+                self.assertFalse(acceptance.can_install_system_packages())
 
     def test_repository_scripts_are_a_component_kind_with_native_test_runners(self):
         config = config_for(self.root, '  - id: tooling\n    kind: scripts\n    path: scripts\n')
