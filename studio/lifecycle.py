@@ -280,10 +280,13 @@ def _workspace_packages(directory):
         patterns = yaml.safe_load((directory / 'pnpm-workspace.yaml').read_text()).get('packages') or []
     except (OSError, yaml.YAMLError, AttributeError):
         return []
+    def matches(pattern):
+        # pathlib refuses to glob '.', which pnpm accepts as the root package itself.
+        return [directory] if pattern.strip('/') in {'', '.'} else directory.glob(pattern)
     included = {path for pattern in patterns if isinstance(pattern, str) and not pattern.startswith('!')
-                for path in directory.glob(pattern)}
+                for path in matches(pattern)}
     excluded = {path for pattern in patterns if isinstance(pattern, str) and pattern.startswith('!')
-                for path in directory.glob(pattern[1:])}
+                for path in matches(pattern[1:])}
     return sorted(path / 'package.json' for path in included - excluded
                   if (path / 'package.json').is_file() and 'node_modules' not in path.parts)
 
@@ -296,7 +299,8 @@ def _turbo(directory):
     also stops Turbo from climbing to an enclosing directory, so the mode is named here.
     """
     directory = Path(directory)
-    if not (directory / 'pnpm-workspace.yaml').is_file():
+    # A workspace that lists only its root package, to hold pnpm settings, is one package.
+    if not (directory / 'pnpm-workspace.yaml').is_file() or _workspace_packages(directory) == [directory / 'package.json']:
         tasks = _scripts(directory / 'package.json')
         mode = ['--single-package']
     else:
