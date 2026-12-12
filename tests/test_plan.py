@@ -62,19 +62,25 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(result['apple'])
 
     def test_emulator_matrix_expands_declared_api_levels(self):
-        self.assertEqual(plan(self.load())['emulators'], [{'component': 'android', 'api_level': 34, 'variant': '', 'device': ''},
-                                                          {'component': 'android', 'api_level': 36, 'variant': '', 'device': ''}])
+        self.assertEqual(plan(self.load())['emulators'], [
+            {'component': 'android', 'api_level': 34, 'variant': '', 'device': '', 'profile': 'pixel_2'},
+            {'component': 'android', 'api_level': 36, 'variant': '', 'device': '', 'profile': 'pixel_2'}])
+
+    def test_emulator_profile_sets_the_screen_every_api_level_boots(self):
+        text = PRODUCT.replace('      api_levels: [34, 36]\n', '      api_levels: [34]\n      profile: pixel_6\n')
+        self.assertEqual(plan(self.load(text))['emulators'], [
+            {'component': 'android', 'api_level': 34, 'variant': '', 'device': '', 'profile': 'pixel_6'}])
 
     def test_device_matrix_runs_each_variant_on_each_level_and_managed_device(self):
         text = PRODUCT.replace('      api_levels: [34, 36]\n', '      api_levels: [34]\n      variants: [plainDebug, gmsDebug]\n      managed_devices: [phoneApi34]\n')
         self.assertEqual(plan(self.load(text))['emulators'], [
-            {'component': 'android', 'api_level': 34, 'variant': 'plainDebug', 'device': ''},
-            {'component': 'android', 'api_level': 34, 'variant': 'gmsDebug', 'device': ''},
-            {'component': 'android', 'api_level': '', 'variant': 'plainDebug', 'device': 'phoneApi34'},
-            {'component': 'android', 'api_level': '', 'variant': 'gmsDebug', 'device': 'phoneApi34'}])
+            {'component': 'android', 'api_level': 34, 'variant': 'plainDebug', 'device': '', 'profile': 'pixel_2'},
+            {'component': 'android', 'api_level': 34, 'variant': 'gmsDebug', 'device': '', 'profile': 'pixel_2'},
+            {'component': 'android', 'api_level': '', 'variant': 'plainDebug', 'device': 'phoneApi34', 'profile': ''},
+            {'component': 'android', 'api_level': '', 'variant': 'gmsDebug', 'device': 'phoneApi34', 'profile': ''}])
         managed = PRODUCT.replace('      api_levels: [34, 36]\n', '      managed_devices: [phoneApi34]\n')
         self.assertEqual(plan(self.load(managed))['emulators'], [
-            {'component': 'android', 'api_level': '', 'variant': 'debug', 'device': 'phoneApi34'}])
+            {'component': 'android', 'api_level': '', 'variant': 'debug', 'device': 'phoneApi34', 'profile': ''}])
 
     def test_candidate_health_and_store_flags(self):
         result = plan(self.load())
