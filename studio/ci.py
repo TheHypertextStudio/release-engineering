@@ -283,6 +283,11 @@ def _worker_candidate(config, component, directory, output, source_sha):
         target = directory / f'{environment}.zip'
         pack_tree(workers.output_directory(config.root, component, environment), target)
         entries.append(artifact(target, output, component['id'], environment, **metadata))
+    if component.get('migrations'):
+        # Promotion applies exactly the migrations that were reviewed with this output.
+        target = directory / 'migrations.zip'
+        pack_tree(config.root / component['path'] / component['migrations']['directory'], target)
+        entries.append(artifact(target, output, component['id'], 'migrations'))
     return entries
 
 
@@ -446,7 +451,13 @@ def promote_component(config, candidate, component, environment):
                 files = direct.host_files(config, candidate, component['id'])
                 if files: workers.add_assets(root, files)
             binding = candidate.path.parent/entry['config'] if entry.get('config') else None
-            return workers.deploy(component, root, environment, entry['flavor'], source_sha=entry['source_sha'], config=binding)
+            reviewed = next((item for item in matches if item['channel'] == 'migrations'), None)
+            migrations = None
+            if reviewed:
+                migrations = Path(staging)/'migrations'
+                unpack(candidate.path.parent/reviewed['path'], migrations)
+            return workers.deploy(component, root, environment, entry['flavor'], source_sha=entry['source_sha'], config=binding,
+                                  migrations=migrations)
     if component['kind'] in {'cloudflare-worker','static-site','pnpm'}:
         if len(matches)!=1: raise CandidateError('Component must select one immutable archive')
         with tempfile.TemporaryDirectory() as staging:

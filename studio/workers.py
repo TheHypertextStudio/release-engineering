@@ -6,8 +6,10 @@ Build Output Specification tree; any Wrangler configuration builds a bundle with
 `wrangler deploy --dry-run`. Promotion deploys those exact files.
 """
 import json
+import os
 from pathlib import Path
 import shutil
+import tempfile
 import tomllib
 
 from .providers import execute, probe
@@ -155,24 +157,91 @@ def add_assets(staged, files):
         shutil.copyfile(source, target)
 
 
-def deploy(component, staged, environment, kind, *, source_sha, config=None, runner=execute):
+def _secrets_file(component, environment):
+    """The private file the credentials step staged for this Worker, when it declares secrets."""
+    if not component.get('deploy', {}).get('secret_names', {}).get(environment):
+        return None
+    from .credentials import worker_secrets_path
+    path = worker_secrets_path(component['id'])
+    if not path.is_file():
+        raise ValueError(f'{component["id"]} declares {environment} secrets, but the credentials step staged none')
+    return path
+
+
+def _output_settings(staged):
+    output = Path(staged) / CF_OUTPUT / 'v0'
+    try:
+        account = json.loads((output / 'config.json').read_text())['accountId']
+        worker = json.loads((output / 'workers/default/worker.config.json').read_text())
+    except (OSError, ValueError, KeyError):
+        raise ValueError('The Worker output names no account or bindings to migrate against') from None
+    return account, worker
+
+
+def _cf_deploy(staged, environment, message, secrets, runner):
+    command = [tool_path('cf'), 'deploy', '--prebuilt', '--mode', environment, '--provision=false', '--message', message]
+    runner([*command, *(['--secrets-file', str(secrets)] if secrets else [])], cwd=staged)
+
+
+def _migrate(component, staged, environment, directory, secrets, source_sha, runner):
+    """Apply pending D1 migrations to the database the reviewed output binds, inside a maintenance window.
+
+    The Worker that ships last is always the reviewed output, so a run that stops halfway
+    leaves the next deployment to finish the migrations and end maintenance.
+    """
+    migrations = component['migrations']
+    binding, maintenance = migrations['binding'], migrations.get('maintenance')
+    account, worker = _output_settings(staged)
+    env = worker.get('env', {})
+    database = env.get(binding, {})
+    if database.get('type') != 'd1' or not database.get('id') or not database.get('name'):
+        raise ValueError(f'The reviewed Worker must bind {binding} to a D1 database by name and id')
+    if maintenance and env.get(maintenance) != {'type': 'text', 'value': 'false'}:
+        raise ValueError(f'The reviewed Worker must bind {maintenance} as the text "false"; the engine turns it on')
+    if directory is None or not Path(directory).is_dir():
+        raise ValueError('The candidate holds no reviewed migrations')
+    variables = {**os.environ, 'CLOUDFLARE_ACCOUNT_ID': account}
+    identity = json.loads(runner([tool_path('cf'), 'd1', 'get', database['id']], cwd=staged, capture=True, env=variables))
+    if identity.get('uuid') != database['id'] or identity.get('name') != database['name']:
+        raise ValueError(f'D1 database {database["id"]} is not {database["name"]}; nothing was changed')
+    location = ['--dir', str(directory)]
+    pending = json.loads(runner([tool_path('cf'), 'd1', 'migrations', 'list', database['id'], *location],
+                                cwd=staged, capture=True, env=variables) or '[]')
+    if not pending:
+        return
+    if maintenance:
+        with tempfile.TemporaryDirectory() as temporary:
+            window = Path(temporary)
+            shutil.copytree(Path(staged) / CF_OUTPUT, window / CF_OUTPUT)
+            closed = {**worker, 'env': {**env, maintenance: {'type': 'text', 'value': 'true'}}}
+            (window / CF_OUTPUT / 'v0/workers/default/worker.config.json').write_text(json.dumps(closed))
+            _cf_deploy(window, environment, f'maintenance for source {source_sha}', secrets, runner)
+    runner([tool_path('cf'), 'd1', 'migrations', 'apply', database['id'], *location], cwd=staged, env=variables)
+
+
+def deploy(component, staged, environment, kind, *, source_sha, config=None, migrations=None, runner=execute):
     """Deploy prebuilt files without rebuilding, then probe production."""
     if environment not in ENVIRONMENTS:
         raise ValueError(f'Workers deploy to {", ".join(ENVIRONMENTS)} only')
     staged = Path(staged)
+    secrets = _secrets_file(component, environment)
     if kind == 'cf':
-        runner([tool_path('cf'), 'deploy', '--prebuilt', '--mode', environment, '--provision=false',
-                '--message', f'source {source_sha}'], cwd=staged)
+        if component.get('migrations'):
+            _migrate(component, staged, environment, migrations, secrets, source_sha, runner)
+        _cf_deploy(staged, environment, f'source {source_sha}', secrets, runner)
     else:
+        if component.get('migrations'):
+            raise ValueError('D1 migrations deploy only with a Worker built from cloudflare.config.ts')
+        upload = ['--secrets-file', str(secrets)] if secrets else []
         bundles = sorted(path.name for path in staged.iterdir() if path.suffix in {'.js', '.mjs'})
         if not bundles and config is not None and (staged / 'assets').is_dir():
             # An assets-only Worker has no script to carry STUDIO_SOURCE_SHA.
-            runner([tool_path('wrangler'), 'deploy', '--config', str(config), '--env', environment, '--assets', 'assets'], cwd=staged)
+            runner([tool_path('wrangler'), 'deploy', '--config', str(config), '--env', environment, '--assets', 'assets', *upload], cwd=staged)
         elif len(bundles) != 1 or config is None:
             raise ValueError('A Wrangler candidate must hold one bundled entry point and its configuration')
         else:
             runner([tool_path('wrangler'), 'deploy', bundles[0], '--no-bundle', '--config', str(config), '--env', environment,
-                    '--var', f'STUDIO_SOURCE_SHA:{source_sha}'], cwd=staged)
+                    '--var', f'STUDIO_SOURCE_SHA:{source_sha}', *upload], cwd=staged)
     if environment == 'production' and component.get('health_url'):
         probe(component['health_url'])
     return {'state': 'completed', 'environment': environment}

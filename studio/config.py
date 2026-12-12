@@ -68,6 +68,8 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy'
              'frameworks',
              # Linux desktop facts
              'manifest'}
+WORKER_KINDS = {'cloudflare-worker', 'static-site'}
+WORKER_MIGRATIONS = {'type', 'binding', 'directory', 'maintenance'}
 BUILD = {'configuration', 'output', 'include', 'profile', 'environment', 'image_repository', 'dockerfile', 'arguments', 'source'}
 RETIRED = {
     'toolchain': 'toolchain is pinned once by the standard in studio/toolchains.json; remove it',
@@ -320,6 +322,49 @@ def _component(root, component):
         raise ConfigError('Deployment bindings must be a mapping')
     if build.get('profile') == 'vercel-prebuilt' or deploy.get('provider') in {'pages', 'vercel'}:
         raise ConfigError('Website hosting uses native Cloudflare Workers in its frontend repository')
+    # A Worker that builds from build.output keeps the older migrations facts that providers.deploy_worker reads.
+    legacy_worker = kind in WORKER_KINDS and 'output' in build
+    if 'migrations' in component and not legacy_worker:
+        _worker_migrations(root, identifier, component)
+    if 'secret_names' in deploy:
+        _worker_secret_names(identifier, component)
+
+
+def _worker_migrations(root, identifier, component):
+    """D1 migrations the engine applies before it deploys the Worker that reads them."""
+    migrations = component['migrations']
+    label = f'{identifier}.migrations'
+    if component.get('distribution') != 'workers' or component['kind'] not in WORKER_KINDS:
+        raise ConfigError(f'{label} applies only to a Worker with distribution: workers')
+    if not isinstance(migrations, dict) or not {'type', 'binding', 'directory'} <= set(migrations) <= WORKER_MIGRATIONS:
+        raise ConfigError(f'{label} declares type, binding, directory and optionally maintenance')
+    if migrations['type'] != 'd1':
+        raise ConfigError(f'{label}.type must be d1')
+    if not isinstance(migrations['binding'], str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', migrations['binding']):
+        raise ConfigError(f'{label}.binding must name the D1 binding of the Worker')
+    _relative_path((root / component['path']).resolve(), migrations['directory'], f'{label}.directory')
+    maintenance = migrations.get('maintenance')
+    if maintenance is not None and (not isinstance(maintenance, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*', maintenance)):
+        raise ConfigError(f'{label}.maintenance must name the upper-case Worker variable that turns maintenance on')
+
+
+def _worker_secret_names(identifier, component):
+    """GitHub environment secrets the engine uploads as Worker secrets with each deployment."""
+    from .credentials import STANDARD_SECRETS
+    label = f'{identifier}.deploy.secret_names'
+    names = component['deploy']['secret_names']
+    if component.get('distribution') != 'workers':
+        raise ConfigError(f'{label} applies only to a Worker with distribution: workers')
+    if not isinstance(names, dict) or not names or not set(names) <= {'staging', 'production'}:
+        raise ConfigError(f'{label} maps staging and production to secret names')
+    maintenance = (component.get('migrations') or {}).get('maintenance')
+    for environment, listed in names.items():
+        if not isinstance(listed, list) or not listed or len(set(listed)) != len(listed) \
+                or any(not isinstance(name, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*', name) for name in listed):
+            raise ConfigError(f'{label}.{environment} must list distinct upper-case secret names')
+        reserved = sorted(set(listed) & {*STANDARD_SECRETS, maintenance})
+        if reserved:
+            raise ConfigError(f'{label}.{environment} cannot upload {", ".join(reserved)}; the pipeline owns it')
 
 
 def _generated(value):

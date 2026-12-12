@@ -16,6 +16,10 @@ class StandardSecretTests(unittest.TestCase):
         # so the engine and the GitHub settings page use one vocabulary.
         for variable, secret in re.findall(r'^\s+([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}', workflow, re.M):
             self.assertEqual(variable, secret)
+        # The credentials step alone reads the whole context, to stage the Worker secrets a product declares.
+        whole = re.findall(r'^\s+([A-Z0-9_]+): \$\{\{ toJSON\(secrets\) \}\}', workflow, re.M)
+        self.assertEqual(whole, ['STUDIO_ENVIRONMENT_SECRETS', 'STUDIO_ENVIRONMENT_SECRETS'])
+        self.assertEqual(workflow.count('toJSON(secrets)'), 2)
 
     def test_every_standard_secret_is_documented(self):
         documented = (ROOT / 'docs/standard.md').read_text()

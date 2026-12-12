@@ -269,6 +269,20 @@ class ProductPipelineTests(unittest.TestCase):
         prepare = next(step for step in self.jobs['candidate']['steps'] if 'studio.credentials --signing' in step.get('run', ''))
         self.assertEqual(prepare['env']['GOOGLE_SERVICES_JSON_BASE64'], '${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}')
 
+    def test_deploying_jobs_stage_their_environments_worker_secrets(self):
+        for job, environment in (('candidate', 'staging'), ('promote', 'production')):
+            with self.subTest(job=job):
+                self.assertEqual(self.jobs[job]['environment'], environment)
+                steps = self.jobs[job]['steps']
+                prepare = next(step for step in steps if 'studio.credentials' in step.get('run', '') and 'cleanup' not in step['run'])
+                self.assertIn(f'--environment {environment}', prepare['run'])
+                self.assertEqual(prepare['env']['STUDIO_ENVIRONMENT_SECRETS'], '${{ toJSON(secrets) }}')
+                # No other step receives the whole secrets context.
+                others = [step for step in steps if step is not prepare and 'toJSON(secrets)' in str(step)]
+                self.assertEqual(others, [])
+                cleanup = next(step for step in steps if 'studio.credentials cleanup' in step.get('run', ''))
+                self.assertEqual(cleanup['if'], 'always()')
+
     def test_health_runs_on_schedule_and_may_file_issues(self):
         health = self.jobs['health']
         self.assertIn("github.event_name == 'schedule'", health['if'])

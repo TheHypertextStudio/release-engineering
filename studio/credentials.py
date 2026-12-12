@@ -60,7 +60,43 @@ def write_google_services(config):
         target.chmod(0o600)
 
 
-def prepare(config, *, signing=None):
+def signing_directory(runner_temp=None):
+    return Path(runner_temp or os.environ.get('RUNNER_TEMP', tempfile.gettempdir())) / 'studio-signing'
+
+
+def worker_secrets_path(component, runner_temp=None):
+    """The per-job file that holds one Worker's declared secrets; cleanup removes it with the signing directory."""
+    return signing_directory(runner_temp) / 'worker-secrets' / f'{component}.json'
+
+
+def stage_worker_secrets(config, environment):
+    """Write each Worker's declared environment secrets to a private file that its deployment uploads.
+
+    The workflow hands this step the job's whole secrets context, so the engine takes the
+    variable out of its own environment before any child process could inherit it.
+    """
+    available = json.loads(os.environ.pop('STUDIO_ENVIRONMENT_SECRETS', '') or '{}')
+    for component in config.components:
+        names = component.get('deploy', {}).get('secret_names', {}).get(environment)
+        if not names:
+            continue
+        missing = [name for name in names if not isinstance(available.get(name), str) or not available[name]]
+        if missing:
+            raise ValueError(f'{component["id"]} needs the {environment} environment secrets: {", ".join(missing)}')
+        values = {name: available[name] for name in names}
+        for value in values.values():
+            print('::add-mask::' + value.replace('%', '%25').replace(chr(10), '%0A').replace(chr(13), '%0D'))
+        path = worker_secrets_path(component['id'])
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, 'w') as target:
+            json.dump(values, target)
+
+
+def prepare(config, *, signing=None, environment=None):
+    if environment is not None:
+        stage_worker_secrets(config, environment)
     if signing is None: signing=os.environ.get('GITHUB_EVENT_NAME') not in {'workflow_dispatch','schedule'}
     bindings = config['release'].get('credential_bindings',{})
     if any(name.startswith('VERCEL_') for name in bindings):
@@ -205,5 +241,6 @@ if __name__ == '__main__':
     parser.add_argument('mode',nargs='?',choices=['prepare','cleanup'],default='prepare')
     parser.add_argument('--root',type=Path,default=Path.cwd())
     parser.add_argument('--signing',action='store_true',default=None)
+    parser.add_argument('--environment',choices=['staging','production'])
     args=parser.parse_args()
-    cleanup() if args.mode == 'cleanup' else prepare(load_config(args.root / 'studio.yaml'),signing=args.signing)
+    cleanup() if args.mode == 'cleanup' else prepare(load_config(args.root / 'studio.yaml'),signing=args.signing,environment=args.environment)
