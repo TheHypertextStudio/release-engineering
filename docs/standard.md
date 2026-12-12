@@ -192,11 +192,13 @@ Every web lane and every candidate on a push to `main` authenticates to the shar
 
 `./run format` formats a product with one formatter per language: Prettier for JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML and Astro components (with the pinned `prettier-plugin-astro`), SwiftFormat for Swift, ktlint for Kotlin and Ruff for Python. It reads every formatter version and download digest from `studio/toolchains.json` and every style rule from `studio/lint/`. It formats in a private copy of the files, so no configuration a product carries can reach a formatter. Lock files, generated sources and anything `.gitattributes` marks `-format`, `linguist-generated` or `linguist-vendored` stay as they are.
 
+The Prettier check in each web and `scripts` lane runs the command `./run format` runs, with `--check` in place of `--write`: the same Prettier install, the same `prettier-plugin-astro`, the shared configuration and `--no-editorconfig`. Before 2026-12-11 the lane ran a second Prettier from the web tool install without `--no-editorconfig`, and `./run format --check` read the staged copy while `./run format` wrote the working copy, so the two could disagree about an Astro page that one of them had just accepted.
+
 | Command | What it does |
 | --- | --- |
 | `./run format [PATH...]` | Formats the working files, or the files under these paths |
 | `./run format --staged` | Formats what is staged and restages it. Unstaged edits in the same file stay unstaged. |
-| `./run format --check [BASE]` | Fails when a tracked file, or a file changed since `BASE`, is not formatted. In GitHub Actions `BASE` is the pull request's base or the push's previous commit. |
+| `./run format --check [BASE]` | Fails when a tracked file, or a file changed since `BASE`, is not formatted. It reads the working files, which are the bytes `./run format` writes, so a file passes as soon as it is formatted, staged or not. In GitHub Actions `BASE` is the pull request's base or the push's previous commit. |
 | `./run commits [BASE..HEAD]` | Checks every commit in the range against the commit policy. In GitHub Actions the range is the pull request or push. |
 
 The commit policy has four rules:

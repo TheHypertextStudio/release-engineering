@@ -342,12 +342,18 @@ def _install_prettier():
     return script
 
 
-def formatter(name):
-    """The command that rewrites files in place with the pinned formatter and the shared style."""
+def formatter(name, check=False):
+    """The command that rewrites files in place with the pinned formatter and the shared style.
+
+    With `check`, the same Prettier command reports unformatted files instead, so a lint lane accepts
+    exactly what `./run format` writes.
+    """
+    if check and name != 'prettier':
+        raise ValueError(f'The standard checks only Prettier formatting in lint lanes, not {name}')
     if name == 'prettier':
         script = _install_prettier()
         return ['node', str(script), '--config', lint_config('prettier.config.mjs'), '--no-editorconfig',
-                *prettier_plugins(script.parents[2]), '--write', '--log-level', 'warn', '--']
+                *prettier_plugins(script.parents[2]), '--check' if check else '--write', '--log-level', 'warn', '--']
     if name == 'swiftformat':
         return [str(_install_binary('swiftformat')), '--config', lint_config('swiftformat'), '--quiet']
     if name == 'ruff':

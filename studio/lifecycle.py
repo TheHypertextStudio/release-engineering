@@ -334,8 +334,8 @@ def _web_lint(skip, component):
     # which ESLint reports as an error unless told otherwise.
     return [[*eslint, '--no-warn-ignored', '--no-error-on-unmatched-pattern',
              *(argument for pattern in skip for argument in ('--ignore-pattern', pattern)), '.'],
-            [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'),
-             *toolchains.prettier_plugins(toolchains.node_modules()), '--ignore-unknown', '.',
+            # The formatter's own command, so the lane accepts exactly what ./run format writes.
+            [*toolchains.formatter('prettier', check=True)[:-1], '--ignore-unknown', '--', '.',
              *(f'!{pattern}' for pattern in skip)]]
 
 

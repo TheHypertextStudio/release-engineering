@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from studio import toolchains
 from studio.config import ConfigError, load_config
 from studio.lifecycle import check_commands, image_build_command, native_command, run
 from test_config import CONFIG, MACOS
@@ -53,6 +54,8 @@ def fake_eslint_config(kind, frameworks):
 
 @patch('studio.lifecycle.tool_path', fake_tool)
 @patch('studio.lifecycle.lint_config', fake_config)
+@patch('studio.toolchains.lint_config', fake_config)
+@patch('studio.toolchains._install_prettier', lambda: Path('/fmt/node_modules/prettier/bin/prettier.cjs'))
 @patch('studio.lifecycle.eslint_config', fake_eslint_config)
 @patch('studio.lifecycle.toolchains.node_modules', lambda: '/tools/node_modules')
 @patch('studio.lifecycle.toolchains.prettier_plugins', lambda modules: ['--plugin', f'{modules}/astro.js'])
@@ -142,8 +145,11 @@ class LifecycleTests(unittest.TestCase):
             # A component whose sources are all shell, Rust or Markdown has nothing for ESLint,
             # and that is not a failure.
             self.assertIn('--no-error-on-unmatched-pattern', web[0])
-            self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
-            self.assertEqual(web[1][web[1].index('--plugin') + 1], '/tools/node_modules/astro.js')
+            # The lane checks with exactly the Prettier invocation that ./run format writes with.
+            expected = toolchains.formatter('prettier', check=True)
+            self.assertEqual(web[1][:len(expected) - 1], expected[:-1])
+            self.assertIn('--no-editorconfig', web[1])
+            self.assertEqual(web[1][web[1].index('--plugin') + 1], '/fmt/node_modules/astro.js')
             # --skip-infer keeps the engine's pinned Turbo even when the product installs its own.
             self.assertEqual(web[2], ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'test', 'build',
                                       '--single-package', '--concurrency=2'])

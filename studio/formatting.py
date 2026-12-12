@@ -277,12 +277,15 @@ def working_files(root, paths):
     return everything, [path for path in everything if path in chosen]
 
 
+def regular(path):
+    """A working file small enough to format, and not a link."""
+    return path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_BYTES
+
+
 def _fix_selection(root, paths):
     generated = declared_generated(root)
     everything, selected = working_files(root, paths)
-    regular = {path for path in everything if (root / path).is_file() and not (root / path).is_symlink()
-               and (root / path).stat().st_size <= MAX_BYTES}
-    selected = [path for path in selected if path in regular and claimed(path, generated)]
+    selected = [path for path in selected if regular(root / path) and claimed(path, generated)]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=False)]
     return selected, {path: (root / path).read_bytes() for path in selected}
 
@@ -298,6 +301,10 @@ def _index_selection(root, mode, base, index):
         selected = list(index)
     selected = [path for path in selected if index.get(path, ('',))[0] in ('100644', '100755') and claimed(path, generated)]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=True)]
+    if mode == 'check':
+        # The check reads the bytes ./run format writes, so a file passes as soon as it is formatted,
+        # whether or not anyone has staged it. In CI the working files are the commit itself.
+        return selected, {path: (root / path).read_bytes() for path in selected if regular(root / path)}
     blobs = read_blobs(root, (index[path][1] for path in selected))
     return selected, {path: blobs[index[path][1]] for path in selected if index[path][1] in blobs}
 
