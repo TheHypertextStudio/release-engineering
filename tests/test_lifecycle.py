@@ -124,6 +124,9 @@ class LifecycleTests(unittest.TestCase):
             # directory, so the engine's own packages must be on Node's fallback path.
             self.assertEqual(web[0][:5], ['env', 'NODE_PATH=/tools/node_modules', '/tools/eslint', '--config',
                                           f'/standard/eslint.{kind}.next.config.mjs'])
+            # A component whose sources are all shell, Rust or Markdown has nothing for ESLint,
+            # and that is not a failure.
+            self.assertIn('--no-error-on-unmatched-pattern', web[0])
             self.assertEqual(web[1][:4], ['/tools/prettier', '--check', '--config', '/standard/prettier.config.mjs'])
             self.assertEqual(web[1][web[1].index('--plugin') + 1], '/tools/node_modules/astro.js')
             self.assertEqual(web[2], ['/tools/turbo', 'run', 'typecheck', 'test', 'build', '--concurrency=2'])

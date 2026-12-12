@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studio import toolchains
+from studio.lifecycle import check_commands
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -192,6 +193,14 @@ class EslintBehaviorTests(unittest.TestCase):
             self.assertIn(result.returncode, (0, 1), result.stderr)
             return {(Path(item['filePath']).relative_to(Path(folder).resolve()).as_posix(), message['ruleId'])
                     for item in json.loads(result.stdout) for message in item['messages']}
+
+    def test_a_component_without_javascript_passes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'vm.sh').write_text('#!/bin/sh\necho hi\n')
+            command = next(command for command in check_commands({'id': 'tools', 'kind': 'scripts'}, Path(folder))
+                           if toolchains.tool_path('eslint') in command)
+            result = subprocess.run(command, cwd=folder, capture_output=True, text=True, env=toolchains.environment())
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_runtime_globals_and_unused_conventions_need_no_product_config(self):
         self.assertEqual(self.lint('cloudflare-worker', []), set())

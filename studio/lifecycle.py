@@ -258,7 +258,9 @@ def _web_lint(skip, component):
     # directory, so Node's fallback path points it at the engine's own packages.
     eslint = ['env', f'NODE_PATH={toolchains.node_modules()}', tool_path('eslint'),
               '--config', eslint_config(component['kind'], component.get('frameworks', ()))]
-    return [[*eslint, '--no-warn-ignored',
+    # A component of shell, Rust or Markdown sources leaves ESLint nothing to lint,
+    # which ESLint reports as an error unless told otherwise.
+    return [[*eslint, '--no-warn-ignored', '--no-error-on-unmatched-pattern',
              *(argument for pattern in skip for argument in ('--ignore-pattern', pattern)), '.'],
             [tool_path('prettier'), '--check', '--config', lint_config('prettier.config.mjs'),
              *toolchains.prettier_plugins(toolchains.node_modules()), '--ignore-unknown', '.',
