@@ -76,9 +76,11 @@ export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
         '@typescript-eslint/no-unused-vars': ['error', UNUSED],
       },
     },
-    { files: NODE, languageOptions: { globals: globals.node } },
-    { files: BROWSER, languageOptions: { globals: globals.browser } },
-    { files: WORKERS, languageOptions: { globals: globals.serviceworker } },
+    // A bare directory glob would make ESLint parse every file under it, such as a
+    // shell script in tests/, so each runtime glob only narrows SCRIPTS.
+    { files: NODE.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.node } },
+    { files: BROWSER.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.browser } },
+    { files: WORKERS.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.serviceworker } },
     ...frameworkConfigs(new Set(frameworks)),
   );
 }

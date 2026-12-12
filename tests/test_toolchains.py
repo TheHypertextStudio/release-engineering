@@ -196,7 +196,11 @@ class EslintBehaviorTests(unittest.TestCase):
 
     def test_a_component_without_javascript_passes(self):
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / 'vm.sh').write_text('#!/bin/sh\necho hi\n')
+            # Shell files under tests/ and scripts/ match the Node globals globs by directory,
+            # and ESLint must still leave them alone.
+            for name in ('vm.sh', 'tests/vm.test.sh', 'scripts/tool.sh', 'public/serve.sh'):
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).write_text('#!/bin/sh\necho "$1"\n')
             command = next(command for command in check_commands({'id': 'tools', 'kind': 'scripts'}, Path(folder))
                            if toolchains.tool_path('eslint') in command)
             result = subprocess.run(command, cwd=folder, capture_output=True, text=True, env=toolchains.environment())
