@@ -153,7 +153,7 @@ class StoreTests(unittest.TestCase):
             component['app_store_id']='123'
             config.data['release']['macos']['store']={'application_identity':'Apple Distribution: Studio (TEAM)','installer_identity':'3rd Party Mac Developer Installer: Studio (TEAM)'}
             (root/'store.entitlements').write_bytes(plistlib.dumps({'com.apple.security.app-sandbox':True}))
-            component['macos'].update(store_entitlements='store.entitlements',store_provisioning_profiles={'dev.williecubed.app':'profile'})
+            component['macos'].update(store_entitlements='store.entitlements',store_provisioning_profiles={'studio.hypertext.example.app':'profile'})
             runner=StoreRunner(root,config)
             with patch.dict(os.environ,{'APPLE_API_PRIVATE_KEY':'pem','APPLE_API_KEY_ID':'ABC','APPLE_API_ISSUER':'issuer'}):
                 artifacts=store.prepare(config,component,root/'out','1.2.3',42,runner=runner)

@@ -72,7 +72,7 @@ components:
     project: App.xcodeproj
     scheme: App
     app_name: App
-    bundle_id: dev.williecubed.app
+    bundle_id: studio.hypertext.example.app
     min_system_version: '14.0'
     entitlements:
       direct: App/Direct.entitlements
@@ -82,7 +82,7 @@ components:
     store_configuration: AppStore
     app_store_id: '123456789'
     store_provisioning_profiles:
-      dev.williecubed.app: Studio App Store profile
+      studio.hypertext.example.app: Studio App Store profile
     checks: []
 release:
   channels: [direct, app-store]

@@ -4,10 +4,10 @@ import XCTest
 
 final class DistributionTests: XCTestCase {
     func testBuildInformationReadsExactArchiveValues() throws {
-        let info = try BuildInformation(info: ["CFBundleIdentifier": "dev.williecubed.app", "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42"], channel: .appStore)
+        let info = try BuildInformation(info: ["CFBundleIdentifier": "studio.hypertext.example.app", "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42"], channel: .appStore)
         XCTAssertEqual(info.version, "1.2.3")
         XCTAssertEqual(info.buildNumber, "42")
-        XCTAssertEqual(info.bundleIdentifier, "dev.williecubed.app")
+        XCTAssertEqual(info.bundleIdentifier, "studio.hypertext.example.app")
         XCTAssertEqual(info.channel, .appStore)
     }
 

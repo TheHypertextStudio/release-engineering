@@ -3,10 +3,10 @@
 # TheHypertextStudio/release-engineering/infra/modules/product.
 set -euo pipefail
 
-REPO="TheHypertextStudio/docket-android"
-PRODUCT="docket"
-PACKAGE_ID="studio.hypertext.apps.docket"
-GCP_PROJECT="hypertext-docket-release"
+REPO=""
+PRODUCT=""
+PACKAGE_ID=""
+GCP_PROJECT=""
 REGION="us-central1"
 DISTRIBUTION_BUCKET="hypertext-studio-releases"
 PRODUCT_DIR=""
@@ -16,13 +16,13 @@ usage() {
 Usage: bootstrap-play-product.sh [options]
 
 Options:
-  --repo <owner/repo>           GitHub repository (default: TheHypertextStudio/docket-android)
-  --product <name>              Studio product id (default: docket)
-  --package-id <id>             Android applicationId (default: studio.hypertext.apps.docket)
-  --gcp-project <id>            GCP project id for WIF/service accounts (default: hypertext-docket-release)
+  --product-dir <path>          Local checkout with studio.yaml (populates --repo, --product, --package-id)
+  --repo <owner/repo>           GitHub repository (overrides studio.yaml)
+  --product <name>              Studio product id (overrides studio.yaml)
+  --package-id <id>             Android applicationId (overrides studio.yaml)
+  --gcp-project <id>            GCP project id for WIF/service accounts (required)
   --region <region>             GCP region (default: us-central1)
   --distribution-bucket <name>  Existing GCS distribution bucket (default: hypertext-studio-releases)
-  --product-dir <path>          Local checkout of the Android repo (optional)
   -h, --help                    Show this help
 EOF
 }
@@ -45,12 +45,49 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ENGINE_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
 MODULE_DIR="$ENGINE_ROOT/infra/modules/product"
 
-for cmd in gcloud gh terraform jq; do
+for cmd in gcloud gh terraform jq python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required command: $cmd" >&2
     exit 1
   fi
 done
+
+if [[ -n "$PRODUCT_DIR" ]]; then
+  MANIFEST_PATH="$PRODUCT_DIR/studio.yaml"
+  if [[ ! -f "$MANIFEST_PATH" ]]; then
+    echo "Expected studio.yaml in --product-dir: $MANIFEST_PATH" >&2
+    exit 1
+  fi
+  RESOLVED_FIELDS="$(
+    PYTHONPATH="$ENGINE_ROOT" python3 - "$MANIFEST_PATH" <<'PY'
+import sys
+from studio.config import load_config
+
+config = load_config(sys.argv[1])
+play = next(
+    (
+        component
+        for component in config.get("components", [])
+        if component.get("distribution") == "play"
+    ),
+    {},
+)
+print(config.get("product", ""))
+print(config.get("repository", ""))
+print(play.get("application_id", ""))
+PY
+  )"
+  IFS=$'\n' read -r MANIFEST_PRODUCT MANIFEST_REPO MANIFEST_PACKAGE_ID <<<"$RESOLVED_FIELDS"
+  PRODUCT="${PRODUCT:-${MANIFEST_PRODUCT:-}}"
+  REPO="${REPO:-${MANIFEST_REPO:-}}"
+  PACKAGE_ID="${PACKAGE_ID:-${MANIFEST_PACKAGE_ID:-}}"
+fi
+
+if [[ -z "$REPO" || -z "$PRODUCT" || -z "$PACKAGE_ID" || -z "$GCP_PROJECT" ]]; then
+  echo "Missing required options. Pass --gcp-project and either --product-dir or --repo/--product/--package-id." >&2
+  usage >&2
+  exit 2
+fi
 
 echo "Step 1/7: Checking Google Cloud authentication..."
 if ! gcloud auth print-access-token >/dev/null 2>&1; then
