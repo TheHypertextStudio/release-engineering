@@ -35,10 +35,12 @@ def parser():
     provision.add_argument('mode', choices=('plan', 'apply'))
     provision.add_argument('--env', required=True)
     release = commands.add_parser('release')
-    release.add_argument('mode', choices=('inspect', 'promote'))
-    release.add_argument('--candidate', required=True)
+    release.add_argument('mode', choices=('inspect', 'promote', 'tracks'))
+    release.add_argument('--candidate')
     release.add_argument('--evidence', type=Path)
     release.add_argument('--manifest-sha256')
+    release.add_argument('--track', choices=('alpha', 'beta', 'production'), default='production')
+    release.add_argument('--rollout', type=float)
     return result
 
 
@@ -68,6 +70,12 @@ def main(argv=None):
             from .commits import main as commits_main
             return commits_main(config, extra)
         if arguments.command == 'release':
+            if arguments.mode == 'tracks':
+                from .ci import play_tracks
+                print(json.dumps(play_tracks(config), indent=2))
+                return 0
+            if not arguments.candidate:
+                raise CandidateError('Candidate id or manifest path is required')
             if __import__('re').fullmatch(r'[1-9][0-9]*-[1-9][0-9]*',arguments.candidate):
                 from .ci import download
                 directory=root/'.studio'/'inspect'/arguments.candidate
@@ -84,16 +92,23 @@ def main(argv=None):
                 raise CandidateError('Promotion must run from the owner repository')
             if not arguments.evidence:
                 raise CandidateError('Promotion requires --evidence bound to the candidate digest')
+            if arguments.rollout is not None and not 0 < arguments.rollout <= 1:
+                raise CandidateError('Play rollout fraction must be between 0 and 1')
             evidence_path = arguments.evidence if arguments.evidence.is_absolute() else root / arguments.evidence
             review = json.loads(evidence_path.read_text())
             validate_promotion(candidate, config, review)
             # The evidence binds the manifest digest, which promotion re-verifies against the downloaded candidate.
-            command = ['gh', 'workflow', 'run', 'studio.yml', '--repo', config['owner_repository'], '-f', 'action=promote', '-f', f'promote={candidate.data["id"]}', '-f', f'evidence={evidence_path.read_text()}']
+            command = ['gh', 'workflow', 'run', 'studio.yml', '--repo', config['owner_repository'], '-f', 'action=promote', '-f', f'promote={candidate.data["id"]}', '-f', f'evidence={evidence_path.read_text()}', '-f', f'track={arguments.track}']
+            if arguments.rollout is not None:
+                command += ['-f', f'rollout={arguments.rollout}']
             def dispatch():
                 subprocess.run(command, cwd=root, check=True)
                 return {'state': 'completed', 'dispatched': True}
             dispatch()
-            print(json.dumps({'candidate_id': candidate.data['id'], 'manifest_sha256': candidate.digest, 'status': 'dispatched'}))
+            payload = {'candidate_id': candidate.data['id'], 'manifest_sha256': candidate.digest, 'track': arguments.track, 'status': 'dispatched'}
+            if arguments.rollout is not None:
+                payload['rollout'] = arguments.rollout
+            print(json.dumps(payload))
             return 0
         if arguments.command == 'conform':
             from .conformance import check, write_canonical_files

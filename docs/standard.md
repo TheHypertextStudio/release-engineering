@@ -223,7 +223,7 @@ Every product follows the same states: a candidate from `main`, then the beta ch
 | `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host, Homebrew cask |
 | `macos` | `app-store` | TestFlight | App Store |
 | `ios` | `app-store` | TestFlight | App Store |
-| `gradle` application | `play` | Play internal track | Play production track |
+| `gradle` application | `play` | Play internal track | Play alpha, beta, and production tracks |
 | `cloudflare-worker`, `static-site` | `workers` | Workers staging | Workers production |
 | `cloud-run` | `cloud-run` | Staging revision | Production traffic |
 | `pnpm` package | `npm` | none | npm or GitHub Packages |
@@ -233,6 +233,8 @@ A phone app and its Wear OS, TV or Automotive companion ship under one Play `app
 A Play app with product flavors names the one variant Play ships under `release_variant`, such as `gmsRelease`. The candidate then runs `bundleGmsRelease` and takes the single bundle AGP writes under `build/outputs/bundle/gmsRelease`, and `./run build` runs the same task. Without the fact the candidate runs `bundleRelease`, which suits an app without flavors.
 
 Any delivered component may declare `hold: true`. The candidate still builds, signs and records its artifact, but the engine delivers nothing for it to beta and skips it on promotion. A Play listing that does not exist yet, or that the owner has not opened to automated uploads, stays on hold until the product removes the fact. A held Play component may build before its `ANDROID_UPLOAD_*` secrets exist. The candidate then records an unsigned bundle with `signed: false`, so `main` stays green while the owner creates the upload key. A Play component that is not held fails the candidate without the upload key.
+
+Play components move across tracks (`internal` → `alpha` → `beta` → `production`) without rebuilding: `./run release promote --candidate <id> --evidence <review.json> --track alpha` promotes the reviewed version code to closed testing, `--track beta` promotes to open testing (activating `https://play.google.com/apps/testing/<application_id>`), and `--track production --rollout 0.05` runs a staged production rollout. `./run release tracks` (or `action=tracks` in GitHub Actions) inspects live track state in a read-only edit. Run `scripts/bootstrap-play-product.sh` once per Android product to provision GCP Workload Identity Federation, service accounts, GitHub environment bindings, and Play upload secrets.
 
 An Xcode app declares public per-environment values, such as API origins, under `build_settings` with `staging` and `production` keys. Lanes build and test with the staging values, and the candidate archive uses the production values, because promotion ships the candidate's bytes unchanged. `docs/macos.md` lists the rules.
 

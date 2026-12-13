@@ -16,7 +16,7 @@ on:
       action:
         description: What to run
         type: choice
-        options: [promote, withdraw, reconcile-one, health, diagnose]
+        options: [promote, withdraw, reconcile-one, health, diagnose, tracks]
         default: promote
       promote:
         description: Candidate id (run id and attempt, such as 123456789-1)
@@ -24,6 +24,15 @@ on:
         default: ''
       evidence:
         description: Review evidence JSON bound to the candidate manifest digest
+        type: string
+        default: ''
+      track:
+        description: Play track for promotion (alpha, beta, production)
+        type: choice
+        options: [production, alpha, beta]
+        default: production
+      rollout:
+        description: Optional Play staged rollout fraction (between 0 and 1)
         type: string
         default: ''
 permissions:

@@ -64,6 +64,47 @@ class PlayTests(unittest.TestCase):
         track = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/production'))
         self.assertEqual(track['releases'][0], {'versionCodes': ['1201'], 'status': 'completed'})
 
+    def test_alpha_and_beta_promotions_target_testing_tracks_with_notes_and_rollouts(self):
+        client = Client()
+        alpha = play.promote(COMPONENT, 1201, target_track='alpha', release_name='alpha 1.4.0', release_notes='Alpha test', client=client)
+        self.assertEqual(alpha, {'state': 'completed', 'track': 'alpha', 'version_code': 1201, 'status': 'completed'})
+        payload = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/alpha'))
+        self.assertEqual(payload['releases'][0]['name'], 'alpha 1.4.0')
+        self.assertEqual(payload['releases'][0]['releaseNotes'], [{'language': 'en-US', 'text': 'Alpha test'}])
+
+        client = Client()
+        beta = play.promote(COMPONENT, 1201, target_track='beta', user_fraction=0.25, status='inProgress', client=client)
+        self.assertEqual(beta, {'state': 'pending', 'track': 'beta', 'version_code': 1201, 'status': 'inProgress', 'user_fraction': 0.25})
+        payload = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/beta'))
+        self.assertEqual(payload['releases'][0]['userFraction'], 0.25)
+
+    def test_tracks_inspection_reads_tracks_and_always_deletes_ephemeral_edit(self):
+        class TracksClient(Client):
+            def request(self, method, path, data=None, upload=None):
+                result = super().request(method, path, data, upload)
+                if path.endswith('/tracks') and method == 'GET':
+                    return {'tracks': [{'track': 'internal', 'releases': [{'name': 'internal 1.0', 'status': 'completed', 'versionCodes': ['1201']}]}]}
+                return result
+
+        client = TracksClient()
+        summary = play.tracks(COMPONENT, client=client)
+        self.assertEqual(summary['application_id'], 'app.logdate')
+        self.assertEqual(summary['tracks'][0]['releases'][0]['version_codes'], [1201])
+        self.assertEqual(client.calls[-1][0], 'DELETE')
+        self.assertTrue(client.calls[-1][1].endswith('/edits/edit-1'))
+
+        class FailingTracksClient(Client):
+            def request(self, method, path, data=None, upload=None):
+                result = super().request(method, path, data, upload)
+                if path.endswith('/tracks') and method == 'GET':
+                    raise RuntimeError('api error')
+                return result
+
+        failing = FailingTracksClient()
+        with self.assertRaises(RuntimeError):
+            play.tracks(COMPONENT, client=failing)
+        self.assertEqual(failing.calls[-1][0], 'DELETE')
+
 
 WEAR = {**COMPONENT, 'id': 'wear', 'form_factor': 'wear'}
 
