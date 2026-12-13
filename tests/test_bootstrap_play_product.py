@@ -163,6 +163,69 @@ class BootstrapPlayProductTest(unittest.TestCase):
             self.assertIn('project_id          = "studio-example-release"', tf_main)
             self.assertIn('distribution_bucket = "studio-example-releases"', tf_main)
 
+    def test_generates_upload_keystore_and_saves_staging_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            product_dir, log_file, env = _setup_fixture(tmp_path)
+            bin_dir = tmp_path / 'bin'
+            secret_dump = tmp_path / 'secret-values.log'
+            _write_executable(
+                bin_dir / 'gh',
+                '#!/usr/bin/env python3\n'
+                'import json, os, sys\n'
+                'args = sys.argv[1:]\n'
+                'with open(os.environ["TEST_CALL_LOG"], "a") as log:\n'
+                '    log.write("gh " + " ".join(args) + "\\n")\n'
+                'if args[:1] == ["api"] and "repos/studio/example-android" in args:\n'
+                '    print(json.dumps({"id": 12345, "owner": {"id": 67890}, "default_branch": "main"}))\n'
+                'elif args[:2] == ["secret", "set"]:\n'
+                '    value = sys.stdin.read()\n'
+                '    with open(os.environ["TEST_SECRET_DUMP"], "a") as dump:\n'
+                '        dump.write(f"{args[2]}={len(value)}\\n")\n',
+            )
+            _write_executable(
+                bin_dir / 'keytool',
+                '#!/usr/bin/env python3\n'
+                'import os, pathlib, sys\n'
+                'args = sys.argv[1:]\n'
+                'with open(os.environ["TEST_CALL_LOG"], "a") as log:\n'
+                '    log.write("keytool " + " ".join(args) + "\\n")\n'
+                'if "-genkeypair" in args:\n'
+                '    ks = pathlib.Path(args[args.index("-keystore") + 1])\n'
+                '    ks.write_bytes(b"mock-pkcs12-keystore")\n'
+                'elif "-exportcert" in args:\n'
+                '    sys.stdout.buffer.write(b"mock-der-cert")\n',
+            )
+            env['TEST_SECRET_DUMP'] = str(secret_dump)
+
+            result = subprocess.run(
+                [str(SCRIPT), '--product-dir', str(product_dir), '--generate-keystore'],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, msg=f'stdout={result.stdout}\nstderr={result.stderr}')
+            self.assertIn('WebAuthn origin: android:apk-key-hash:', result.stdout)
+            keystore_path = tmp_path / 'state' / 'hypertext-studio' / 'signing' / 'example-app' / 'upload.jks'
+            self.assertTrue(keystore_path.exists())
+            self.assertEqual(keystore_path.stat().st_mode & 0o777, 0o600)
+            calls = log_file.read_text()
+            self.assertIn('gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64 --repo studio/example-android --env staging', calls)
+            self.assertIn('gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD --repo studio/example-android --env staging', calls)
+            self.assertIn('gh secret set ANDROID_UPLOAD_KEY_ALIAS --repo studio/example-android --env staging', calls)
+            self.assertIn('gh secret set ANDROID_UPLOAD_KEY_PASSWORD --repo studio/example-android --env staging', calls)
+            saved = dict(line.split('=', 1) for line in secret_dump.read_text().splitlines())
+            self.assertGreater(int(saved['ANDROID_UPLOAD_KEYSTORE_BASE64']), 0)
+            self.assertGreater(int(saved['ANDROID_UPLOAD_KEYSTORE_PASSWORD']), 0)
+            self.assertEqual(int(saved['ANDROID_UPLOAD_KEY_ALIAS']), len('upload'))
+            self.assertEqual(
+                saved['ANDROID_UPLOAD_KEY_PASSWORD'],
+                saved['ANDROID_UPLOAD_KEYSTORE_PASSWORD'],
+            )
+
 
 if __name__ == '__main__':
     unittest.main()
