@@ -37,8 +37,26 @@ class ProviderTests(unittest.TestCase):
         plan = module.cloud_run_plan({"id": "api", "deploy": {"project": "project", "region": "us-central1", "service": "api", "health_path": "/health"}}, {"image": "registry/api@sha256:" + "a" * 64, "revision": "api-candidate-42"}, "production")
         self.assertIn("--no-traffic", plan[0])
         self.assertIn("registry/api@sha256:" + "a" * 64, plan[0])
+        self.assertEqual(plan[0][plan[0].index("--min-instances") + 1], "0")
         self.assertIn("update-traffic", plan[-1])
         self.assertIn("api-candidate-42=100", plan[-1])
+
+    def test_cloud_run_requires_explicit_opt_in_for_min_instances(self):
+        module = self.module()
+        digest = "registry/api@sha256:" + "a" * 64
+        plan = module.cloud_run_plan(
+            {"id": "api", "deploy": {"project": "project", "region": "us-central1", "service": "api", "min_instances": 2}},
+            {"image": digest, "revision": "api-candidate-42"},
+            "production",
+        )
+        self.assertEqual(plan[0][plan[0].index("--min-instances") + 1], "2")
+        for invalid in (-1, "1", True):
+            with self.assertRaises(ValueError):
+                module.cloud_run_plan(
+                    {"id": "api", "deploy": {"project": "project", "region": "us-central1", "service": "api", "min_instances": invalid}},
+                    {"image": digest, "revision": "api-candidate-42"},
+                    "production",
+                )
 
     def test_worker_uses_prebuilt_code_without_bundling(self):
         module = self.module()
