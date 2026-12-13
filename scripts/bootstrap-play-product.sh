@@ -63,7 +63,10 @@ if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
 fi
 
 echo "Step 2/7: Verifying GitHub CLI and repository metadata for $REPO..."
-gh auth status >/dev/null 2>&1 || gh auth login
+if ! gh auth status >/dev/null 2>&1; then
+  echo "GitHub CLI is not authenticated. Run 'gh auth refresh -h github.com -s repo,workflow' and retry." >&2
+  exit 1
+fi
 REPO_JSON="$(gh api "repos/$REPO")"
 REPOSITORY_ID="$(printf '%s' "$REPO_JSON" | jq -r '.id')"
 OWNER_ID="$(printf '%s' "$REPO_JSON" | jq -r '.owner.id')"
