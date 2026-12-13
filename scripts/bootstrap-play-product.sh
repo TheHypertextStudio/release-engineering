@@ -63,21 +63,19 @@ if [[ -n "$PRODUCT_DIR" ]]; then
 import sys
 from studio.config import load_config
 
-config = load_config(sys.argv[1])
+data = load_config(sys.argv[1]).data
 play = next(
     (
         component
-        for component in config.get("components", [])
+        for component in data.get("components", [])
         if component.get("distribution") == "play"
     ),
     {},
 )
-print(config.get("product", ""))
-print(config.get("repository", ""))
-print(play.get("application_id", ""))
+print(f"{data.get('product', '')}\t{data.get('repository', '')}\t{play.get('application_id', '')}")
 PY
   )"
-  IFS=$'\n' read -r MANIFEST_PRODUCT MANIFEST_REPO MANIFEST_PACKAGE_ID <<<"$RESOLVED_FIELDS"
+  IFS=$'\t' read -r MANIFEST_PRODUCT MANIFEST_REPO MANIFEST_PACKAGE_ID <<<"$RESOLVED_FIELDS"
   PRODUCT="${PRODUCT:-${MANIFEST_PRODUCT:-}}"
   REPO="${REPO:-${MANIFEST_REPO:-}}"
   PACKAGE_ID="${PACKAGE_ID:-${MANIFEST_PACKAGE_ID:-}}"
@@ -116,6 +114,7 @@ if ! gcloud projects describe "$GCP_PROJECT" >/dev/null 2>&1; then
   gcloud projects create "$GCP_PROJECT" --name="$PRODUCT Release"
 fi
 gcloud config set project "$GCP_PROJECT" >/dev/null
+gcloud auth application-default set-quota-project "$GCP_PROJECT" >/dev/null 2>&1 || true
 gcloud services enable \
   iam.googleapis.com \
   iamcredentials.googleapis.com \
