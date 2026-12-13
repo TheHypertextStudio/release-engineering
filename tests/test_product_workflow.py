@@ -171,7 +171,18 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request' && github.event.repository.private == false", emulator['if'])
         self.assertIn('fromJSON(needs.plan.outputs.emulators)', str(emulator['strategy']['matrix']))
         self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
-        runner = next(step for step in emulator['steps'] if 'android-emulator-runner@' in step.get('uses', ''))
+        cleanup = next(
+            (i, step)
+            for i, step in enumerate(emulator['steps'])
+            if '/usr/share/dotnet' in step.get('run', '')
+        )
+        self.assertIn('/opt/hostedtoolcache/CodeQL', cleanup[1]['run'])
+        runner_index, runner = next(
+            (i, step)
+            for i, step in enumerate(emulator['steps'])
+            if 'android-emulator-runner@' in step.get('uses', '')
+        )
+        self.assertLess(cleanup[0], runner_index)
         self.assertIn('./run connected', runner['with']['script'])
         self.assertIn('--variant', runner['with']['script'])
         # A cold CI emulator often shows a System UI ANR dialog that takes window focus from every test.

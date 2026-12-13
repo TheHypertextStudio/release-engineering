@@ -278,6 +278,18 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Free disk space for the Android emulator
+        run: |
+          # Hosted ubuntu-latest images drop to ~7.3 GB free after installing the API 35
+          # system image, below the 7372.8 MB userdata partition requirement.
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
       - run: ./run setup --component "$STUDIO_COMPONENT"
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         if: matrix.api_level != ''
