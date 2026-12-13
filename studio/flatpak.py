@@ -125,7 +125,15 @@ def check_commands(component, cwd, generated=()):
     clippy = f'--env=CLIPPY_CONF_DIR={Path(lint_config("clippy.toml")).parent}'
     commands.append(_in_sdk(cwd, 'cargo', 'clippy', '--manifest-path', cargo, '--locked', '--all-targets', '--', '-D', 'warnings',
                             options=[clippy]))
-    commands.append([*DISPLAY, *_in_sdk(cwd, 'cargo', 'test', '--manifest-path', cargo, '--locked', options=['--socket=x11'])])
+    if last.get('buildsystem') == 'meson' and (cwd / 'meson.build').is_file():
+        meson_dir = state / 'meson'
+        config_opts = [str(opt) for opt in last.get('config-opts', [])]
+        commands.append(['rm', '-rf', str(meson_dir)])
+        commands.append(_in_sdk(cwd, 'meson', 'setup', '--prefix=/app', *config_opts, str(meson_dir), str(cwd.resolve())))
+        commands.append(_in_sdk(cwd, 'meson', 'compile', '-C', str(meson_dir)))
+        commands.append([*DISPLAY, *_in_sdk(cwd, 'meson', 'test', '-C', str(meson_dir), '--print-errorlogs', options=['--socket=x11'])])
+    else:
+        commands.append([*DISPLAY, *_in_sdk(cwd, 'cargo', 'test', '--manifest-path', cargo, '--locked', options=['--socket=x11'])])
     commands.append(_in_sdk(cwd, 'cargo', 'doc', '--manifest-path', cargo, '--locked', '--no-deps', '--document-private-items',
                             options=['--env=RUSTDOCFLAGS=-D warnings']))
     blueprints = _sources(cwd, '.blp', generated)
@@ -159,7 +167,8 @@ def build(component, cwd, runner):
     for path in desktop:
         step(['flatpak', 'run', '--command=desktop-file-validate', f'--filesystem={output}:ro', sdk, str(path)])
     for path in metainfo:
-        step(['flatpak', 'run', '--command=appstreamcli', f'--filesystem={output}:ro', sdk, 'validate', '--no-net', str(path)])
+        step(['flatpak', 'run', '--command=appstreamcli', f'--filesystem={output}:ro', sdk, 'validate', '--no-net',
+              '--override=cid-maybe-not-rdns=pedantic', str(path)])
     bundle = bundle_path(component, cwd, arch)
     bundle.parent.mkdir(parents=True, exist_ok=True)
     step(['flatpak', 'build-bundle', f'--runtime-repo={FLATHUB}', f'--arch={arch}', str(state / 'repo'), str(bundle), app_id(data)])

@@ -123,6 +123,23 @@ class FlatpakCommandTests(FlatpakProduct):
         self.assertTrue(any('cargo doc' in line and 'RUSTDOCFLAGS=-D warnings' in line for line in rust))
         self.assertTrue(any('blueprint-compiler format' in line and line.endswith('data/resources/ui/window.blp') for line in rust))
 
+    def test_meson_flatpak_runs_meson_setup_compile_and_test_inside_the_sdk(self):
+        (self.app / 'meson.build').write_text("project('logdate', 'rust')\n")
+        data = manifest()
+        data['modules'][-1]['config-opts'] = ['-Dprofile=default', '-Denvironment=production']
+        self.write_manifest(data)
+        commands = check_commands(self.component(), self.app)
+        lines = [' '.join(command) for command in commands]
+        self.assertFalse(any('cargo test' in line for line in lines))
+        setup = next(command for command in commands if 'meson' in command and 'setup' in command)
+        self.assertIn('-Dprofile=default', setup)
+        self.assertIn('-Denvironment=production', setup)
+        self.assertTrue(any('meson compile -C' in line for line in lines))
+        test = next(command for command in commands if 'meson' in command and 'test' in command)
+        self.assertEqual(test[0], 'xvfb-run')
+        self.assertIn('--socket=x11', test)
+        self.assertIn('--print-errorlogs', test)
+
     def test_rust_inside_the_sdk_is_the_pinned_toolchain(self):
         commands = check_commands(self.component(), self.app)
         clippy = next(command for command in commands if 'clippy' in command)
