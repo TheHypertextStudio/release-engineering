@@ -20,7 +20,8 @@ locals {
 }
 
 data "google_storage_bucket" "distribution" {
-  name = var.distribution_bucket
+  count = var.distribution_bucket != "" ? 1 : 0
+  name  = var.distribution_bucket
 }
 
 resource "google_service_account" "lifecycle" {
@@ -88,7 +89,8 @@ resource "google_secret_manager_secret_iam_member" "promotion" {
 }
 
 resource "google_storage_bucket_iam_member" "publisher" {
-  bucket = data.google_storage_bucket.distribution.name
+  count  = var.distribution_bucket != "" ? 1 : 0
+  bucket = data.google_storage_bucket.distribution[0].name
   role   = "roles/storage.objectUser"
   member = "serviceAccount:${google_service_account.lifecycle["promote"].email}"
   condition {

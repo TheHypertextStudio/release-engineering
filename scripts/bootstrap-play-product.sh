@@ -6,9 +6,9 @@ set -euo pipefail
 REPO=""
 PRODUCT=""
 PACKAGE_ID=""
-GCP_PROJECT=""
+GCP_PROJECT="hypertext-studio-releases"
 REGION="us-central1"
-DISTRIBUTION_BUCKET="hypertext-studio-releases"
+DISTRIBUTION_BUCKET=""
 PRODUCT_DIR=""
 
 usage() {
@@ -20,9 +20,9 @@ Options:
   --repo <owner/repo>           GitHub repository (overrides studio.yaml)
   --product <name>              Studio product id (overrides studio.yaml)
   --package-id <id>             Android applicationId (overrides studio.yaml)
-  --gcp-project <id>            GCP project id for WIF/service accounts (required)
+  --gcp-project <id>            GCP project id for WIF/service accounts (default: hypertext-studio-releases)
   --region <region>             GCP region (default: us-central1)
-  --distribution-bucket <name>  Existing GCS distribution bucket (default: hypertext-studio-releases)
+  --distribution-bucket <name>  Optional GCS distribution bucket (disabled when empty)
   -h, --help                    Show this help
 EOF
 }
@@ -82,7 +82,7 @@ PY
 fi
 
 if [[ -z "$REPO" || -z "$PRODUCT" || -z "$PACKAGE_ID" || -z "$GCP_PROJECT" ]]; then
-  echo "Missing required options. Pass --gcp-project and either --product-dir or --repo/--product/--package-id." >&2
+  echo "Missing required options. Pass --product-dir or --repo/--product/--package-id (plus non-empty --gcp-project)." >&2
   usage >&2
   exit 2
 fi
@@ -118,15 +118,16 @@ gcloud auth application-default set-quota-project "$GCP_PROJECT" >/dev/null 2>&1
 gcloud services enable \
   iam.googleapis.com \
   iamcredentials.googleapis.com \
-  secretmanager.googleapis.com \
   androidpublisher.googleapis.com \
   playdeveloperreporting.googleapis.com \
-  storage.googleapis.com \
   --project="$GCP_PROJECT"
 
-if ! gcloud storage buckets describe "gs://$DISTRIBUTION_BUCKET" >/dev/null 2>&1; then
-  echo "  -> Creating distribution bucket gs://$DISTRIBUTION_BUCKET..."
-  gcloud storage buckets create "gs://$DISTRIBUTION_BUCKET" --project="$GCP_PROJECT" --location="$REGION" --uniform-bucket-level-access
+if [[ -n "$DISTRIBUTION_BUCKET" ]]; then
+  gcloud services enable storage.googleapis.com --project="$GCP_PROJECT"
+  if ! gcloud storage buckets describe "gs://$DISTRIBUTION_BUCKET" >/dev/null 2>&1; then
+    echo "  -> Creating distribution bucket gs://$DISTRIBUTION_BUCKET..."
+    gcloud storage buckets create "gs://$DISTRIBUTION_BUCKET" --project="$GCP_PROJECT" --location="$REGION" --uniform-bucket-level-access
+  fi
 fi
 
 echo "Step 4/7: Provisioning Workload Identity Federation and service accounts via Terraform..."
