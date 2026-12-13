@@ -10,6 +10,7 @@ GCP_PROJECT="hypertext-studio-releases"
 REGION="us-central1"
 DISTRIBUTION_BUCKET=""
 PRODUCT_DIR=""
+GENERATE_KEYSTORE=false
 
 usage() {
   cat <<'EOF'
@@ -23,6 +24,7 @@ Options:
   --gcp-project <id>            GCP project id for WIF/service accounts (default: hypertext-studio-releases)
   --region <region>             GCP region (default: us-central1)
   --distribution-bucket <name>  Optional GCS distribution bucket (disabled when empty)
+  --generate-keystore           Generate a PKCS12 upload keystore locally and save all 4 GitHub secrets
   -h, --help                    Show this help
 EOF
 }
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --region) REGION="${2:?Missing value for --region}"; shift 2 ;;
     --distribution-bucket) DISTRIBUTION_BUCKET="${2:?Missing value for --distribution-bucket}"; shift 2 ;;
     --product-dir) PRODUCT_DIR="${2:?Missing value for --product-dir}"; shift 2 ;;
+    --generate-keystore) GENERATE_KEYSTORE=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -182,34 +185,108 @@ has_secret() {
   grep -qx "$name" <<<"$EXISTING_STAGING_SECRETS" || grep -qx "$name" <<<"$EXISTING_REPO_SECRETS"
 }
 
+generate_upload_keystore() {
+  if ! command -v keytool >/dev/null 2>&1; then
+    echo "Missing required command to generate an upload keystore: keytool" >&2
+    exit 1
+  fi
+  local signing_dir keystore_path keystore_alias keystore_pass keystore_b64 cert_hashes sha256_hex webauthn_origin
+  signing_dir="${XDG_STATE_HOME:-${HOME:?HOME is required}/.local/state}/hypertext-studio/signing/$PRODUCT"
+  mkdir -p "$signing_dir"
+  chmod 700 "$signing_dir"
+  keystore_path="$signing_dir/upload.jks"
+  keystore_alias="upload"
+  if [[ -e "$keystore_path" ]]; then
+    echo "Keystore already exists at $keystore_path; pass its path directly or move it aside before generating a new one." >&2
+    exit 1
+  fi
+  keystore_pass="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  STUDIO_KS_PASS="$keystore_pass" keytool -genkeypair \
+    -noprompt \
+    -keystore "$keystore_path" \
+    -storetype PKCS12 \
+    -alias "$keystore_alias" \
+    -keyalg RSA \
+    -keysize 2048 \
+    -validity 10000 \
+    -dname "CN=$PRODUCT, O=Hypertext Studio" \
+    -storepass:env STUDIO_KS_PASS \
+    -keypass:env STUDIO_KS_PASS >/dev/null
+  chmod 600 "$keystore_path"
+  keystore_b64="$(base64 < "$keystore_path" | tr -d '\n')"
+  printf '%s' "$keystore_b64" | gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64 --repo "$REPO" --env staging
+  printf '%s' "$keystore_pass" | gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD --repo "$REPO" --env staging
+  printf '%s' "$keystore_alias" | gh secret set ANDROID_UPLOAD_KEY_ALIAS --repo "$REPO" --env staging
+  printf '%s' "$keystore_pass" | gh secret set ANDROID_UPLOAD_KEY_PASSWORD --repo "$REPO" --env staging
+  cert_hashes="$(
+    STUDIO_KS_PASS="$keystore_pass" keytool -exportcert \
+      -keystore "$keystore_path" \
+      -alias "$keystore_alias" \
+      -storepass:env STUDIO_KS_PASS | python3 -c '
+import base64, hashlib, sys
+digest = hashlib.sha256(sys.stdin.buffer.read()).digest()
+print(":".join(f"{b:02X}" for b in digest) + "\tandroid:apk-key-hash:" + base64.urlsafe_b64encode(digest).decode().rstrip("="))
+'
+  )"
+  unset STUDIO_KS_PASS keystore_pass keystore_b64
+  IFS=$'\t' read -r sha256_hex webauthn_origin <<<"$cert_hashes"
+  echo "  -> Generated upload keystore: $keystore_path (alias: $keystore_alias, mode: 0600)"
+  echo "     Saved all 4 ANDROID_UPLOAD_* secrets to staging environment."
+  echo "     Public certificate SHA-256: $sha256_hex"
+  echo "     WebAuthn origin: $webauthn_origin"
+}
+
+MISSING_KEYSTORE_SECRETS=false
 for secret_name in \
   ANDROID_UPLOAD_KEYSTORE_BASE64 \
   ANDROID_UPLOAD_KEYSTORE_PASSWORD \
   ANDROID_UPLOAD_KEY_ALIAS \
   ANDROID_UPLOAD_KEY_PASSWORD; do
   if ! has_secret "$secret_name"; then
-    echo "  -> Secret $secret_name is missing in $REPO (staging/repo)."
-    if [[ "$secret_name" == "ANDROID_UPLOAD_KEYSTORE_BASE64" ]]; then
-      read -r -p "     Path to upload keystore .jks (or paste base64 directly): " INPUT_VAL
-      if [[ -f "$INPUT_VAL" ]]; then
-        SECRET_VAL="$(base64 < "$INPUT_VAL" | tr -d '\n')"
-      else
-        SECRET_VAL="$INPUT_VAL"
-      fi
-    else
-      read -r -s -p "     Enter value for $secret_name: " SECRET_VAL
-      echo ""
-    fi
-    if [[ -n "${SECRET_VAL:-}" ]]; then
-      printf '%s' "$SECRET_VAL" | gh secret set "$secret_name" --repo "$REPO" --env staging
-      echo "     Saved $secret_name to staging environment."
-    else
-      echo "     Skipped empty $secret_name; Play candidate upload will fail until set." >&2
-    fi
-  else
-    echo "  -> Found existing secret $secret_name."
+    MISSING_KEYSTORE_SECRETS=true
+    break
   fi
 done
+
+if [[ "$MISSING_KEYSTORE_SECRETS" == "false" ]]; then
+  echo "  -> Found all 4 existing Android upload signing secrets."
+elif [[ "$GENERATE_KEYSTORE" == "true" ]]; then
+  generate_upload_keystore
+else
+  for secret_name in \
+    ANDROID_UPLOAD_KEYSTORE_BASE64 \
+    ANDROID_UPLOAD_KEYSTORE_PASSWORD \
+    ANDROID_UPLOAD_KEY_ALIAS \
+    ANDROID_UPLOAD_KEY_PASSWORD; do
+    if ! has_secret "$secret_name"; then
+      echo "  -> Secret $secret_name is missing in $REPO (staging/repo)."
+      if [[ "$secret_name" == "ANDROID_UPLOAD_KEYSTORE_BASE64" ]]; then
+        INPUT_VAL=""
+        read -r -p "     Path to existing upload .jks (paste base64, or press Enter/'G' to generate one automatically): " INPUT_VAL || INPUT_VAL=""
+        if [[ -z "$INPUT_VAL" || "$INPUT_VAL" == "g" || "$INPUT_VAL" == "G" ]]; then
+          generate_upload_keystore
+          break
+        elif [[ -f "$INPUT_VAL" ]]; then
+          SECRET_VAL="$(base64 < "$INPUT_VAL" | tr -d '\n')"
+        else
+          SECRET_VAL="$INPUT_VAL"
+        fi
+      else
+        SECRET_VAL=""
+        read -r -s -p "     Enter value for $secret_name: " SECRET_VAL || SECRET_VAL=""
+        echo ""
+      fi
+      if [[ -n "${SECRET_VAL:-}" ]]; then
+        printf '%s' "$SECRET_VAL" | gh secret set "$secret_name" --repo "$REPO" --env staging
+        echo "     Saved $secret_name to staging environment."
+      else
+        echo "     Skipped empty $secret_name; Play candidate upload will fail until set." >&2
+      fi
+    else
+      echo "  -> Found existing secret $secret_name."
+    fi
+  done
+fi
 
 echo "Step 6/7: One-time Google Play Console actions required..."
 cat <<EOF
