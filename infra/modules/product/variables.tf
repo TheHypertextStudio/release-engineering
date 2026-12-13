@@ -7,7 +7,10 @@ variable "product" {
   }
 }
 variable "region" { type = string }
-variable "distribution_bucket" { type = string }
+variable "distribution_bucket" {
+  type    = string
+  default = ""
+}
 variable "repository_id" { type = string }
 variable "owner_id" { type = string }
 variable "default_branch" { type = string }
