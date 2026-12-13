@@ -91,7 +91,8 @@ class ProductPipelineTests(unittest.TestCase):
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
                    'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'reconcile': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
-                   'diagnose': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
+                   'diagnose': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
+                   'tracks': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
         for name, runs_on in planned.items():
             self.assertEqual(self.jobs[name]['runs-on'], runs_on, name)
         for name in ('linux_runner', 'mac_runner', 'candidate_runner', 'promote_runner', 'installer_runner'):

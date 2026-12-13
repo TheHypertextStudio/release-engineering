@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Idempotent turnkey bootstrap for Hypertext Studio Play products using
+# TheHypertextStudio/release-engineering/infra/modules/product.
+set -euo pipefail
+
+REPO="TheHypertextStudio/docket-android"
+PRODUCT="docket"
+PACKAGE_ID="studio.hypertext.apps.docket"
+GCP_PROJECT="hypertext-docket-release"
+REGION="us-central1"
+DISTRIBUTION_BUCKET="hypertext-studio-releases"
+PRODUCT_DIR=""
+
+usage() {
+  cat <<'EOF'
+Usage: bootstrap-play-product.sh [options]
+
+Options:
+  --repo <owner/repo>           GitHub repository (default: TheHypertextStudio/docket-android)
+  --product <name>              Studio product id (default: docket)
+  --package-id <id>             Android applicationId (default: studio.hypertext.apps.docket)
+  --gcp-project <id>            GCP project id for WIF/service accounts (default: hypertext-docket-release)
+  --region <region>             GCP region (default: us-central1)
+  --distribution-bucket <name>  Existing GCS distribution bucket (default: hypertext-studio-releases)
+  --product-dir <path>          Local checkout of the Android repo (optional)
+  -h, --help                    Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo) REPO="${2:?Missing value for --repo}"; shift 2 ;;
+    --product) PRODUCT="${2:?Missing value for --product}"; shift 2 ;;
+    --package-id) PACKAGE_ID="${2:?Missing value for --package-id}"; shift 2 ;;
+    --gcp-project) GCP_PROJECT="${2:?Missing value for --gcp-project}"; shift 2 ;;
+    --region) REGION="${2:?Missing value for --region}"; shift 2 ;;
+    --distribution-bucket) DISTRIBUTION_BUCKET="${2:?Missing value for --distribution-bucket}"; shift 2 ;;
+    --product-dir) PRODUCT_DIR="${2:?Missing value for --product-dir}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ENGINE_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)"
+MODULE_DIR="$ENGINE_ROOT/infra/modules/product"
+
+for cmd in gcloud gh terraform jq; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "Missing required command: $cmd" >&2
+    exit 1
+  fi
+done
+
+echo "Step 1/7: Checking Google Cloud authentication..."
+if ! gcloud auth print-access-token >/dev/null 2>&1; then
+  echo "  -> Launching gcloud auth login..."
+  gcloud auth login
+fi
+if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
+  echo "  -> Launching gcloud auth application-default login..."
+  gcloud auth application-default login
+fi
+
+echo "Step 2/7: Verifying GitHub CLI and repository metadata for $REPO..."
+gh auth status >/dev/null 2>&1 || gh auth login
+REPO_JSON="$(gh api "repos/$REPO")"
+REPOSITORY_ID="$(printf '%s' "$REPO_JSON" | jq -r '.id')"
+OWNER_ID="$(printf '%s' "$REPO_JSON" | jq -r '.owner.id')"
+DEFAULT_BRANCH="$(printf '%s' "$REPO_JSON" | jq -r '.default_branch')"
+echo "  -> repository_id=$REPOSITORY_ID owner_id=$OWNER_ID default_branch=$DEFAULT_BRANCH"
+
+echo "Step 3/7: Ensuring GCP project $GCP_PROJECT and required APIs..."
+if ! gcloud projects describe "$GCP_PROJECT" >/dev/null 2>&1; then
+  echo "  -> Creating GCP project $GCP_PROJECT..."
+  gcloud projects create "$GCP_PROJECT" --name="$PRODUCT Release"
+fi
+gcloud config set project "$GCP_PROJECT" >/dev/null
+gcloud services enable \
+  iam.googleapis.com \
+  iamcredentials.googleapis.com \
+  secretmanager.googleapis.com \
+  androidpublisher.googleapis.com \
+  playdeveloperreporting.googleapis.com \
+  storage.googleapis.com \
+  --project="$GCP_PROJECT"
+
+if ! gcloud storage buckets describe "gs://$DISTRIBUTION_BUCKET" >/dev/null 2>&1; then
+  echo "  -> Creating distribution bucket gs://$DISTRIBUTION_BUCKET..."
+  gcloud storage buckets create "gs://$DISTRIBUTION_BUCKET" --project="$GCP_PROJECT" --location="$REGION" --uniform-bucket-level-access
+fi
+
+echo "Step 4/7: Provisioning Workload Identity Federation and service accounts via Terraform..."
+TF_DIR="${XDG_STATE_HOME:-${HOME:?HOME is required}/.local/state}/hypertext-studio/bootstrap/$PRODUCT"
+mkdir -p "$TF_DIR"
+cat > "$TF_DIR/main.tf" <<EOF
+module "product" {
+  source              = "$MODULE_DIR"
+  project_id          = "$GCP_PROJECT"
+  product             = "$PRODUCT"
+  region              = "$REGION"
+  distribution_bucket = "$DISTRIBUTION_BUCKET"
+  repository_id       = "$REPOSITORY_ID"
+  owner_id            = "$OWNER_ID"
+  default_branch      = "$DEFAULT_BRANCH"
+}
+
+output "workload_identity_providers" {
+  value = module.product.workload_identity_providers
+}
+
+output "service_accounts" {
+  value = module.product.service_accounts
+}
+EOF
+terraform -chdir="$TF_DIR" init -upgrade=false >/dev/null
+terraform -chdir="$TF_DIR" apply -auto-approve
+
+TF_OUT="$(terraform -chdir="$TF_DIR" output -json)"
+STAGING_WIF="$(printf '%s' "$TF_OUT" | jq -r '.workload_identity_providers.value.candidate')"
+STAGING_SA="$(printf '%s' "$TF_OUT" | jq -r '.service_accounts.value.candidate')"
+PROD_WIF="$(printf '%s' "$TF_OUT" | jq -r '.workload_identity_providers.value.promote')"
+PROD_SA="$(printf '%s' "$TF_OUT" | jq -r '.service_accounts.value.promote')"
+
+echo "Step 5/7: Binding GitHub environments (staging, production) and Play upload secrets on $REPO..."
+gh api --method PUT "repos/$REPO/environments/staging" >/dev/null
+gh api --method PUT "repos/$REPO/environments/production" >/dev/null
+
+gh variable set STUDIO_STAGING_WIF_PROVIDER --repo "$REPO" --env staging --body "$STAGING_WIF"
+gh variable set STUDIO_STAGING_SERVICE_ACCOUNT --repo "$REPO" --env staging --body "$STAGING_SA"
+# Health jobs may run in production when health_access is enabled, so mirror staging variables at repo scope too.
+gh variable set STUDIO_STAGING_WIF_PROVIDER --repo "$REPO" --body "$STAGING_WIF"
+gh variable set STUDIO_STAGING_SERVICE_ACCOUNT --repo "$REPO" --body "$STAGING_SA"
+
+gh variable set STUDIO_PRODUCTION_WIF_PROVIDER --repo "$REPO" --env production --body "$PROD_WIF"
+gh variable set STUDIO_PRODUCTION_SERVICE_ACCOUNT --repo "$REPO" --env production --body "$PROD_SA"
+
+EXISTING_STAGING_SECRETS="$(gh secret list --repo "$REPO" --env staging --json name --jq '.[].name' || true)"
+EXISTING_REPO_SECRETS="$(gh secret list --repo "$REPO" --json name --jq '.[].name' || true)"
+has_secret() {
+  local name="$1"
+  grep -qx "$name" <<<"$EXISTING_STAGING_SECRETS" || grep -qx "$name" <<<"$EXISTING_REPO_SECRETS"
+}
+
+for secret_name in \
+  ANDROID_UPLOAD_KEYSTORE_BASE64 \
+  ANDROID_UPLOAD_KEYSTORE_PASSWORD \
+  ANDROID_UPLOAD_KEY_ALIAS \
+  ANDROID_UPLOAD_KEY_PASSWORD; do
+  if ! has_secret "$secret_name"; then
+    echo "  -> Secret $secret_name is missing in $REPO (staging/repo)."
+    if [[ "$secret_name" == "ANDROID_UPLOAD_KEYSTORE_BASE64" ]]; then
+      read -r -p "     Path to upload keystore .jks (or paste base64 directly): " INPUT_VAL
+      if [[ -f "$INPUT_VAL" ]]; then
+        SECRET_VAL="$(base64 < "$INPUT_VAL" | tr -d '\n')"
+      else
+        SECRET_VAL="$INPUT_VAL"
+      fi
+    else
+      read -r -s -p "     Enter value for $secret_name: " SECRET_VAL
+      echo ""
+    fi
+    if [[ -n "${SECRET_VAL:-}" ]]; then
+      printf '%s' "$SECRET_VAL" | gh secret set "$secret_name" --repo "$REPO" --env staging
+      echo "     Saved $secret_name to staging environment."
+    else
+      echo "     Skipped empty $secret_name; Play candidate upload will fail until set." >&2
+    fi
+  else
+    echo "  -> Found existing secret $secret_name."
+  fi
+done
+
+echo "Step 6/7: One-time Google Play Console actions required..."
+cat <<EOF
+
+  Open Google Play Console (https://play.google.com/console):
+    1) Users and permissions -> Invite new users:
+       - $STAGING_SA
+         Permissions on $PACKAGE_ID:
+           * View app information and download bulk reports
+           * Release apps to testing tracks
+       - $PROD_SA
+         Permissions on $PACKAGE_ID:
+           * View app information and download bulk reports
+           * Release to production, exclude devices, and use Play App Signing
+           * Release apps to testing tracks
+    2) On $PACKAGE_ID -> Testing -> Open testing (beta):
+       - Ensure Open testing is enabled and Data Safety / Content Rating / Privacy Policy
+         forms are submitted so https://play.google.com/apps/testing/$PACKAGE_ID activates.
+
+EOF
+if [[ -t 0 ]]; then
+  read -r -p "Press Enter once Play Console permissions are granted to continue..." _
+fi
+
+echo "Step 7/7: Verifying Cloudflare authentication and Play track access..."
+if command -v wrangler >/dev/null 2>&1; then
+  if ! wrangler whoami >/dev/null 2>&1; then
+    echo "  -> Cloudflare Wrangler is not authenticated; run: wrangler login"
+  else
+    echo "  -> Cloudflare Wrangler authenticated."
+  fi
+fi
+
+if [[ -n "$PRODUCT_DIR" && -f "$PRODUCT_DIR/studio.yaml" && -x "$PRODUCT_DIR/run" ]]; then
+  echo "  -> Running ./run conform and checking Play tracks in $PRODUCT_DIR..."
+  (cd "$PRODUCT_DIR" && ./run conform)
+  if command -v gcloud >/dev/null 2>&1; then
+    (cd "$PRODUCT_DIR" && ./run release tracks) || echo "  -> Note: Play track check requires active Play Console permissions for your account or CI dispatch: gh workflow run studio.yml -R $REPO -f action=tracks"
+  fi
+else
+  echo "  -> Bootstrap complete. Trigger track inspection via: gh workflow run studio.yml -R $REPO -f action=tracks"
+fi

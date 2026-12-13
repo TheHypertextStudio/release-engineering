@@ -7,6 +7,8 @@ from .config import FORM_FACTORS
 from .network import urlopen
 
 API = 'https://androidpublisher.googleapis.com'
+PROMOTE_TRACKS = ('alpha', 'beta', 'production')
+STATUSES = ('completed', 'inProgress', 'halted')
 
 
 def version_code(build_number, component):
@@ -71,9 +73,29 @@ def _edit(component, client, change):
     return result
 
 
-def _release(edit, client, name, code):
-    client.request('PUT', f'{edit}/tracks/{name}', {'track': name, 'releases': [{'versionCodes': [str(code)], 'status': 'completed'}]})
-    return {'state': 'completed', 'track': name, 'version_code': int(code)}
+def _release(edit, client, name, code, *, status='completed', user_fraction=None, release_name=None, release_notes=None):
+    if status not in STATUSES:
+        raise ValueError(f'Unsupported Play release status: {status}')
+    release = {'versionCodes': [str(code)], 'status': status}
+    if user_fraction is not None:
+        fraction = float(user_fraction)
+        if not 0 < fraction <= 1:
+            raise ValueError('Play user fraction must be between 0 and 1')
+        if status in {'inProgress', 'halted'} and fraction < 1:
+            release['userFraction'] = fraction
+        elif status == 'inProgress':
+            raise ValueError('In-progress Play rollout requires user_fraction below 1')
+    elif status == 'inProgress':
+        raise ValueError('In-progress Play rollout requires user_fraction below 1')
+    if release_name:
+        release['name'] = str(release_name)
+    if release_notes:
+        release['releaseNotes'] = [{'language': 'en-US', 'text': str(release_notes)[:500]}]
+    client.request('PUT', f'{edit}/tracks/{name}', {'track': name, 'releases': [release]})
+    result = {'state': 'pending' if status == 'inProgress' else 'completed', 'track': name, 'version_code': int(code), 'status': status}
+    if 'userFraction' in release:
+        result['user_fraction'] = release['userFraction']
+    return result
 
 
 def upload(component, bundle, code, *, client=None):
@@ -87,7 +109,38 @@ def upload(component, bundle, code, *, client=None):
     return _edit(component, client, change)
 
 
-def promote(component, code, *, client=None):
-    """Assign the already uploaded, reviewed version code to production. Nothing is rebuilt or uploaded."""
+def tracks(component, *, client=None):
+    """Read current Play track state in an ephemeral edit without mutating tracks."""
     client = client or Client()
-    return _edit(component, client, lambda edit: _release(edit, client, track('production', component), code))
+    base = f'/androidpublisher/v3/applications/{component["application_id"]}'
+    edit = client.request('POST', f'{base}/edits', {})['id']
+    try:
+        response = client.request('GET', f'{base}/edits/{edit}/tracks')
+    finally:
+        client.request('DELETE', f'{base}/edits/{edit}')
+    summary = []
+    for item in response.get('tracks', []):
+        releases = []
+        for entry in item.get('releases', []):
+            record = {
+                'name': entry.get('name'),
+                'status': entry.get('status'),
+                'version_codes': [int(code) for code in entry.get('versionCodes', [])],
+            }
+            if 'userFraction' in entry:
+                record['user_fraction'] = entry['userFraction']
+            releases.append(record)
+        summary.append({'track': item.get('track'), 'releases': releases})
+    return {'application_id': component['application_id'], 'tracks': summary}
+
+
+def promote(component, code, *, target_track='production', user_fraction=None, status='completed',
+            release_notes=None, release_name=None, client=None):
+    """Assign the already uploaded, reviewed version code to alpha, beta, or production. Nothing is rebuilt or uploaded."""
+    if target_track not in PROMOTE_TRACKS:
+        raise ValueError(f'Play promotion target must be one of {", ".join(PROMOTE_TRACKS)}')
+    client = client or Client()
+    return _edit(component, client, lambda edit: _release(
+        edit, client, track(target_track, component), code,
+        status=status, user_fraction=user_fraction, release_name=release_name, release_notes=release_notes,
+    ))

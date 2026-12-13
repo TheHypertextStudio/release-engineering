@@ -560,12 +560,14 @@ class LifecycleTests(unittest.TestCase):
             (root / 'app.zip').write_bytes(b'app')
             candidate = write_candidate(root / 'candidate.json', dict(schema=1, id='12-1', product='curfew', repository='TheHypertextStudio/curfew', source_sha='a' * 40, tooling_revision='b' * 40, workflow_run_id=12, workflow_run_attempt=1, version='1.0.1', build_number=12, artifacts=[dict(component='app', channel='direct', path='app.zip', sha256=hashlib.sha256(b'app').hexdigest(), size=3)], checks={'app': 'passed'}, prerequisites={'signed': 'passed'}, compatibility={}))
             (root / 'review.json').write_text(json.dumps({'schema': 1, 'manifest_sha256': candidate.digest, 'reviewer': 'willie', 'checks': []}))
-            args = ['--root', str(root), 'release', 'promote', '--candidate', 'candidate.json', '--evidence', 'review.json']
+            args = ['--root', str(root), 'release', 'promote', '--candidate', 'candidate.json', '--evidence', 'review.json', '--track', 'beta', '--rollout', '0.5']
             with patch('studio.__main__.subprocess.run') as dispatch, redirect_stdout(io.StringIO()):
                 self.assertEqual(main(args), 0)
                 command = dispatch.call_args.args[0]
                 self.assertEqual(command[:4], ['gh', 'workflow', 'run', 'studio.yml'])
                 self.assertIn('promote=12-1', command)
                 self.assertIn('action=promote', command)
+                self.assertIn('track=beta', command)
+                self.assertIn('rollout=0.5', command)
                 self.assertTrue(any(item.startswith('evidence=') for item in command))
                 self.assertNotIn('build', command)

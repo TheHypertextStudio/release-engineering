@@ -418,7 +418,24 @@ def record_ready(config, candidate):
                        env=env,text=True,check=True,capture_output=True)
 
 
-def promote_component(config, candidate, component, environment):
+def _play_release_notes(candidate):
+    notes = candidate.path.parent / 'release-notes.md'
+    return notes.read_text().strip() if notes.is_file() else None
+
+
+def play_tracks(config):
+    from . import play
+    return {
+        'product': config.product,
+        'components': {
+            component['id']: play.tracks(component)
+            for component in config.components
+            if component.get('distribution') == 'play'
+        },
+    }
+
+
+def promote_component(config, candidate, component, environment, *, play_track='production', rollout=None):
     from .bindings import component as bound_component
     component=bound_component(candidate,component)
     matches = [item for item in candidate.data['artifacts'] if item['component'] == component['id']]
@@ -439,7 +456,18 @@ def promote_component(config, candidate, component, environment):
             raise CandidateError('Component must select one immutable artifact')
         if component['distribution'] == 'play':
             from . import play
-            return play.promote(component, matches[0]['version_code'])
+            if rollout is not None and not 0 < float(rollout) <= 1:
+                raise CandidateError('Play rollout fraction must be between 0 and 1')
+            staged = rollout is not None and float(rollout) < 1
+            return play.promote(
+                component,
+                matches[0]['version_code'],
+                target_track=play_track,
+                user_fraction=float(rollout) if staged else None,
+                status='inProgress' if staged else 'completed',
+                release_notes=_play_release_notes(candidate),
+                release_name=f'{play_track} {candidate.data["version"]}',
+            )
         from . import maven
         with tempfile.TemporaryDirectory() as staging:
             unpack(candidate.path.parent / matches[0]['path'], staging)
@@ -570,7 +598,10 @@ def _publish_record(config,candidate,journal,*,publish_hosting=True,state_overri
     return metadata
 
 
-def promote(config,candidate,review,journal_path):
+def promote(config,candidate,review,journal_path,*,play_track='production',rollout=None):
+    from . import play as _play
+    if play_track not in _play.PROMOTE_TRACKS:
+        raise CandidateError(f'Unsupported Play promotion track: {play_track}')
     selected_root = repository_relative_root(config.root)
     if candidate.data.get('product_root', '.') != selected_root:
         raise CandidateError('Candidate product root differs from the reviewed checkout')
@@ -583,6 +614,28 @@ def promote(config,candidate,review,journal_path):
         raise CandidateError('The workflow actor must be the reviewer named in authorization')
     journal=_open_journal(config,candidate,review,journal_path)
     _authorization_check(config,candidate)
+    if play_track in {'alpha', 'beta'}:
+        targets = [component for component in delivered(config.components) if component.get('distribution') == 'play']
+        if not targets:
+            raise CandidateError('Track promotion requires at least one delivered Play component')
+        for component in targets:
+            _authorization_check(config, candidate)
+            result = journal.perform(
+                f'{component["id"]}:play-{play_track}',
+                lambda c=component: promote_component(config, candidate, c, 'production', play_track=play_track, rollout=rollout),
+            )
+            if not isinstance(result, dict) or result.get('state') not in {'completed', 'pending'}:
+                raise CandidateError('Play track promotion did not complete')
+        return {
+            'schema': 1,
+            'product': config.product,
+            'candidate_id': candidate.data['id'],
+            'source_sha': candidate.data['source_sha'],
+            'manifest_sha256': candidate.digest,
+            'track': play_track,
+            'state': _promotion_state(journal),
+            'operations': journal.data['operations'],
+        }
     try:
         _authorization_check(config,candidate)
         # Dependency operations must complete before clients become available.
@@ -606,6 +659,10 @@ def promote(config,candidate,review,journal_path):
                     from . import store
                     journal.perform(component['id']+':store-upload',lambda c=component:store.upload(config,candidate,c,authorized_digest=candidate.digest))
                     journal.perform(component['id']+':store-review',lambda c=component:store.submit(config,candidate,c,authorized_digest=candidate.digest))
+            elif component.get('distribution') == 'play':
+                result = journal.perform(component['id'], lambda c=component: promote_component(config, candidate, c, 'production', play_track='production', rollout=rollout))
+                if not isinstance(result, dict) or result.get('state') not in {'completed', 'pending'}:
+                    raise CandidateError('Play promotion did not complete')
             else:
                 require_completed(journal.perform(component['id'],lambda c=component:promote_component(config,candidate,c,'production')))
 
@@ -707,7 +764,10 @@ def main():
                 from .recovery import withdraw
                 result=withdraw(config,candidate,args.output.parent/'journal.json')
             else:
-                result = reconcile_one(config,candidate,args.output.parent/'journal.json') if args.mode=='reconcile-one' else promote(config,candidate,review,args.output.parent / 'journal.json')
+                play_track = (os.environ.get('STUDIO_PLAY_TRACK') or 'production').strip() or 'production'
+                rollout_raw = (os.environ.get('STUDIO_PLAY_ROLLOUT') or '').strip()
+                rollout = float(rollout_raw) if rollout_raw else None
+                result = reconcile_one(config,candidate,args.output.parent/'journal.json') if args.mode=='reconcile-one' else promote(config,candidate,review,args.output.parent / 'journal.json', play_track=play_track, rollout=rollout)
             print(json.dumps(result))
             if result['state'] in {'failed','partial'}: raise SystemExit(1)
 

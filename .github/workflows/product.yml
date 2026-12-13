@@ -560,6 +560,8 @@ jobs:
       STUDIO_CANDIDATE_ID: ${{ github.event.inputs.promote }}
       STUDIO_RELEASE_ACTION: ${{ github.event.inputs.action }}
       STUDIO_REVIEW_EVIDENCE: ${{ github.event.inputs.evidence }}
+      STUDIO_PLAY_TRACK: ${{ github.event.inputs.track }}
+      STUDIO_PLAY_ROLLOUT: ${{ github.event.inputs.rollout }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -792,9 +794,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  tracks:
+    name: Play tracks
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'tracks'
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Authenticate the product workload identity
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
+      - name: Install the provider CLI
+        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
+      - name: Inspect live Play tracks
+        run: python -I -m studio --root . release tracks
+
   studio:
     name: studio
-    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, diagnose]
+    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, diagnose, tracks]
     if: always() && github.event.action != 'closed'
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-

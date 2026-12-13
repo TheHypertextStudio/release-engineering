@@ -14,7 +14,7 @@ locals {
   # Every product runs the same shared pipeline, so the GitHub environment
   # claim, not a workflow file name, separates staging from production.
   workflow_conditions = {
-    candidate = "assertion.job_workflow_ref == '${local.pipeline}' && assertion.environment == 'staging' && (assertion.event_name == 'push' || assertion.event_name == 'repository_dispatch' || assertion.event_name == 'workflow_dispatch')"
+    candidate = "assertion.job_workflow_ref == '${local.pipeline}' && assertion.environment == 'staging' && (assertion.event_name == 'push' || assertion.event_name == 'repository_dispatch' || assertion.event_name == 'workflow_dispatch' || assertion.event_name == 'schedule')"
     promote   = "assertion.job_workflow_ref == '${local.pipeline}' && assertion.environment == 'production' && assertion.event_name == 'workflow_dispatch'"
   }
 }
