@@ -15,7 +15,7 @@ KEY = base64.b64encode(b's' * 64 + b'p' * 32).decode()
 
 def fixture(root):
     (root / 'app.entitlements').write_bytes(plistlib.dumps({'com.apple.security.get-task-allow': False}))
-    component = {'id': 'app', 'kind': 'macos', 'path': '.', 'distribution': 'direct', 'project': 'App.xcodeproj', 'scheme': 'App', 'macos': {'app_name': 'App', 'bundle_id': 'dev.williecubed.app', 'entitlements': 'app.entitlements', 'nested_entitlements': {}}}
+    component = {'id': 'app', 'kind': 'macos', 'path': '.', 'distribution': 'direct', 'project': 'App.xcodeproj', 'scheme': 'App', 'macos': {'app_name': 'App', 'bundle_id': 'studio.hypertext.example.app', 'entitlements': 'app.entitlements', 'nested_entitlements': {}}}
     config = Config(root, {'product': 'app', 'components': [component], 'release': {'macos': {'team_id': 'TEAM', 'developer_id': 'Developer ID Application: Studio (TEAM)', 'notary_profile': 'studio-notary', 'sparkle': {'feed_url': 'https://example.com/appcast.xml', 'download_url': 'https://example.com/releases/', 'public_key': PUB, 'tools_path': str(root / 'tools')}}}})
     (root / 'tools').mkdir()
     for name in ('sign_update', 'generate_appcast'):
@@ -44,7 +44,7 @@ class NativeRunner:
             app = Path(command[command.index('-exportPath') + 1]) / 'App.app'
             (app / 'Contents' / 'MacOS').mkdir(parents=True)
             (app / 'Contents' / 'MacOS' / 'App').write_bytes(b'\xcf\xfa\xed\xfe' + b'binary')
-            info = {'CFBundleIdentifier': 'dev.williecubed.app', 'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '42', 'SUFeedURL': 'https://example.com/appcast.xml', 'SUPublicEDKey': PUB}
+            info = {'CFBundleIdentifier': 'studio.hypertext.example.app', 'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '42', 'SUFeedURL': 'https://example.com/appcast.xml', 'SUPublicEDKey': PUB}
             (app / 'Contents' / 'Info.plist').write_bytes(plistlib.dumps(info))
         if command[0] == 'ditto':
             Path(command[-1]).write_bytes(b'zip-final')
@@ -101,30 +101,30 @@ class MacOSTests(unittest.TestCase):
     def test_direct_profiles_select_native_targets_and_export_bindings(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); config,component=fixture(root)
-            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct','dev.williecubed.app.widget':'Studio Widget Direct'}
+            component['direct_provisioning_profiles']={'studio.hypertext.example.app':'Studio App Direct','studio.hypertext.example.app.widget':'Studio Widget Direct'}
             runner=NativeRunner(root,config)
             macos.archive(config,component,root/'archive','1.2.3',42,runner=runner)
             command=next(c for c in runner.calls if 'archive' in c)
             # The engine names each build setting from its bundle, so no product picks one.
-            self.assertIn('STUDIO_PROFILE_DEV_WILLIECUBED_APP=Studio App Direct',command)
-            self.assertIn('STUDIO_PROFILE_DEV_WILLIECUBED_APP_WIDGET=Studio Widget Direct',command)
+            self.assertIn('STUDIO_PROFILE_STUDIO_HYPERTEXT_EXAMPLE_APP=Studio App Direct',command)
+            self.assertIn('STUDIO_PROFILE_STUDIO_HYPERTEXT_EXAMPLE_APP_WIDGET=Studio Widget Direct',command)
             options=plistlib.loads((root/'archive/ExportOptions.plist').read_bytes())
-            self.assertEqual(options['provisioningProfiles'],{'dev.williecubed.app':'Studio App Direct','dev.williecubed.app.widget':'Studio Widget Direct'})
+            self.assertEqual(options['provisioningProfiles'],{'studio.hypertext.example.app':'Studio App Direct','studio.hypertext.example.app.widget':'Studio Widget Direct'})
 
     def test_resigning_preserves_resolved_identity_before_leaf_signing_changes_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); config,component=fixture(root)
             app=root/'App.app'; (app/'Contents/MacOS').mkdir(parents=True)
             (app/'Contents/MacOS/App').write_bytes(b'\xcf\xfa\xed\xfebinary')
-            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'dev.williecubed.app'}))
+            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'studio.hypertext.example.app'}))
             (app/'Contents/embedded.provisionprofile').write_bytes(b'profile')
-            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct'}
-            resolved={'com.apple.security.get-task-allow':False,'com.apple.application-identifier':'TEAM.dev.williecubed.app','com.apple.developer.team-identifier':'TEAM'}
+            component['direct_provisioning_profiles']={'studio.hypertext.example.app':'Studio App Direct'}
+            resolved={'com.apple.security.get-task-allow':False,'com.apple.application-identifier':'TEAM.studio.hypertext.example.app','com.apple.developer.team-identifier':'TEAM'}
             current=dict(resolved); captured=[]
             def runner(command,cwd):
                 nonlocal current
                 if command[:2]==['security','cms']:
-                    return plistlib.dumps({'Name':'Studio App Direct','TeamIdentifier':['TEAM'],'Entitlements':{'com.apple.application-identifier':'TEAM.dev.williecubed.app'}}).decode()
+                    return plistlib.dumps({'Name':'Studio App Direct','TeamIdentifier':['TEAM'],'Entitlements':{'com.apple.application-identifier':'TEAM.studio.hypertext.example.app'}}).decode()
                 if command[:2]==['codesign','-d']:
                     return plistlib.dumps(current).decode()
                 if command[0]=='codesign' and '--force' in command:
@@ -139,12 +139,12 @@ class MacOSTests(unittest.TestCase):
     def test_profile_identity_mismatch_blocks_before_resigning(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); config,component=fixture(root); app=root/'App.app'; (app/'Contents').mkdir(parents=True)
-            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'dev.williecubed.app'}))
-            component['direct_provisioning_profiles']={'dev.williecubed.app':'Studio App Direct'}
+            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'studio.hypertext.example.app'}))
+            component['direct_provisioning_profiles']={'studio.hypertext.example.app':'Studio App Direct'}
             calls=[]
             def runner(command,cwd):
                 calls.append(command)
-                return plistlib.dumps({'com.apple.security.get-task-allow':False,'com.apple.application-identifier':'OTHER.dev.williecubed.app','com.apple.developer.team-identifier':'OTHER'}).decode()
+                return plistlib.dumps({'com.apple.security.get-task-allow':False,'com.apple.application-identifier':'OTHER.studio.hypertext.example.app','com.apple.developer.team-identifier':'OTHER'}).decode()
             with self.assertRaisesRegex(macos.MacOSError,'signing identity'):
                 macos.sign(config,component,app,runner=runner)
             self.assertFalse(any('--force' in command for command in calls))
@@ -201,7 +201,7 @@ class MacOSTests(unittest.TestCase):
 
     def test_profile_build_setting_derives_from_the_bundle(self):
         self.assertEqual(macos.profile_setting('studio.hypertext.apps.curfew'), 'STUDIO_PROFILE_STUDIO_HYPERTEXT_APPS_CURFEW')
-        self.assertEqual(macos.profile_setting('dev.williecubed.agent-guard'), 'STUDIO_PROFILE_DEV_WILLIECUBED_AGENT_GUARD')
+        self.assertEqual(macos.profile_setting('studio.hypertext.example.helper'), 'STUDIO_PROFILE_STUDIO_HYPERTEXT_EXAMPLE_HELPER')
 
     def test_every_release_archive_is_universal(self):
         with tempfile.TemporaryDirectory() as directory:

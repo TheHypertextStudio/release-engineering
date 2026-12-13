@@ -22,8 +22,8 @@ APPLE_ENV = {'APPLE_API_PRIVATE_KEY': 'pem', 'APPLE_API_KEY_ID': 'ABC', 'APPLE_A
 def ios_fixture(root):
     (root / 'store.entitlements').write_bytes(plistlib.dumps({'aps-environment': 'production'}))
     component = {'id': 'phone', 'kind': 'ios', 'path': '.', 'distribution': 'app-store', 'project': 'App.xcodeproj',
-                 'scheme': 'App', 'app_store_id': '123', 'bundle_id': 'dev.williecubed.app', 'app_name': 'App',
-                 'entitlements': 'store.entitlements', 'store_provisioning_profiles': {'dev.williecubed.app': 'App Store'}}
+                 'scheme': 'App', 'app_store_id': '123', 'bundle_id': 'studio.hypertext.example.app', 'app_name': 'App',
+                 'entitlements': 'store.entitlements', 'store_provisioning_profiles': {'studio.hypertext.example.app': 'App Store'}}
     config = Config(root, {'product': 'app', 'repository': 'studio/app', 'owner_repository': 'studio/app', 'components': [component],
                            'release': {'macos': {'team_id': 'TEAM', 'store': {'application_identity': 'Apple Distribution: Studio (TEAM)'}}}})
     return config, component
@@ -41,7 +41,7 @@ class IOSRunner:
         if '-exportArchive' in command:
             export = Path(command[command.index('-exportPath') + 1])
             export.mkdir(parents=True)
-            info = {'CFBundleIdentifier': 'dev.williecubed.app', 'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '42',
+            info = {'CFBundleIdentifier': 'studio.hypertext.example.app', 'CFBundleShortVersionString': '1.2.3', 'CFBundleVersion': '42',
                     'CFBundleExecutable': 'App'}
             with zipfile.ZipFile(export / 'App.ipa', 'w') as archive:
                 archive.writestr('Payload/App.app/Info.plist', plistlib.dumps(info))
@@ -113,7 +113,7 @@ class IOSDistributionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config, component = ios_fixture(root)
-            component['bundle_id'] = 'dev.williecubed.other'
+            component['bundle_id'] = 'studio.hypertext.example.other'
             with patch.dict(os.environ, APPLE_ENV), self.assertRaisesRegex(macos.MacOSError, 'bundle identifier'):
                 store.prepare(config, component, root / 'out', '1.2.3', 42, runner=IOSRunner())
 
