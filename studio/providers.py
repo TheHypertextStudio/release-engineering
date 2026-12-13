@@ -36,13 +36,17 @@ def cloud_run_plan(component, artifact, environment):
     for name in ("project", "region", "service"):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", deploy.get(name, "")):
             raise ValueError(f"Cloud Run requires a valid {name}")
+    min_instances = deploy.get("min_instances", 0)
+    if isinstance(min_instances, bool) or not isinstance(min_instances, int) or min_instances < 0:
+        raise ValueError("Cloud Run requires a non-negative integer min_instances")
     revision = artifact.get("revision", "")
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", revision) or not revision.startswith(deploy["service"] + "-"):
         raise ValueError("Revision must be an immutable service-prefixed identifier")
     flags = ["--project", deploy["project"], "--region", deploy["region"], "--quiet"]
     command = ["gcloud", "run", "deploy", deploy["service"], "--image", image,
                "--revision-suffix", revision[len(deploy["service"]) + 1:],
-               "--no-traffic", "--tag", "studio-review", *flags]
+               "--no-traffic", "--tag", "studio-review",
+               "--min-instances", str(min_instances), *flags]
     if deploy.get("runtime_service_account"):
         command.extend(["--service-account", deploy["runtime_service_account"]])
     if deploy.get("env_file"):
