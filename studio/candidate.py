@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import tempfile
 
+from . import versioning
+
 class CandidateError(ValueError):
     pass
 
@@ -35,8 +37,10 @@ def _validate(data):
         raise CandidateError('Candidate id must be an immutable identifier')
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', data['repository']):
         raise CandidateError('Invalid candidate repository')
-    if not re.fullmatch(r'\d+\.\d+\.\d+', data['version']):
-        raise CandidateError('Invalid candidate version')
+    try:
+        versioning.validate_semver(data['version'], allow_prerelease=False, label='Candidate version')
+    except ValueError as error:
+        raise CandidateError(str(error)) from None
     for key in ('source_sha', 'tooling_revision'):
         if not isinstance(data.get(key), str) or not re.fullmatch(r'[0-9a-f]{40}', data[key]):
             raise CandidateError(f'{key} must be a full immutable commit SHA')

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import yaml
 
-from . import commits, toolchains
+from . import commits, toolchains, versioning
 
 KINDS = {'macos', 'ios', 'swiftpm', 'pnpm', 'gradle', 'cloud-run', 'cloudflare-worker', 'static-site', 'scripts', 'flatpak',
          'homebrew-tap', 'dotnet'}
@@ -433,6 +433,11 @@ def load_config(path='studio.yaml'):
             not data['repository'].split('/', 1)[1].startswith('homebrew-'):
         raise ConfigError('A homebrew-tap component lives in a repository named homebrew-<tap>, so Homebrew can tap it')
     release = data['release']
+    if 'next_version' in release and release['next_version'] is not None:
+        try:
+            versioning.validate_semver(release['next_version'], allow_prerelease=False, label='release.next_version')
+        except ValueError as error:
+            raise ConfigError(str(error)) from None
     for key in ('required_checks', 'required_evidence'):
         _names(release.get(key, []), f'release.{key}')
     unknown = sorted(set(release.get('required_checks', [])) - ids)

@@ -9,6 +9,7 @@ import tempfile
 from urllib.request import Request
 import zipfile
 
+from . import versioning
 from .config import FORM_FACTORS
 from .network import urlopen
 
@@ -134,11 +135,12 @@ def signing_init_script():
 def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release', *, init_script=None):
     """Build a Play bundle with injected version metadata and an init script for DSL signing/versioning.
     Without a keystore AGP leaves the bundle unsigned, which only a held component may record."""
+    resolved_version = versioning.validate_semver(version, allow_prerelease=False, label='Play release version')
     if keystore and init_script is None:
         raise ValueError('Signed Play bundles require an init_script')
     extra = ['--init-script', str(init_script)] if init_script is not None else []
     return [wrapper, f'bundle{variant[:1].upper()}{variant[1:]}', '--max-workers=2', '--no-daemon',
-            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}', *extra]
+            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={resolved_version}', *extra]
 
 
 def bundle_env(environ, signed=True, *, keystore=None, variant='release', version=None, build_number=None):
@@ -305,7 +307,11 @@ def build_local_bundle(config, *, component_id=None, version=None, version_code_
 
     key_alias = alias or os.environ.get('ANDROID_UPLOAD_KEY_ALIAS') or 'upload'
     key_pass = os.environ.get('ANDROID_UPLOAD_KEY_PASSWORD') or store_pass
-    resolved_version = version or versioning.version_from_git(config.root)
+    resolved_version = versioning.validate_semver(
+        version if version is not None else versioning.version_from_git(config.root),
+        allow_prerelease=False,
+        label='Play release version',
+    )
     raw_code = 1 if version_code_override is None else int(version_code_override)
     if raw_code < 1:
         raise ValueError('Play bundle version code must be at least 1')

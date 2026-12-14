@@ -307,6 +307,12 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.load(site.replace('[postgres]', '[mysql]'))
 
+    def test_release_versions_in_config_must_use_semver(self):
+        self.assertEqual(self.load(CONFIG.replace('release:\n', 'release:\n  next_version: 0.2.0\n')).data['release']['next_version'], '0.2.0')
+        for bad in ('1.0', '"1.0"', '"01.0.0"', '"v0.2.0"', '"0.2.0-beta.1"'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, 'SemVer'):
+                self.load(CONFIG.replace('release:\n', f'release:\n  next_version: {bad}\n'))
+
 
 WORKER = '''schema: 1
 product: sync

@@ -106,3 +106,8 @@ class CandidateTests(unittest.TestCase):
         resumed.perform('apple', lambda: {'state': 'completed', 'request_id': 'request-1'})
         self.assertEqual(calls, ['uploaded'])
         self.assertEqual(resumed.data['operations']['apple']['state'], 'completed')
+
+    def test_candidate_version_rejects_non_semver_or_leading_zeroes(self):
+        for bad in ('1.0', '01.0.0', 'v1.0.0', '0.1.0-beta.1', '1.0.0 Alpha'):
+            with self.subTest(version=bad), self.assertRaisesRegex(CandidateError, 'SemVer'):
+                write_candidate(self.root / f'bad-{bad.replace("/", "_")}.json', {**self.data, 'version': bad})

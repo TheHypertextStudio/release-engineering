@@ -214,5 +214,35 @@ class ConformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'STUDIO_PROFILE_'):
             check(self.config())
 
+    def test_product_manifests_must_use_semver(self):
+        (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'version': '1.0', 'packageManager': toolchains.package_manager()}))
+        with self.assertRaisesRegex(ValueError, 'SemVer'):
+            check(self.config())
+        (self.root / 'package.json').write_text(json.dumps({'name': 'site', 'version': '0.1.0-dev', 'packageManager': toolchains.package_manager()}))
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+        gradle = self.root / 'app/build.gradle.kts'
+        gradle.parent.mkdir(parents=True)
+        gradle.write_text('android {\n    defaultConfig {\n        versionName = "1.0"\n    }\n}\n')
+        with self.assertRaisesRegex(ValueError, 'SemVer'):
+            check(self.config())
+        gradle.write_text('android {\n    defaultConfig {\n        versionName = "0.1.0"\n    }\n}\n')
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+        cargo = self.root / 'Cargo.toml'
+        cargo.write_text('[package]\nname = "app"\nversion = "1.0"\n')
+        with self.assertRaisesRegex(ValueError, 'SemVer'):
+            check(self.config())
+        cargo.write_text('[package]\nname = "app"\nversion = "0.1.0"\n')
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+        project = self.root / 'Curfew.xcodeproj/project.pbxproj'
+        project.parent.mkdir()
+        project.write_text('MARKETING_VERSION = 1.0;\n')
+        with self.assertRaisesRegex(ValueError, 'SemVer'):
+            check(self.config())
+        project.write_text('MARKETING_VERSION = 0.1.0;\n')
+        self.assertEqual(check(self.config())['status'], 'passed')
+
 if __name__ == '__main__':
     unittest.main()

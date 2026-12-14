@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 
-from . import toolchains
+from . import toolchains, versioning
 from .config import load_config
 
 CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
@@ -96,6 +97,8 @@ def _package_manifest(path, name, web_root):
         return
     if not isinstance(manifest, dict):
         return
+    if 'version' in manifest:
+        versioning.validate_semver(manifest['version'], allow_prerelease=True, label=f'{name} version')
     expected = toolchains.package_manager()
     if isinstance(manifest.get('devEngines'), dict) and 'packageManager' in manifest['devEngines']:
         raise ValueError(f'{name} pins a package manager in devEngines; remove it, because packageManager is the one pin')
@@ -104,6 +107,35 @@ def _package_manifest(path, name, web_root):
             raise ValueError(f'{name} must declare packageManager {expected}, the standard pnpm; run ./run setup to write it')
     for _, package, declared, version in toolchains.product_package_pins(manifest):
         raise ValueError(f'{name} pins {package} {declared}; the standard is {version}; run ./run setup to write it')
+
+
+def _toml_manifest(path, name, section):
+    try:
+        data = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return
+    table = data.get(section)
+    if isinstance(table, dict) and 'version' in table and isinstance(table['version'], str):
+        versioning.validate_semver(table['version'], allow_prerelease=True, label=f'{name} version')
+
+
+def _gradle_versions(path, name):
+    in_block_comment = False
+    for raw_line in path.read_text(errors='replace').splitlines():
+        line = raw_line.strip()
+        if in_block_comment:
+            if '*/' in line:
+                in_block_comment = False
+            continue
+        if line.startswith('/*'):
+            if '*/' not in line:
+                in_block_comment = True
+            continue
+        if line.startswith('//'):
+            continue
+        match = re.match(r'''^(?:val\s+\w+\s*=\s*)?versionName\s*=?\s*["']([^"']+)["']''', line)
+        if match and '$' not in match.group(1):
+            versioning.validate_semver(match.group(1), allow_prerelease=False, label=f'{name} versionName')
 
 
 def _gradle_wrapper(path, name):
@@ -146,6 +178,13 @@ def _xcode_profiles(path, name):
             raise ValueError(f'{name} reads a provisioning profile from $({variable}); use the engine setting STUDIO_PROFILE_<BUNDLE>')
 
 
+def _xcode_marketing_versions(path, name):
+    for raw in re.findall(r'(?m)^\s*MARKETING_VERSION\s*=\s*([^;]+);', path.read_text(errors='replace')):
+        value = raw.strip().strip('"').strip("'")
+        if value and '$(' not in value and '${' not in value:
+            versioning.validate_semver(value, allow_prerelease=False, label=f'{name} MARKETING_VERSION')
+
+
 def _flatpak_manifests(config):
     from . import flatpak
     for component in config.components:
@@ -174,6 +213,12 @@ def check(config):
             raise ValueError(f'{name} is forbidden: the standard owns toolchain pins and lint configuration')
         if path.name == 'package.json':
             _package_manifest(path, name, path.resolve() in web_roots)
+        elif path.name == 'Cargo.toml':
+            _toml_manifest(path, name, 'package')
+        elif path.name == 'pyproject.toml':
+            _toml_manifest(path, name, 'project')
+        elif path.name in {'build.gradle', 'build.gradle.kts'}:
+            _gradle_versions(path, name)
         elif path.name == 'gradle-wrapper.properties':
             _gradle_wrapper(path, name)
         elif path.name == 'global.json':
@@ -183,6 +228,7 @@ def check(config):
         elif path.name == 'project.pbxproj':
             _xcode_team(config, path, name)
             _xcode_profiles(path, name)
+            _xcode_marketing_versions(path, name)
         if name in CANONICAL or path.suffix not in {'.sh', '.py', '.mjs', '.js', '.ts', '.yml', '.yaml', '.rb', '.kts'}:
             continue
         if any(part in {'tests', '__tests__', 'Tests'} for part in Path(name).parts) or re.search(r'(?:^test_|[.]test[.]|[.]spec[.])', path.name):
