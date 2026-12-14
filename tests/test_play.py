@@ -96,6 +96,7 @@ class PlayTests(unittest.TestCase):
             self.assertIn('androidComponents', content)
             self.assertIn('studioRelease', content)
             self.assertIn('ANDROID_UPLOAD_KEYSTORE_PATH', content)
+            self.assertIn("debugSymbolLevel = 'FULL'", content)
         self.assertFalse(script.exists())
 
     def test_verify_signed_bundle_rejects_unsigned_and_accepts_signed_archives(self):
@@ -165,6 +166,9 @@ class PlayTests(unittest.TestCase):
                     archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
                     archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
                     archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
+                    archive.writestr('BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map', b'map')
+                    archive.writestr('base/lib/arm64-v8a/libexample.so', b'elf')
+                    archive.writestr('BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libexample.so.sym', b'sym')
 
             with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
                     mock.patch('studio.play.subprocess.run', side_effect=fake_gradle), \
@@ -181,6 +185,9 @@ class PlayTests(unittest.TestCase):
             self.assertTrue(output_aab.is_file())
             self.assertEqual(result['version_code'], 2)
             self.assertTrue(result['signed'])
+            self.assertTrue(result['proguard_map'])
+            self.assertEqual(result['native_libs'], ['base/lib/arm64-v8a/libexample.so'])
+            self.assertTrue(result['native_debug_symbols'])
 
             for invalid in ('1.0', '0.1.0-beta.1', 'v0.1.0'):
                 with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, 'SemVer'):
@@ -252,6 +259,32 @@ class PlayTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             play.tracks(COMPONENT, client=failing)
         self.assertEqual(failing.calls[-1][0], 'DELETE')
+
+    def test_inspect_bundle_metadata_reports_mapping_and_native_debug_symbols(self):
+        with tempfile.TemporaryDirectory() as directory:
+            minimal = Path(directory) / 'minimal.aab'
+            with zipfile.ZipFile(minimal, 'w') as archive:
+                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(1, '0.1.0'))
+            self.assertEqual(
+                play.inspect_bundle_metadata(minimal),
+                {'proguard_map': False, 'native_libs': [], 'native_debug_symbols': False},
+            )
+
+            complete = Path(directory) / 'complete.aab'
+            with zipfile.ZipFile(complete, 'w') as archive:
+                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(1, '0.1.0'))
+                archive.writestr('BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map', b'map')
+                archive.writestr('base/lib/armeabi-v7a/liba.so', b'elf')
+                archive.writestr('base/lib/arm64-v8a/liba.so', b'elf')
+                archive.writestr('BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/liba.so.sym', b'sym')
+            self.assertEqual(
+                play.inspect_bundle_metadata(complete),
+                {
+                    'proguard_map': True,
+                    'native_libs': ['base/lib/arm64-v8a/liba.so', 'base/lib/armeabi-v7a/liba.so'],
+                    'native_debug_symbols': True,
+                },
+            )
 
 
 WEAR = {**COMPONENT, 'id': 'wear', 'form_factor': 'wear'}
