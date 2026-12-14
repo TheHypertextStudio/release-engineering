@@ -1,5 +1,5 @@
 import unittest
-from studio.versioning import next_version, build_number, version_from_git
+from studio.versioning import next_version, build_number, validate_semver, version_from_git
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,3 +45,11 @@ class VersioningTests(unittest.TestCase):
             self.assertEqual(version_from_git(directory,'0.2.0',previous={'version':'0.2.0','source_sha':production}),'0.2.1')
             with self.assertRaises(ValueError):
                 version_from_git(directory,'0.1.0',previous={'version':'0.2.0','source_sha':production})
+
+    def test_validate_semver_enforces_strict_semver(self):
+        self.assertEqual(validate_semver('0.1.0'), '0.1.0')
+        self.assertEqual(validate_semver('1.2.3-beta.1', allow_prerelease=True), '1.2.3-beta.1')
+        self.assertEqual(validate_semver('v1.2.3', allow_v_prefix=True), '1.2.3')
+        for invalid in ('1.0', 'v1.2.3', '01.2.3', '1.2.3.4', '0.1.0-beta.1', '1.0.0 Alpha', '', None, 1.0):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_semver(invalid)

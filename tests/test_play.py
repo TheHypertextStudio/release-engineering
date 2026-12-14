@@ -108,11 +108,11 @@ class PlayTests(unittest.TestCase):
 
             signed = Path(directory) / 'signed.aab'
             with zipfile.ZipFile(signed, 'w') as archive:
-                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.1-beta.1'))
+                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.1'))
                 archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
                 archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
                 archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
-            play.verify_signed_bundle(signed, verify_tool=False, expected_version_code=2, expected_version_name='0.1.1-beta.1')
+            play.verify_signed_bundle(signed, verify_tool=False, expected_version_code=2, expected_version_name='0.1.1')
 
             with self.assertRaisesRegex(ValueError, 'versionCode is 2, expected 3'):
                 play.verify_signed_bundle(signed, verify_tool=False, expected_version_code=3)
@@ -161,7 +161,7 @@ class PlayTests(unittest.TestCase):
                 built = Path(cwd) / 'app' / 'build' / 'outputs' / 'bundle' / 'release' / 'app-release.aab'
                 built.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(built, 'w') as archive:
-                    archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.0-beta.1'))
+                    archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.0'))
                     archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
                     archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
                     archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
@@ -169,18 +169,26 @@ class PlayTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
                     mock.patch('studio.play.subprocess.run', side_effect=fake_gradle), \
                     mock.patch('studio.play.shutil.which', return_value=None):
-                result = play.build_local_bundle(config, version='0.1.0-beta.1', version_code_override=2, output=output_aab)
+                result = play.build_local_bundle(config, version='0.1.0', version_code_override=2, output=output_aab)
 
             self.assertTrue(recorded['init_exists'])
             self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEYSTORE_PATH'], str(keystore.resolve()))
             self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEYSTORE_PASSWORD'], 'secret-pass')
             self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEY_ALIAS'], 'upload')
             self.assertEqual(recorded['env']['STUDIO_PLAY_VERSION_CODE'], '2')
-            self.assertEqual(recorded['env']['STUDIO_PLAY_VERSION_NAME'], '0.1.0-beta.1')
+            self.assertEqual(recorded['env']['STUDIO_PLAY_VERSION_NAME'], '0.1.0')
             self.assertEqual(recorded['env']['EXAMPLE_API_URL'], 'https://api.example.com')
             self.assertTrue(output_aab.is_file())
             self.assertEqual(result['version_code'], 2)
             self.assertTrue(result['signed'])
+
+            for invalid in ('1.0', '0.1.0-beta.1', 'v0.1.0'):
+                with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, 'SemVer'):
+                    play.bundle_command(invalid, 1, None)
+                with self.subTest(version=invalid), \
+                        mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
+                        self.assertRaisesRegex(ValueError, 'SemVer'):
+                    play.build_local_bundle(config, version=invalid, version_code_override=1)
 
     def test_beta_uploads_the_candidate_bundle_to_the_internal_track(self):
         client = Client()

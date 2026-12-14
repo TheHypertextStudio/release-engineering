@@ -216,6 +216,8 @@ The launcher runs the engine on the Python minor version that `studio/toolchains
 
 ## Release and distribution
 
+Every Studio repository and deliverable uses Semantic Versioning (`0.1.0`, `MAJOR.MINOR.PATCH` without leading zeroes or a `v` prefix). Release candidates, `studio.yaml` `release.version`/`release.next_version`, Play bundles, Android `versionName`, and Apple `MARKETING_VERSION` require numeric `MAJOR.MINOR.PATCH` so one reviewed candidate artifact can promote from beta to production without rebuilding. Unpublished package manifests (`package.json`, `Cargo.toml`, `pyproject.toml`) may carry SemVer 2.0.0 pre-release or build metadata (for example `0.1.0-dev`), and `./run conform` rejects any non-SemVer declaration such as `"1.0"`.
+
 Every product follows the same states: a candidate from `main`, then the beta channel, then production on promotion of a reviewed candidate. A component's `distribution` field picks the channels. The steps are identical for every product that uses a channel.
 
 | Kind | `distribution` | Beta | Production |
