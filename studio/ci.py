@@ -313,11 +313,40 @@ def _gradle_candidate(config, component, directory, output, version, number):
             raise CandidateError('Play candidates require the prepared upload keystore')
         code = play.version_code(number, component)
         variant = play.bundle_directory(component)
-        subprocess.run(play.bundle_command(version, code, keystore if signed else None, wrapper, variant), cwd=cwd,
-                       check=True, env=play.bundle_env(toolchains.environment(), signed=signed))
+        env = toolchains.environment()
+        with play.signing_init_script() as init_script:
+            subprocess.run(
+                play.bundle_command(version, code, keystore if signed else None, wrapper, variant, init_script=init_script),
+                cwd=cwd,
+                check=True,
+                env=play.bundle_env(
+                    env,
+                    signed=signed,
+                    keystore=keystore if signed else None,
+                    variant=variant,
+                    version=version,
+                    build_number=code,
+                ),
+            )
         bundles = sorted(cwd.glob(f'**/build/outputs/bundle/{variant}/*.aab'))
         if len(bundles) != 1:
             raise CandidateError('A Play candidate must produce exactly one release bundle')
+        try:
+            if signed:
+                play.verify_signed_bundle(
+                    bundles[0],
+                    env=env,
+                    expected_version_code=code,
+                    expected_version_name=version,
+                )
+            else:
+                play.verify_bundle_versions(
+                    bundles[0],
+                    expected_version_code=code,
+                    expected_version_name=version,
+                )
+        except ValueError as error:
+            raise CandidateError(str(error)) from error
         target = directory / 'app-release.aab'
         shutil.copyfile(bundles[0], target)
         return [artifact(target, output, component['id'], 'play', version_code=code, signed=signed)]
