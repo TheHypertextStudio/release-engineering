@@ -40,8 +40,10 @@ or Mintlify inspection operations. Mintlify keeps its Git publisher and renderer
 product acceptance. No unsigned local build satisfies a signed-release gate.
 
 The Swift package provides `Distribution` for build information and Store
-channel behavior. `DirectDistribution` adds Sparkle and shared update commands.
-Store targets link only `Distribution`. Curfew remains direct-only.
+channel behavior, `DirectDistribution` for Sparkle and shared update commands,
+and `HypertextCollateral` for deterministic collateral demo-mode isolation and
+story beat IPC (`HYPERTEXT_COLLATERAL_*`). Store targets link only `Distribution`
+(and optionally `HypertextCollateral`). Curfew remains direct-only.
 
 A product holds no pin to this repository. Its `run` launcher and its
 `.github/workflows/studio.yml` are byte-for-byte copies of `templates/run` and
