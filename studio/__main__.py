@@ -35,12 +35,18 @@ def parser():
     provision.add_argument('mode', choices=('plan', 'apply'))
     provision.add_argument('--env', required=True)
     release = commands.add_parser('release')
-    release.add_argument('mode', choices=('inspect', 'promote', 'tracks'))
+    release.add_argument('mode', choices=('inspect', 'promote', 'tracks', 'bundle'))
     release.add_argument('--candidate')
     release.add_argument('--evidence', type=Path)
     release.add_argument('--manifest-sha256')
     release.add_argument('--track', choices=('alpha', 'beta', 'production'), default='production')
     release.add_argument('--rollout', type=float)
+    release.add_argument('--component')
+    release.add_argument('--version')
+    release.add_argument('--version-code', type=int)
+    release.add_argument('--output', type=Path)
+    release.add_argument('--keystore', type=Path)
+    release.add_argument('--alias')
     return result
 
 
@@ -73,6 +79,19 @@ def main(argv=None):
             if arguments.mode == 'tracks':
                 from .ci import play_tracks
                 print(json.dumps(play_tracks(config), indent=2))
+                return 0
+            if arguments.mode == 'bundle':
+                from .play import build_local_bundle
+                result = build_local_bundle(
+                    config,
+                    component_id=arguments.component,
+                    version=arguments.version,
+                    version_code_override=arguments.version_code,
+                    output=arguments.output,
+                    keystore=arguments.keystore,
+                    alias=arguments.alias,
+                )
+                print(json.dumps(result, indent=2))
                 return 0
             if not arguments.candidate:
                 raise CandidateError('Candidate id or manifest path is required')

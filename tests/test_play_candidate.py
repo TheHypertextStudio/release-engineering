@@ -4,16 +4,40 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+import zipfile
 
-from studio import ci
+from studio import ci, play
 from studio.candidate import CandidateError
 
 PHONE = {'id': 'android', 'kind': 'gradle', 'path': '.', 'distribution': 'play', 'application_id': 'app.curfew'}
 SIGNING = {'ANDROID_UPLOAD_KEYSTORE_PASSWORD': 'p', 'ANDROID_UPLOAD_KEY_ALIAS': 'a', 'ANDROID_UPLOAD_KEY_PASSWORD': 'k'}
 
 
+def _proto_bytes(field_number, payload):
+    def varint(n):
+        out = bytearray()
+        while True:
+            byte = n & 0x7F
+            n >>= 7
+            if n:
+                out.append(byte | 0x80)
+            else:
+                out.append(byte)
+                return bytes(out)
+
+    return varint((field_number << 3) | 2) + varint(len(payload)) + payload
+
+
+def _fake_manifest(code, name):
+    ns = play.ANDROID_NS.encode('utf-8')
+    attr_code = _proto_bytes(1, ns) + _proto_bytes(2, b'versionCode') + _proto_bytes(3, str(code).encode('utf-8'))
+    attr_name = _proto_bytes(1, ns) + _proto_bytes(2, b'versionName') + _proto_bytes(3, str(name).encode('utf-8'))
+    element = _proto_bytes(3, b'manifest') + _proto_bytes(4, attr_code) + _proto_bytes(4, attr_name)
+    return _proto_bytes(1, element)
+
+
 class PlayCandidateTests(unittest.TestCase):
-    def build(self, component, *, keystore):
+    def build(self, component, *, keystore, emit_signed=True, manifest_code=7, manifest_name='1.0.0'):
         """Run the Play candidate step with Gradle replaced by a stub that writes the bundle AGP would."""
         with tempfile.TemporaryDirectory() as directory:
             root, temp = Path(directory) / 'product', Path(directory) / 'runner'
@@ -26,34 +50,53 @@ class PlayCandidateTests(unittest.TestCase):
             commands = []
 
             def gradle(command, cwd, check, env):
-                commands.append(command)
+                commands.append((command, dict(env)))
                 variant = command[1].removeprefix('bundle')
                 variant = variant[:1].lower() + variant[1:]
                 bundle = Path(cwd) / 'app' / 'build' / 'outputs' / 'bundle' / variant / f'app-{variant}.aab'
                 bundle.parent.mkdir(parents=True)
-                bundle.write_bytes(b'aab')
+                with zipfile.ZipFile(bundle, 'w') as archive:
+                    archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(manifest_code, manifest_name))
+                    if emit_signed:
+                        archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
+                        archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
+                        archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
 
             environment = {'RUNNER_TEMP': str(temp), **(SIGNING if keystore else {})}
             with mock.patch.dict(os.environ, environment, clear=True), \
                     mock.patch.object(ci.subprocess, 'run', side_effect=gradle), \
-                    mock.patch.object(ci.toolchains, 'environment', side_effect=lambda: dict(os.environ)):
+                    mock.patch.object(ci.toolchains, 'environment', side_effect=lambda: dict(os.environ)), \
+                    mock.patch('studio.play.shutil.which', return_value=None):
                 entries = ci._gradle_candidate(SimpleNamespace(root=root), component, output, output, '1.0.0', 7)
             return commands, entries
 
     def test_a_flavored_app_ships_only_the_variant_it_names(self):
         commands, entries = self.build({**PHONE, 'release_variant': 'gmsRelease'}, keystore=True)
-        self.assertEqual(commands[0][1], 'bundleGmsRelease')
+        command, env = commands[0]
+        self.assertEqual(command[1], 'bundleGmsRelease')
+        self.assertIn('--init-script', command)
+        self.assertEqual(env['STUDIO_PLAY_VARIANT'], 'gmsRelease')
+        self.assertEqual(env['STUDIO_PLAY_VERSION_CODE'], '7')
+        self.assertEqual(env['STUDIO_PLAY_VERSION_NAME'], '1.0.0')
         self.assertEqual(entries[0]['path'], 'app-release.aab')
         self.assertTrue(entries[0]['signed'])
 
     def test_a_held_app_without_an_upload_key_still_builds_unsigned(self):
-        commands, entries = self.build({**PHONE, 'hold': True}, keystore=False)
-        self.assertFalse(any('signing' in item for item in commands[0]))
+        commands, entries = self.build({**PHONE, 'hold': True}, keystore=False, emit_signed=False)
+        self.assertFalse(any('signing.store' in item for item in commands[0][0]))
         self.assertFalse(entries[0]['signed'])
 
     def test_a_delivered_app_without_an_upload_key_fails(self):
         with self.assertRaisesRegex(CandidateError, 'upload keystore'):
             self.build(PHONE, keystore=False)
+
+    def test_an_unsigned_bundle_fails_verification_when_keystore_is_present(self):
+        with self.assertRaisesRegex(CandidateError, 'unsigned'):
+            self.build(PHONE, keystore=True, emit_signed=False)
+
+    def test_a_bundle_with_stale_manifest_version_fails_verification(self):
+        with self.assertRaisesRegex(CandidateError, 'versionCode'):
+            self.build(PHONE, keystore=True, manifest_code=1)
 
     def test_wear_beta_promotion_targets_prefixed_track(self):
         from studio import play

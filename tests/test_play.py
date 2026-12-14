@@ -1,10 +1,40 @@
+import os
+import re
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+import zipfile
 
 from studio import maven, play
+from studio.config import Config
 
 COMPONENT = {'id': 'android', 'kind': 'gradle', 'path': '.', 'distribution': 'play', 'application_id': 'app.logdate'}
+
+
+def _proto_bytes(field_number, payload):
+    def varint(n):
+        out = bytearray()
+        while True:
+            byte = n & 0x7F
+            n >>= 7
+            if n:
+                out.append(byte | 0x80)
+            else:
+                out.append(byte)
+                return bytes(out)
+
+    return varint((field_number << 3) | 2) + varint(len(payload)) + payload
+
+
+def _fake_manifest(code, name):
+    ns = play.ANDROID_NS.encode('utf-8')
+    attr_code = _proto_bytes(1, ns) + _proto_bytes(2, b'versionCode') + _proto_bytes(3, str(code).encode('utf-8'))
+    attr_name = _proto_bytes(1, ns) + _proto_bytes(2, b'versionName') + _proto_bytes(3, str(name).encode('utf-8'))
+    element = _proto_bytes(3, b'manifest') + _proto_bytes(4, attr_code) + _proto_bytes(4, attr_name)
+    return _proto_bytes(1, element)
 
 
 class Client:
@@ -22,25 +52,135 @@ class Client:
 
 class PlayTests(unittest.TestCase):
     def test_candidate_bundle_is_signed_and_versioned_by_the_engine(self):
-        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'))
+        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), init_script=Path('/tmp/signing.init.gradle'))
         self.assertEqual(command[:2], ['./gradlew', 'bundleRelease'])
         self.assertIn('-Pandroid.injected.version.code=1201', command)
         self.assertIn('-Pandroid.injected.version.name=1.4.0', command)
-        self.assertIn('-Pandroid.injected.signing.store.file=/tmp/upload.jks', command)
+        self.assertIn('--init-script', command)
+        self.assertIn('/tmp/signing.init.gradle', command)
+        self.assertFalse(any('signing.store' in item for item in command))
         self.assertFalse(any('PASSWORD' in item and '=' in item and not item.endswith('_PASSWORD') for item in command))
+        with self.assertRaisesRegex(ValueError, 'init_script'):
+            play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'))
 
     def test_a_flavored_app_bundles_the_variant_it_ships(self):
-        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), variant='gmsRelease')
+        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), variant='gmsRelease', init_script=Path('/tmp/signing.init.gradle'))
         self.assertEqual(command[:2], ['./gradlew', 'bundleGmsRelease'])
         self.assertEqual(play.bundle_directory({'release_variant': 'gmsRelease'}), 'gmsRelease')
         self.assertEqual(play.bundle_directory({}), 'release')
 
     def test_an_unsigned_bundle_needs_no_upload_key(self):
         command = play.bundle_command('1.4.0', 1201, None)
-        self.assertFalse(any('signing' in item for item in command))
+        self.assertFalse(any('signing' in item or 'init-script' in item for item in command))
         self.assertEqual(play.bundle_env({'PATH': '/bin'}, signed=False), {'PATH': '/bin'})
         with self.assertRaisesRegex(ValueError, 'Play signing requires'):
             play.bundle_env({'PATH': '/bin'})
+
+    def test_bundle_env_uses_only_posix_safe_variable_names(self):
+        env = play.bundle_env(
+            {'PATH': '/bin', 'ANDROID_UPLOAD_KEYSTORE_PASSWORD': 'store-pw', 'ANDROID_UPLOAD_KEY_ALIAS': 'upload', 'ANDROID_UPLOAD_KEY_PASSWORD': 'key-pw'},
+            signed=True,
+            keystore=Path('/tmp/upload.jks'),
+            variant='gmsRelease',
+        )
+        self.assertEqual(env['ANDROID_UPLOAD_KEYSTORE_PATH'], '/tmp/upload.jks')
+        self.assertEqual(env['STUDIO_PLAY_VARIANT'], 'gmsRelease')
+        for key in env:
+            self.assertRegex(key, r'^[A-Za-z_][A-Za-z0-9_]*$')
+
+    def test_signing_init_script_creates_and_removes_private_gradle_script(self):
+        with play.signing_init_script() as script:
+            self.assertTrue(script.is_file())
+            self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o600)
+            content = script.read_text(encoding='utf-8')
+            self.assertIn('androidComponents', content)
+            self.assertIn('studioRelease', content)
+            self.assertIn('ANDROID_UPLOAD_KEYSTORE_PATH', content)
+        self.assertFalse(script.exists())
+
+    def test_verify_signed_bundle_rejects_unsigned_and_accepts_signed_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            unsigned = Path(directory) / 'unsigned.aab'
+            with zipfile.ZipFile(unsigned, 'w') as archive:
+                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(1, '0.1.0'))
+            with self.assertRaisesRegex(ValueError, 'unsigned'):
+                play.verify_signed_bundle(unsigned, verify_tool=False)
+
+            signed = Path(directory) / 'signed.aab'
+            with zipfile.ZipFile(signed, 'w') as archive:
+                archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.1-beta.1'))
+                archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
+                archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
+                archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
+            play.verify_signed_bundle(signed, verify_tool=False, expected_version_code=2, expected_version_name='0.1.1-beta.1')
+
+            with self.assertRaisesRegex(ValueError, 'versionCode is 2, expected 3'):
+                play.verify_signed_bundle(signed, verify_tool=False, expected_version_code=3)
+
+            with self.assertRaisesRegex(ValueError, 'versionName'):
+                play.verify_signed_bundle(signed, verify_tool=False, expected_version_name='0.2.0')
+
+            with mock.patch('studio.play.shutil.which', return_value='/usr/bin/jarsigner'), \
+                    mock.patch('studio.play.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='jar verified.\n', stderr='')):
+                play.verify_signed_bundle(signed, verify_tool=True)
+
+            with mock.patch('studio.play.shutil.which', return_value='/usr/bin/jarsigner'), \
+                    mock.patch('studio.play.subprocess.run', return_value=SimpleNamespace(returncode=1, stdout='', stderr='jar is unsigned')):
+                with self.assertRaisesRegex(ValueError, 'jarsigner verification failed'):
+                    play.verify_signed_bundle(signed, verify_tool=True)
+
+    def test_build_local_bundle_discovers_keystore_password_and_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'product'
+            root.mkdir()
+            state_home = Path(directory) / 'state'
+            signing_dir = state_home / 'hypertext-studio' / 'signing' / 'example-android'
+            signing_dir.mkdir(parents=True)
+            keystore = signing_dir / 'upload.jks'
+            keystore.write_bytes(b'jks')
+            (signing_dir / 'upload-keystore.password').write_text('secret-pass\n', encoding='utf-8')
+            output_aab = Path(directory) / 'out' / 'docket.aab'
+
+            config = Config(root, {
+                'product': 'example-android',
+                'components': [{
+                    'id': 'app',
+                    'kind': 'gradle',
+                    'path': '.',
+                    'distribution': 'play',
+                    'application_id': 'studio.hypertext.example',
+                    'inputs': {'EXAMPLE_API_URL': 'https://api.example.com'},
+                }],
+            })
+            recorded = {}
+
+            def fake_gradle(command, cwd, check, env):
+                recorded['command'] = command
+                recorded['env'] = dict(env)
+                recorded['init_exists'] = Path(command[command.index('--init-script') + 1]).is_file()
+                built = Path(cwd) / 'app' / 'build' / 'outputs' / 'bundle' / 'release' / 'app-release.aab'
+                built.parent.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(built, 'w') as archive:
+                    archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(2, '0.1.0-beta.1'))
+                    archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
+                    archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
+                    archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
+
+            with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
+                    mock.patch('studio.play.subprocess.run', side_effect=fake_gradle), \
+                    mock.patch('studio.play.shutil.which', return_value=None):
+                result = play.build_local_bundle(config, version='0.1.0-beta.1', version_code_override=2, output=output_aab)
+
+            self.assertTrue(recorded['init_exists'])
+            self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEYSTORE_PATH'], str(keystore.resolve()))
+            self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEYSTORE_PASSWORD'], 'secret-pass')
+            self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEY_ALIAS'], 'upload')
+            self.assertEqual(recorded['env']['STUDIO_PLAY_VERSION_CODE'], '2')
+            self.assertEqual(recorded['env']['STUDIO_PLAY_VERSION_NAME'], '0.1.0-beta.1')
+            self.assertEqual(recorded['env']['EXAMPLE_API_URL'], 'https://api.example.com')
+            self.assertTrue(output_aab.is_file())
+            self.assertEqual(result['version_code'], 2)
+            self.assertTrue(result['signed'])
 
     def test_beta_uploads_the_candidate_bundle_to_the_internal_track(self):
         client = Client()
@@ -141,7 +281,7 @@ class FormFactorTests(unittest.TestCase):
         self.assertTrue(any(path.endswith('/tracks/wear:production') for _, path, _, _ in client.calls))
 
     def test_a_project_inside_a_larger_build_uses_the_build_root_wrapper(self):
-        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), wrapper='../../gradlew')
+        command = play.bundle_command('1.4.0', 1201, Path('/tmp/upload.jks'), wrapper='../../gradlew', init_script=Path('/tmp/signing.init.gradle'))
         self.assertEqual(command[:2], ['../../gradlew', 'bundleRelease'])
         self.assertEqual(maven.stage_command(Path('/tmp/m2'), wrapper='../gradlew')[0], '../gradlew')
 

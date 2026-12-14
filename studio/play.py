@@ -1,7 +1,13 @@
 """Google Play: build a signed bundle, ship it to internal testing, promote it to production."""
+from contextlib import contextmanager
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 from urllib.request import Request
+import zipfile
 
 from .config import FORM_FACTORS
 from .network import urlopen
@@ -9,6 +15,89 @@ from .network import urlopen
 API = 'https://androidpublisher.googleapis.com'
 PROMOTE_TRACKS = ('alpha', 'beta', 'production')
 STATUSES = ('completed', 'inProgress', 'halted')
+SIGNING_ENV_VARS = (
+    'ANDROID_UPLOAD_KEYSTORE_PASSWORD',
+    'ANDROID_UPLOAD_KEY_ALIAS',
+    'ANDROID_UPLOAD_KEY_PASSWORD',
+)
+
+ANDROID_NS = 'http://schemas.android.com/apk/res/android'
+
+# Gradle's POSIX wrapper drops dotted ORG_GRADLE_PROJECT_* variables, and AGP 9
+# restricts android.injected.* overrides, so configure signing and versioning via DSL hooks.
+SIGNING_INIT_SCRIPT = """gradle.lifecycle.beforeProject { proj ->
+    proj.plugins.withId('com.android.application') {
+        def codeText = proj.providers.gradleProperty('android.injected.version.code')
+            .orElse(proj.providers.environmentVariable('STUDIO_PLAY_VERSION_CODE')).orNull
+        def nameText = proj.providers.gradleProperty('android.injected.version.name')
+            .orElse(proj.providers.environmentVariable('STUDIO_PLAY_VERSION_NAME')).orNull
+        def parsedCode = codeText ? Integer.parseInt(codeText.trim()) : null
+        def rawTargetVariant = proj.providers.environmentVariable('STUDIO_PLAY_VARIANT').orNull ?: 'release'
+        def targetVariant = rawTargetVariant.toLowerCase(java.util.Locale.ROOT)
+        def storeFilePath = proj.providers.environmentVariable('ANDROID_UPLOAD_KEYSTORE_PATH').orNull
+        def storePass = proj.providers.environmentVariable('ANDROID_UPLOAD_KEYSTORE_PASSWORD').orNull
+        def aliasName = proj.providers.environmentVariable('ANDROID_UPLOAD_KEY_ALIAS').orNull
+        def keyPass = proj.providers.environmentVariable('ANDROID_UPLOAD_KEY_PASSWORD').orNull
+        def hasSigning = storeFilePath && storePass && aliasName && keyPass
+
+        def configureExtension = { extension ->
+            if (parsedCode != null) {
+                extension.defaultConfig.versionCode = parsedCode
+            }
+            if (nameText) {
+                extension.defaultConfig.versionName = nameText
+            }
+            if (hasSigning) {
+                def studioSigning = extension.signingConfigs.maybeCreate('studioRelease')
+                studioSigning.storeFile = proj.file(storeFilePath)
+                studioSigning.storePassword = storePass
+                studioSigning.keyAlias = aliasName
+                studioSigning.keyPassword = keyPass
+                extension.buildTypes.configureEach { buildType ->
+                    def name = buildType.name.toLowerCase(java.util.Locale.ROOT)
+                    def capName = buildType.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + buildType.name.substring(1)
+                    if (name != 'debug' && (targetVariant == name || rawTargetVariant.endsWith(capName))) {
+                        buildType.signingConfig = studioSigning
+                    }
+                }
+            }
+        }
+        def components = proj.extensions.findByName('androidComponents')
+        if (components != null) {
+            components.finalizeDsl { extension ->
+                configureExtension(extension)
+            }
+            if (parsedCode != null || nameText) {
+                components.onVariants(components.selector().all()) { variant ->
+                    def variantName = variant.name.toLowerCase(java.util.Locale.ROOT)
+                    def buildType = variant.buildType
+                    def capBuildType = buildType ? (buildType.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + buildType.substring(1)) : ''
+                    def matchesTarget = variantName == targetVariant ||
+                        (buildType != null && buildType.toLowerCase(java.util.Locale.ROOT) != 'debug' &&
+                         (targetVariant == buildType.toLowerCase(java.util.Locale.ROOT) || rawTargetVariant.endsWith(capBuildType)))
+                    if (matchesTarget) {
+                        variant.outputs.each { output ->
+                            if (parsedCode != null) {
+                                output.versionCode.set(parsedCode)
+                            }
+                            if (nameText) {
+                                output.versionName.set(nameText)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            proj.afterEvaluate {
+                def android = proj.extensions.findByName('android')
+                if (android != null) {
+                    configureExtension(android)
+                }
+            }
+        }
+    }
+}
+"""
 
 
 def version_code(build_number, component):
@@ -28,25 +117,243 @@ def bundle_directory(component):
     return component.get('release_variant', 'release')
 
 
-def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release'):
-    """AGP reads injected signing and version properties, so no product build script holds release policy.
+@contextmanager
+def signing_init_script():
+    """Write a mode-0600 Gradle init script that reads Play signing and version fields from env/properties."""
+    fd, raw_path = tempfile.mkstemp(prefix='studio-play-signing-', suffix='.init.gradle')
+    path = Path(raw_path)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(SIGNING_INIT_SCRIPT)
+        os.chmod(path, 0o600)
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release', *, init_script=None):
+    """Build a Play bundle with injected version metadata and an init script for DSL signing/versioning.
     Without a keystore AGP leaves the bundle unsigned, which only a held component may record."""
-    signing = [f'-Pandroid.injected.signing.store.file={keystore}'] if keystore else []
+    if keystore and init_script is None:
+        raise ValueError('Signed Play bundles require an init_script')
+    extra = ['--init-script', str(init_script)] if init_script is not None else []
     return [wrapper, f'bundle{variant[:1].upper()}{variant[1:]}', '--max-workers=2', '--no-daemon',
-            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}', *signing]
+            f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={version}', *extra]
 
 
-def bundle_env(environ, signed=True):
-    """Gradle maps ORG_GRADLE_PROJECT_ variables to properties, which keeps secrets off the command line."""
+def bundle_env(environ, signed=True, *, keystore=None, variant='release', version=None, build_number=None):
+    """Expose POSIX-safe Play variables so the POSIX gradle wrapper preserves every secret and version input."""
+    env = {**environ, 'STUDIO_PLAY_VARIANT': variant}
+    if version is not None:
+        env['STUDIO_PLAY_VERSION_NAME'] = str(version)
+    if build_number is not None:
+        env['STUDIO_PLAY_VERSION_CODE'] = str(build_number)
     if not signed:
-        return dict(environ)
-    names = {'ANDROID_UPLOAD_KEYSTORE_PASSWORD': 'android.injected.signing.store.password',
-             'ANDROID_UPLOAD_KEY_ALIAS': 'android.injected.signing.key.alias',
-             'ANDROID_UPLOAD_KEY_PASSWORD': 'android.injected.signing.key.password'}
-    missing = [name for name in names if not environ.get(name)]
+        return dict(environ) if version is None and build_number is None and variant == 'release' else env
+    missing = [name for name in SIGNING_ENV_VARS if not environ.get(name)]
+    if keystore is None and not environ.get('ANDROID_UPLOAD_KEYSTORE_PATH'):
+        missing = ['ANDROID_UPLOAD_KEYSTORE_PATH', *missing]
     if missing:
         raise ValueError(f'Play signing requires {", ".join(missing)}')
-    return {**environ, **{f'ORG_GRADLE_PROJECT_{prop}': environ[name] for name, prop in names.items()}}
+    if keystore is not None:
+        env['ANDROID_UPLOAD_KEYSTORE_PATH'] = str(keystore)
+    return env
+
+
+def _proto_fields(buf):
+    index, length = 0, len(buf)
+    while index < length:
+        tag = shift = 0
+        while True:
+            byte = buf[index]
+            index += 1
+            tag |= (byte & 0x7F) << shift
+            if not (byte & 0x80):
+                break
+            shift += 7
+        field_number, wire_type = tag >> 3, tag & 7
+        if wire_type == 0:
+            value = shift = 0
+            while True:
+                byte = buf[index]
+                index += 1
+                value |= (byte & 0x7F) << shift
+                if not (byte & 0x80):
+                    break
+                shift += 7
+            yield field_number, value
+        elif wire_type == 1:
+            yield field_number, buf[index:index + 8]
+            index += 8
+        elif wire_type == 2:
+            size = shift = 0
+            while True:
+                byte = buf[index]
+                index += 1
+                size |= (byte & 0x7F) << shift
+                if not (byte & 0x80):
+                    break
+                shift += 7
+            yield field_number, buf[index:index + size]
+            index += size
+        elif wire_type == 5:
+            yield field_number, buf[index:index + 4]
+            index += 4
+        else:
+            break
+
+
+def read_bundle_manifest_versions(bundle_path):
+    """Extract AndroidManifest <manifest> versionCode and versionName from a proto AAB archive."""
+    path = Path(bundle_path)
+    try:
+        with zipfile.ZipFile(path) as archive:
+            raw = archive.read('base/manifest/AndroidManifest.xml')
+    except (OSError, zipfile.BadZipFile, KeyError) as error:
+        raise ValueError(f'Release bundle lacks base/manifest/AndroidManifest.xml: {path}') from error
+    root = next((val for fn, val in _proto_fields(raw) if fn == 1 and isinstance(val, bytes)), None)
+    if root is None:
+        raise ValueError(f'Invalid compiled manifest in bundle: {path}')
+    versions = {}
+    for fn, val in _proto_fields(root):
+        if fn == 4 and isinstance(val, bytes):
+            attrs = {k: v.decode('utf-8', 'replace') for k, v in _proto_fields(val) if isinstance(v, bytes)}
+            if attrs.get(1) == ANDROID_NS and attrs.get(2) in {'versionCode', 'versionName'}:
+                versions[attrs[2]] = attrs.get(3, '')
+    return {
+        'version_code': int(versions['versionCode']) if 'versionCode' in versions and versions['versionCode'].isdigit() else None,
+        'version_name': versions.get('versionName'),
+    }
+
+
+def verify_bundle_versions(bundle_path, *, expected_version_code=None, expected_version_name=None):
+    """Verify the built AAB manifest carries the intended versionCode and versionName."""
+    if expected_version_code is None and expected_version_name is None:
+        return
+    actual = read_bundle_manifest_versions(bundle_path)
+    if expected_version_code is not None and actual['version_code'] != int(expected_version_code):
+        raise ValueError(
+            f'Release bundle versionCode is {actual["version_code"]}, expected {expected_version_code}: {bundle_path}'
+        )
+    if expected_version_name is not None and actual['version_name'] != str(expected_version_name):
+        raise ValueError(
+            f'Release bundle versionName is {actual["version_name"]!r}, expected {expected_version_name!r}: {bundle_path}'
+        )
+
+
+def verify_signed_bundle(bundle_path, *, verify_tool=True, env=None, expected_version_code=None, expected_version_name=None):
+    """Reject release bundles that lack JAR signature entries, fail jarsigner, or carry wrong versions."""
+    path = Path(bundle_path)
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = {name.upper() for name in archive.namelist()}
+    except (OSError, zipfile.BadZipFile) as error:
+        raise ValueError(f'Release bundle is not a valid archive: {path}') from error
+    has_sf = any(name.startswith('META-INF/') and name.endswith('.SF') for name in names)
+    has_block = any(name.startswith('META-INF/') and name.endswith(('.RSA', '.DSA', '.EC')) for name in names)
+    if not (has_sf and has_block):
+        raise ValueError(f'Release bundle is unsigned (missing META-INF signature files): {path}')
+    if verify_tool:
+        search_path = (env or os.environ).get('PATH')
+        jarsigner = shutil.which('jarsigner', path=search_path) or shutil.which('jarsigner')
+        if jarsigner:
+            result = subprocess.run([jarsigner, '-verify', str(path)], capture_output=True, text=True, env=env)
+            if result.returncode != 0 or 'jar verified' not in result.stdout.lower():
+                detail = (result.stderr or result.stdout).strip() or f'exit {result.returncode}'
+                raise ValueError(f'jarsigner verification failed for {path}: {detail}')
+    verify_bundle_versions(path, expected_version_code=expected_version_code, expected_version_name=expected_version_name)
+
+
+def default_local_keystore(product):
+    """Return the standard local upload keystore location created by bootstrap-play-product.sh."""
+    state_home = os.environ.get('XDG_STATE_HOME')
+    base = Path(state_home) if state_home else Path.home() / '.local' / 'state'
+    return base / 'hypertext-studio' / 'signing' / product / 'upload.jks'
+
+
+def _select_play_component(config, component_id=None):
+    candidates = [item for item in config.components if item.get('distribution') == 'play']
+    if component_id is not None:
+        match = next((item for item in candidates if item['id'] == component_id), None)
+        if match is None:
+            raise ValueError(f'Play component not found: {component_id}')
+        return match
+    if len(candidates) != 1:
+        raise ValueError('Specify --component when zero or multiple Play components are declared')
+    return candidates[0]
+
+
+def build_local_bundle(config, *, component_id=None, version=None, version_code_override=None,
+                       output=None, keystore=None, alias=None):
+    """Build and verify a locally signed release bundle using the studio keystore and product inputs."""
+    from . import lifecycle, toolchains, versioning
+
+    component = _select_play_component(config, component_id)
+    ks_raw = keystore or os.environ.get('ANDROID_UPLOAD_KEYSTORE_PATH') or default_local_keystore(config.product)
+    ks_path = Path(ks_raw).expanduser().resolve()
+    if not ks_path.is_file():
+        raise ValueError(f'Play upload keystore not found: {ks_path}')
+
+    store_pass = os.environ.get('ANDROID_UPLOAD_KEYSTORE_PASSWORD')
+    if not store_pass:
+        password_file = ks_path.with_name('upload-keystore.password')
+        if not password_file.is_file():
+            raise ValueError(f'Set ANDROID_UPLOAD_KEYSTORE_PASSWORD or provide {password_file}')
+        store_pass = password_file.read_text(encoding='utf-8').strip()
+        if not store_pass:
+            raise ValueError(f'Upload keystore password file is empty: {password_file}')
+
+    key_alias = alias or os.environ.get('ANDROID_UPLOAD_KEY_ALIAS') or 'upload'
+    key_pass = os.environ.get('ANDROID_UPLOAD_KEY_PASSWORD') or store_pass
+    resolved_version = version or versioning.version_from_git(config.root)
+    raw_code = 1 if version_code_override is None else int(version_code_override)
+    if raw_code < 1:
+        raise ValueError('Play bundle version code must be at least 1')
+    code = version_code(raw_code, component)
+    cwd = config.root / component['path']
+    wrapper = lifecycle.gradle_wrapper(config.root, cwd)
+    variant = bundle_directory(component)
+
+    with lifecycle.inputs(component), signing_init_script() as init_script:
+        env = bundle_env(
+            {
+                **toolchains.environment(),
+                'ANDROID_UPLOAD_KEYSTORE_PASSWORD': store_pass,
+                'ANDROID_UPLOAD_KEY_ALIAS': key_alias,
+                'ANDROID_UPLOAD_KEY_PASSWORD': key_pass,
+            },
+            signed=True,
+            keystore=ks_path,
+            variant=variant,
+            version=resolved_version,
+            build_number=code,
+        )
+        subprocess.run(
+            bundle_command(resolved_version, code, ks_path, wrapper, variant, init_script=init_script),
+            cwd=cwd,
+            check=True,
+            env=env,
+        )
+
+    bundles = sorted(cwd.glob(f'**/build/outputs/bundle/{variant}/*.aab'))
+    if len(bundles) != 1:
+        raise ValueError('A Play build must produce exactly one release bundle')
+    built = bundles[0]
+    verify_signed_bundle(built, env=env, expected_version_code=code, expected_version_name=resolved_version)
+    result_path = built
+    if output is not None:
+        result_path = Path(output).expanduser().resolve()
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(built, result_path)
+    return {
+        'component': component['id'],
+        'path': str(result_path),
+        'version': resolved_version,
+        'version_code': code,
+        'variant': variant,
+        'signed': True,
+        'keystore': str(ks_path),
+    }
 
 
 class Client:
