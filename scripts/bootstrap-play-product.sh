@@ -193,6 +193,14 @@ generate_upload_keystore() {
     echo "Missing required command to generate an upload keystore: keytool" >&2
     exit 1
   fi
+  if [[ "$FORCE_ROTATE_KEYSTORE" != "true" ]]; then
+    local legacy_keystore_secret=""
+    legacy_keystore_secret="$(printf '%s\n%s\n' "$EXISTING_STAGING_SECRETS" "$EXISTING_REPO_SECRETS" | grep -E 'KEYSTORE|STORE_BASE64' | head -n 1 || true)"
+    if [[ -n "$legacy_keystore_secret" ]]; then
+      echo "Existing keystore secret '$legacy_keystore_secret' found in $REPO; migrate or delete legacy secrets first, or pass --force-rotate-keystore to avoid duplicating keystores." >&2
+      exit 1
+    fi
+  fi
   local signing_dir keystore_path password_path cert_path keystore_alias keystore_pass keystore_b64 cert_hashes sha256_hex webauthn_origin
   signing_dir="${XDG_STATE_HOME:-${HOME:?HOME is required}/.local/state}/hypertext-studio/signing/$PRODUCT"
   mkdir -p "$signing_dir"

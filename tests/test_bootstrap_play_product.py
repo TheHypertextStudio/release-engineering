@@ -240,6 +240,35 @@ class BootstrapPlayProductTest(unittest.TestCase):
                 saved['ANDROID_UPLOAD_KEYSTORE_PASSWORD'],
             )
 
+    def test_refuses_to_generate_when_legacy_keystore_secret_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            product_dir, _log_file, env = _setup_fixture(tmp_path)
+            bin_dir = tmp_path / 'bin'
+            _write_executable(
+                bin_dir / 'gh',
+                '#!/usr/bin/env python3\n'
+                'import json, sys\n'
+                'args = sys.argv[1:]\n'
+                'if args[:1] == ["api"] and "repos/studio/example-android" in args:\n'
+                '    print(json.dumps({"id": 12345, "owner": {"id": 67890}, "default_branch": "main"}))\n'
+                'elif args[:2] == ["secret", "list"] and "--env" not in args:\n'
+                '    print("PRODUCT_RELEASE_STORE_BASE64")\n',
+            )
+
+            result = subprocess.run(
+                [str(SCRIPT), '--product-dir', str(product_dir), '--generate-keystore'],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('PRODUCT_RELEASE_STORE_BASE64', result.stderr)
+            self.assertIn('--force-rotate-keystore', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
