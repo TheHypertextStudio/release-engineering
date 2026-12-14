@@ -11,6 +11,7 @@ REGION="us-central1"
 DISTRIBUTION_BUCKET=""
 PRODUCT_DIR=""
 GENERATE_KEYSTORE=false
+FORCE_ROTATE_KEYSTORE=false
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --region <region>             GCP region (default: us-central1)
   --distribution-bucket <name>  Optional GCS distribution bucket (disabled when empty)
   --generate-keystore           Generate a PKCS12 upload keystore locally and save all 4 GitHub secrets
+  --force-rotate-keystore       Replace any existing local keystore and overwrite staging secrets
   -h, --help                    Show this help
 EOF
 }
@@ -39,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --distribution-bucket) DISTRIBUTION_BUCKET="${2:?Missing value for --distribution-bucket}"; shift 2 ;;
     --product-dir) PRODUCT_DIR="${2:?Missing value for --product-dir}"; shift 2 ;;
     --generate-keystore) GENERATE_KEYSTORE=true; shift ;;
+    --force-rotate-keystore) GENERATE_KEYSTORE=true; FORCE_ROTATE_KEYSTORE=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -190,17 +193,28 @@ generate_upload_keystore() {
     echo "Missing required command to generate an upload keystore: keytool" >&2
     exit 1
   fi
-  local signing_dir keystore_path keystore_alias keystore_pass keystore_b64 cert_hashes sha256_hex webauthn_origin
+  local signing_dir keystore_path password_path cert_path keystore_alias keystore_pass keystore_b64 cert_hashes sha256_hex webauthn_origin
   signing_dir="${XDG_STATE_HOME:-${HOME:?HOME is required}/.local/state}/hypertext-studio/signing/$PRODUCT"
   mkdir -p "$signing_dir"
   chmod 700 "$signing_dir"
   keystore_path="$signing_dir/upload.jks"
+  password_path="$signing_dir/upload-keystore.password"
+  cert_path="$signing_dir/upload-certificate.pem"
   keystore_alias="upload"
-  if [[ -e "$keystore_path" ]]; then
-    echo "Keystore already exists at $keystore_path; pass its path directly or move it aside before generating a new one." >&2
-    exit 1
+  if [[ -e "$keystore_path" || -e "$password_path" || -e "$cert_path" ]]; then
+    if [[ "$FORCE_ROTATE_KEYSTORE" == "true" ]]; then
+      rm -f "$keystore_path" "$password_path" "$cert_path"
+    else
+      echo "Keystore already exists at $keystore_path; pass --force-rotate-keystore to replace it or supply its path explicitly." >&2
+      exit 1
+    fi
   fi
   keystore_pass="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  (
+    umask 077
+    printf '%s\n' "$keystore_pass" > "$password_path"
+    chmod 600 "$password_path"
+  )
   STUDIO_KS_PASS="$keystore_pass" keytool -genkeypair \
     -noprompt \
     -keystore "$keystore_path" \
@@ -213,6 +227,12 @@ generate_upload_keystore() {
     -storepass:env STUDIO_KS_PASS \
     -keypass:env STUDIO_KS_PASS >/dev/null
   chmod 600 "$keystore_path"
+  STUDIO_KS_PASS="$keystore_pass" keytool -exportcert \
+    -rfc \
+    -keystore "$keystore_path" \
+    -alias "$keystore_alias" \
+    -storepass:env STUDIO_KS_PASS > "$cert_path"
+  chmod 644 "$cert_path"
   keystore_b64="$(base64 < "$keystore_path" | tr -d '\n')"
   printf '%s' "$keystore_b64" | gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64 --repo "$REPO" --env staging
   printf '%s' "$keystore_pass" | gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD --repo "$REPO" --env staging
@@ -231,6 +251,8 @@ print(":".join(f"{b:02X}" for b in digest) + "\tandroid:apk-key-hash:" + base64.
   unset STUDIO_KS_PASS keystore_pass keystore_b64
   IFS=$'\t' read -r sha256_hex webauthn_origin <<<"$cert_hashes"
   echo "  -> Generated upload keystore: $keystore_path (alias: $keystore_alias, mode: 0600)"
+  echo "     Saved upload keystore password: $password_path (mode: 0600)"
+  echo "     Saved public upload certificate PEM: $cert_path (mode: 0644)"
   echo "     Saved all 4 ANDROID_UPLOAD_* secrets to staging environment."
   echo "     Public certificate SHA-256: $sha256_hex"
   echo "     WebAuthn origin: $webauthn_origin"
@@ -248,7 +270,9 @@ for secret_name in \
   fi
 done
 
-if [[ "$MISSING_KEYSTORE_SECRETS" == "false" ]]; then
+if [[ "$FORCE_ROTATE_KEYSTORE" == "true" ]]; then
+  generate_upload_keystore
+elif [[ "$MISSING_KEYSTORE_SECRETS" == "false" ]]; then
   echo "  -> Found all 4 existing Android upload signing secrets."
 elif [[ "$GENERATE_KEYSTORE" == "true" ]]; then
   generate_upload_keystore

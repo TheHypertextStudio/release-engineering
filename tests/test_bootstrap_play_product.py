@@ -193,6 +193,8 @@ class BootstrapPlayProductTest(unittest.TestCase):
                 'if "-genkeypair" in args:\n'
                 '    ks = pathlib.Path(args[args.index("-keystore") + 1])\n'
                 '    ks.write_bytes(b"mock-pkcs12-keystore")\n'
+                'elif "-exportcert" in args and "-rfc" in args:\n'
+                '    sys.stdout.write("-----BEGIN CERTIFICATE-----\\nMOCKPEM\\n-----END CERTIFICATE-----\\n")\n'
                 'elif "-exportcert" in args:\n'
                 '    sys.stdout.buffer.write(b"mock-der-cert")\n',
             )
@@ -209,9 +211,21 @@ class BootstrapPlayProductTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, msg=f'stdout={result.stdout}\nstderr={result.stderr}')
             self.assertIn('WebAuthn origin: android:apk-key-hash:', result.stdout)
-            keystore_path = tmp_path / 'state' / 'hypertext-studio' / 'signing' / 'example-app' / 'upload.jks'
+            signing_dir = tmp_path / 'state' / 'hypertext-studio' / 'signing' / 'example-app'
+            keystore_path = signing_dir / 'upload.jks'
+            password_path = signing_dir / 'upload-keystore.password'
+            cert_path = signing_dir / 'upload-certificate.pem'
             self.assertTrue(keystore_path.exists())
             self.assertEqual(keystore_path.stat().st_mode & 0o777, 0o600)
+            self.assertTrue(password_path.exists())
+            self.assertEqual(password_path.stat().st_mode & 0o777, 0o600)
+            self.assertTrue(cert_path.exists())
+            self.assertEqual(cert_path.stat().st_mode & 0o777, 0o644)
+            self.assertIn('BEGIN CERTIFICATE', cert_path.read_text())
+            saved_password = password_path.read_text().strip()
+            self.assertGreater(len(saved_password), 0)
+            self.assertNotIn(saved_password, result.stdout)
+            self.assertNotIn(saved_password, result.stderr)
             calls = log_file.read_text()
             self.assertIn('gh secret set ANDROID_UPLOAD_KEYSTORE_BASE64 --repo studio/example-android --env staging', calls)
             self.assertIn('gh secret set ANDROID_UPLOAD_KEYSTORE_PASSWORD --repo studio/example-android --env staging', calls)
@@ -219,7 +233,7 @@ class BootstrapPlayProductTest(unittest.TestCase):
             self.assertIn('gh secret set ANDROID_UPLOAD_KEY_PASSWORD --repo studio/example-android --env staging', calls)
             saved = dict(line.split('=', 1) for line in secret_dump.read_text().splitlines())
             self.assertGreater(int(saved['ANDROID_UPLOAD_KEYSTORE_BASE64']), 0)
-            self.assertGreater(int(saved['ANDROID_UPLOAD_KEYSTORE_PASSWORD']), 0)
+            self.assertEqual(int(saved['ANDROID_UPLOAD_KEYSTORE_PASSWORD']), len(saved_password))
             self.assertEqual(int(saved['ANDROID_UPLOAD_KEY_ALIAS']), len('upload'))
             self.assertEqual(
                 saved['ANDROID_UPLOAD_KEY_PASSWORD'],
