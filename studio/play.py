@@ -54,11 +54,16 @@ SIGNING_INIT_SCRIPT = """gradle.lifecycle.beforeProject { proj ->
                 studioSigning.storePassword = storePass
                 studioSigning.keyAlias = aliasName
                 studioSigning.keyPassword = keyPass
-                extension.buildTypes.configureEach { buildType ->
-                    def name = buildType.name.toLowerCase(java.util.Locale.ROOT)
-                    def capName = buildType.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + buildType.name.substring(1)
-                    if (name != 'debug' && (targetVariant == name || rawTargetVariant.endsWith(capName))) {
-                        buildType.signingConfig = studioSigning
+            }
+            extension.buildTypes.configureEach { buildType ->
+                def name = buildType.name.toLowerCase(java.util.Locale.ROOT)
+                def capName = buildType.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + buildType.name.substring(1)
+                if (name != 'debug' && (targetVariant == name || rawTargetVariant.endsWith(capName))) {
+                    if (buildType.ndk.debugSymbolLevel == null) {
+                        buildType.ndk.debugSymbolLevel = 'FULL'
+                    }
+                    if (hasSigning) {
+                        buildType.signingConfig = extension.signingConfigs.getByName('studioRelease')
                     }
                 }
             }
@@ -243,6 +248,26 @@ def verify_bundle_versions(bundle_path, *, expected_version_code=None, expected_
         )
 
 
+def inspect_bundle_metadata(bundle_path):
+    """Report R8 mapping and native debug symbol metadata embedded in an AAB archive."""
+    path = Path(bundle_path)
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile) as error:
+        raise ValueError(f'Release bundle is not a valid archive: {path}') from error
+    native_libs = sorted(
+        name for name in names if name.startswith('base/lib/') and name.endswith('.so')
+    )
+    return {
+        'proguard_map': 'BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map' in names,
+        'native_libs': native_libs,
+        'native_debug_symbols': any(
+            name.startswith('BUNDLE-METADATA/com.android.tools.build.debugsymbols/') for name in names
+        ),
+    }
+
+
 def verify_signed_bundle(bundle_path, *, verify_tool=True, env=None, expected_version_code=None, expected_version_name=None):
     """Reject release bundles that lack JAR signature entries, fail jarsigner, or carry wrong versions."""
     path = Path(bundle_path)
@@ -346,6 +371,7 @@ def build_local_bundle(config, *, component_id=None, version=None, version_code_
         raise ValueError('A Play build must produce exactly one release bundle')
     built = bundles[0]
     verify_signed_bundle(built, env=env, expected_version_code=code, expected_version_name=resolved_version)
+    metadata = inspect_bundle_metadata(built)
     result_path = built
     if output is not None:
         result_path = Path(output).expanduser().resolve()
@@ -359,6 +385,9 @@ def build_local_bundle(config, *, component_id=None, version=None, version_code_
         'variant': variant,
         'signed': True,
         'keystore': str(ks_path),
+        'proguard_map': metadata['proguard_map'],
+        'native_libs': metadata['native_libs'],
+        'native_debug_symbols': metadata['native_debug_symbols'],
     }
 
 
