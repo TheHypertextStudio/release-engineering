@@ -276,13 +276,18 @@ def _worker_candidate(config, component, directory, output, source_sha):
         shutil.copyfile(configuration, binding)
         metadata['config'] = binding.relative_to(output).as_posix()
     entries = []
+    images = {}
     for environment in workers.ENVIRONMENTS:
         for command, cwd in workers.build_steps(config.root, component, environment):
             execute(command, cwd=cwd)
         workers.stage_assets(config.root, component, environment)
+        if kind == 'wrangler':
+            images[environment] = workers.container_images(config.root, component, environment, source_sha, runner=execute)
         target = directory / f'{environment}.zip'
         pack_tree(workers.output_directory(config.root, component, environment), target)
         entries.append(artifact(target, output, component['id'], environment, **metadata))
+    if kind == 'wrangler':
+        workers.pin_images(binding, images)
     if component.get('migrations'):
         # Promotion applies exactly the migrations that were reviewed with this output.
         target = directory / 'migrations.zip'
