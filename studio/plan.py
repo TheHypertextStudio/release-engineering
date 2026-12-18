@@ -19,6 +19,8 @@ DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-ru
 # minutes for them. Windows and the x86_64 Flatpak have no Studio pool, so they stay hosted
 # everywhere. Apple lanes on hosted runners use the Xcode image studio/toolchains.json pins.
 LINUX = 'ubuntu-latest'
+# Kinds whose lanes build and test a whole Xcode app.
+APP_KINDS = {'macos', 'ios'}
 WINDOWS = 'windows-latest'
 FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
 
@@ -52,9 +54,9 @@ def runners(is_private, is_trusted=False):
     A private repository pays for every hosted minute, so its jobs run on the Studio's
     self-hosted pools, which studio/toolchains.json names once. Google ships no Linux ARM64
     aapt2, so Android builds on a private repository take the macOS pool. A public
-    repository's lanes need a Mac too, and GitHub runs only a few hosted Macs per
-    organization at once, so a trusted run's Apple lanes take the Studio's Mac pool, which
-    admits public repositories. Release jobs keep their hosted machines.
+    repository's Xcode app lanes take the hosted Xcode image. GitHub runs only a few hosted
+    Macs per organization at once, so a trusted run's other Mac lanes take the Studio's Mac
+    pool, which admits public repositories. Release jobs keep their hosted machines.
     """
     pins = toolchains.load()
     if is_private:
@@ -76,8 +78,15 @@ def _lanes(item, root, machines):
             'runner': machines['linux']}
     if lane['apple']:
         # A Studio guest runs as an account without sudo, so a component whose tests need root
-        # keeps the hosted Xcode image.
-        lane['runner'] = toolchains.load()['xcode_runner'] if item.get('privileged') else machines['mac_lane']
+        # keeps the hosted Xcode image. Xcode app lanes take the general Mac machine, and the
+        # lighter Mac lanes take the Mac lane machine, so a public repository's Mac work spreads
+        # over the hosted Macs and the Studio pool instead of queueing for one of them.
+        if item.get('privileged'):
+            lane['runner'] = toolchains.load()['xcode_runner']
+        elif item['kind'] in APP_KINDS:
+            lane['runner'] = machines['mac']
+        else:
+            lane['runner'] = machines['mac_lane']
     elif lane['java']:
         lane['runner'] = machines['android']
     if item['kind'] == 'homebrew-tap':
