@@ -60,7 +60,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 GitHub charges for every hosted minute a private repository uses and charges nothing for a public one. So a private product runs on the Studio's self-hosted pools, and a public product runs on hosted runners. The conformance job reads `repository.private` from the event and the plan names every later job's machine from it. Only an event that says the repository is public counts as public. A schedule carries no repository, so it runs on the pool.
 
-`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Google ships no Linux ARM64 `aapt2`, so Android lanes and candidates of a private product take the macOS pool.
+`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Android lanes and candidates take the Linux pool, because the pinned Android Gradle Plugin (9.5 or later) fetches Google's own Linux ARM64 `aapt2`.
 
 Some jobs stay hosted for every product, because no pool can run them:
 
