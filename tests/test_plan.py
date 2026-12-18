@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from studio.config import load_config
 from studio import toolchains
-from studio.plan import outputs, plan, private, trusted
+from studio.plan import outputs, plan, private
 
 PRODUCT = '''schema: 1
 product: logdate
@@ -81,38 +81,33 @@ class PlanTests(unittest.TestCase):
         ios = PRODUCT.split('  - id: android')[0] + '  - id: phone\n    kind: ios\n    path: .\n    project: App.xcodeproj\n    scheme: App\nrelease: {}\n'
         pins = toolchains.load()
         self.assertEqual(plan(self.load(ios), is_private=True)['lanes'][0]['runner'], pins['runners']['macos'])
-        self.assertEqual(plan(self.load(ios), is_private=False, trusted=False)['lanes'][0]['runner'], pins['xcode_runner'])
+        self.assertEqual(plan(self.load(ios), is_private=False)['lanes'][0]['runner'], pins['xcode_runner'])
         # The installer writes /Applications, so it stays on the hosted image either way.
         self.assertEqual(plan(self.load(ios), is_private=True)['installer_runner'], pins['xcode_runner'])
 
-    def test_public_mac_lanes_share_the_hosted_macs_and_the_studio_pool(self):
-        # GitHub runs only a few hosted Macs per organization and the Studio pool runs one job
-        # at a time, so a public repository uses both: the Xcode app lanes take the hosted
-        # image and the lighter Mac lanes take the pool.
+    def test_a_public_repository_never_runs_a_mac_lane_on_the_studio_pool(self):
+        # One rule: public runs take GitHub-hosted runners, private runs take the pools. The pool
+        # is the only capacity a private repository has, so no public lane may queue there.
         mac = PRODUCT.split('  - id: android')[0] + ('  - id: app\n    kind: ios\n    path: .\n'
                                                      '    project: App.xcodeproj\n    scheme: App\n'
                                                      '  - id: kit\n    kind: swiftpm\n    path: Kit\n'
                                                      '  - id: web\n    kind: pnpm\n    path: web\nrelease: {}\n')
         pins = toolchains.load()
-        trusted = plan(self.load(mac), is_private=False, trusted=True)
-        self.assertEqual([lane['runner'] for lane in trusted['lanes']],
-                         [pins['xcode_runner'], pins['runners']['macos'], 'ubuntu-latest'])
+        public = plan(self.load(mac), is_private=False)
+        self.assertEqual([lane['runner'] for lane in public['lanes']],
+                         [pins['xcode_runner'], pins['xcode_runner'], 'ubuntu-latest'])
         # Release jobs keep their hosted machines, and the installer still writes /Applications.
-        self.assertEqual((trusted['candidate_runner'], trusted['installer_runner']),
+        self.assertEqual((public['candidate_runner'], public['installer_runner']),
                          (pins['xcode_runner'], pins['xcode_runner']))
-        # A fork's code never runs on a Studio machine.
-        forked = plan(self.load(mac), is_private=False, trusted=False)
-        self.assertEqual([lane['runner'] for lane in forked['lanes'][:2]], [pins['xcode_runner']] * 2)
+        private = plan(self.load(mac), is_private=True)
+        self.assertEqual([lane['runner'] for lane in private['lanes']],
+                         [pins['runners']['macos'], pins['runners']['macos'], pins['runners']['linux']])
 
     def test_a_privileged_component_keeps_the_hosted_image_that_grants_root(self):
         text = PRODUCT.split('  - id: android')[0] + ('  - id: tooling\n    kind: scripts\n    path: scripts\n'
                                                       '    platform: macos\n    privileged: true\nrelease: {}\n')
-        lane = plan(self.load(text), is_private=False, trusted=True)['lanes'][0]
+        lane = plan(self.load(text), is_private=False)['lanes'][0]
         self.assertEqual(lane['runner'], toolchains.load()['xcode_runner'])
-
-    def test_only_a_run_known_to_come_from_this_repository_is_trusted(self):
-        self.assertEqual([trusted(value) for value in ('false', 'False', 'true', '', 'null')],
-                         [True, True, False, False, False])
 
     def test_only_a_product_that_uses_google_cloud_signs_in_to_it(self):
         # A product whose credentials live in GitHub secrets never touches Google Cloud, so

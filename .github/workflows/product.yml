@@ -94,8 +94,6 @@ jobs:
         working-directory: product
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
-          # A fork's pull request must never reach a Studio machine.
-          STUDIO_FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: python -I -m studio.plan --root .
 
   lane:
