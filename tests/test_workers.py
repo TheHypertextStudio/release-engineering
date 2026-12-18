@@ -58,19 +58,21 @@ class WorkerTests(unittest.TestCase):
 
     def test_a_worker_without_a_build_script_builds_from_its_configuration(self):
         steps = workers.build_steps(self.root, self.license, 'staging')
-        self.assertEqual(steps, [(['/tools/cf', 'build', '--mode', 'staging'], self.root / 'web/worker')])
+        self.assertEqual(steps, [(['env', 'STUDIO_ENVIRONMENT=staging', '/tools/cf', 'build', '--mode', 'staging'],
+                                  self.root / 'web/worker')])
 
     def test_a_site_builds_its_assets_before_the_worker_output(self):
         steps = workers.build_steps(self.root, self.website, 'production')
-        self.assertEqual(steps, [(['pnpm', 'run', 'build'], self.root / 'landing'),
-                                 (['/tools/cf', 'build', '--mode', 'production'], self.root / 'landing/hosting')])
+        self.assertEqual(steps, [(['env', 'STUDIO_ENVIRONMENT=production', 'pnpm', 'run', 'build'], self.root / 'landing'),
+                                 (['env', 'STUDIO_ENVIRONMENT=production', '/tools/cf', 'build', '--mode', 'production'],
+                                  self.root / 'landing/hosting')])
 
     def test_wrangler_configurations_build_a_bundle_per_environment(self):
         (self.root / 'web/worker/cloudflare.config.ts').unlink()
         (self.root / 'web/worker/wrangler.toml').write_text('name = "license"\n')
         (command, cwd), = workers.build_steps(self.root, self.license, 'production')
-        self.assertEqual(command, ['/tools/wrangler', 'deploy', '--dry-run', '--config', 'wrangler.toml',
-                                   '--outdir', '.studio/worker/production', '--env', 'production'])
+        self.assertEqual(command, ['env', 'STUDIO_ENVIRONMENT=production', '/tools/wrangler', 'deploy', '--dry-run',
+                                   '--config', 'wrangler.toml', '--outdir', '.studio/worker/production', '--env', 'production'])
         self.assertEqual(workers.output_directory(self.root, self.license, 'production'), self.root / 'web/worker/.studio/worker/production')
 
     def test_wrangler_settings_read_jsonc_without_mistaking_urls_for_comments(self):
@@ -121,12 +123,71 @@ class WorkerTests(unittest.TestCase):
         with zipfile.ZipFile(output / entries[-1]['path']) as archive:
             self.assertIn('assets/index.html', archive.namelist())
 
-    def test_a_worker_with_code_stages_no_assets_copy(self):
+    def test_a_worker_with_code_carries_its_assets_and_ships_them_with_its_bundle(self):
+        # OpenNext builds a Next.js app into a Worker script with a static assets directory beside it.
         (self.root / 'web/worker/cloudflare.config.ts').unlink()
-        (self.root / 'web/worker/wrangler.jsonc').write_text('{"main": "src/index.ts", "assets": {"directory": "./dist"}}')
-        (self.root / 'web/worker/dist').mkdir()
+        (self.root / 'web/worker/wrangler.jsonc').write_text(
+            '{"main": "worker.ts", "assets": {"directory": ".open-next/assets", "binding": "ASSETS"},'
+            ' "env": {"production": {"name": "web-production"}}}')
+        (self.root / 'web/worker/.open-next/assets/_next').mkdir(parents=True)
+        (self.root / 'web/worker/.open-next/assets/_next/app.js').write_text('app')
         workers.stage_assets(self.root, self.license, 'production')
-        self.assertFalse((workers.output_directory(self.root, self.license, 'production') / 'assets').exists())
+        output = workers.output_directory(self.root, self.license, 'production')
+        self.assertEqual((output / 'assets/_next/app.js').read_text(), 'app')
+        (output / 'worker.js').write_text('export default {}')
+        calls = []
+        with patch('studio.workers.probe'):
+            workers.deploy(self.license, output, 'production', 'wrangler', source_sha='a' * 40,
+                           config=self.root / 'web/worker/wrangler.jsonc', runner=lambda command, **kwargs: calls.append(command))
+        self.assertEqual(calls, [['/tools/wrangler', 'deploy', 'worker.js', '--no-bundle', '--config',
+                                  str(self.root / 'web/worker/wrangler.jsonc'), '--env', 'production', '--assets', 'assets',
+                                  '--var', 'STUDIO_SOURCE_SHA:' + 'a' * 40]])
+
+    def test_each_environment_builds_with_its_own_public_vars(self):
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/package.json').write_text(json.dumps({'scripts': {'build': 'next build'}}))
+        (self.root / 'web/worker/wrangler.jsonc').write_text(json.dumps({
+            'main': 'worker.ts', 'vars': {'APP_URL': 'https://top.example'},
+            'env': {'staging': {'vars': {'APP_URL': 'https://staging.example', 'LIMITS': {'max': 2},
+                                         'STUDIO_SOURCE_SHA': 'x', 'NODE_OPTIONS': '--inspect'}},
+                    'production': {'vars': {'APP_URL': 'https://example.app'}}}}))
+        (build, _), (bundle, _) = workers.build_steps(self.root, self.license, 'staging')
+        self.assertEqual(build, ['env', 'APP_URL=https://staging.example', 'STUDIO_ENVIRONMENT=staging', 'pnpm', 'run', 'build'])
+        self.assertEqual(bundle[:3], ['env', 'APP_URL=https://staging.example', 'STUDIO_ENVIRONMENT=staging'])
+        (build, _), _ = workers.build_steps(self.root, self.license, 'production')
+        self.assertEqual(build[:3], ['env', 'APP_URL=https://example.app', 'STUDIO_ENVIRONMENT=production'])
+
+    def test_the_candidate_pushes_each_environments_container_image_and_pins_it(self):
+        (self.root / 'web/worker/cloudflare.config.ts').unlink()
+        (self.root / 'web/worker/cloudflare').mkdir()
+        (self.root / 'web/worker/cloudflare/Dockerfile').write_text('FROM node:24-alpine\n')
+        container = {'class_name': 'ApiContainer', 'image': './cloudflare/Dockerfile', 'image_build_context': './dist',
+                     'max_instances': 2}
+        (self.root / 'web/worker/wrangler.jsonc').write_text(json.dumps({
+            'account_id': 'account-1', 'main': 'worker.mjs',
+            'env': {'staging': {'name': 'api-staging', 'containers': [container]},
+                    'production': {'name': 'api-production', 'containers': [container]}}}))
+        calls = []
+        images = {environment: workers.container_images(self.root, self.license, environment, 'a' * 40,
+                                                        runner=lambda command, **kwargs: calls.append((command, kwargs.get('env', {}).get('CLOUDFLARE_ACCOUNT_ID'))))
+                  for environment in ('staging', 'production')}
+        tag = 'api-staging-apicontainer:' + 'a' * 40
+        self.assertEqual(calls[:2], [
+            (['docker', 'build', '--platform', 'linux/amd64', '--file', str(self.root / 'web/worker/cloudflare/Dockerfile'),
+              '--tag', tag, str(self.root / 'web/worker/dist')], None),
+            (['/tools/wrangler', 'containers', 'push', tag], 'account-1')])
+        self.assertEqual(images['staging'], {'ApiContainer': 'registry.cloudflare.com/account-1/' + tag})
+        reviewed = self.root / 'reviewed.jsonc'
+        reviewed.write_text((self.root / 'web/worker/wrangler.jsonc').read_text())
+        workers.pin_images(reviewed, images)
+        pinned = workers.settings(reviewed)['env']
+        self.assertEqual(pinned['production']['containers'],
+                         [{'class_name': 'ApiContainer', 'image': 'registry.cloudflare.com/account-1/api-production-apicontainer:' + 'a' * 40,
+                           'max_instances': 2}])
+        # An image already in the registry ships as it is.
+        (self.root / 'web/worker/wrangler.jsonc').write_text(json.dumps({
+            'account_id': 'account-1', 'env': {'staging': {'containers': [{'class_name': 'ApiContainer', 'image': pinned['production']['containers'][0]['image']}]}}}))
+        self.assertEqual(workers.container_images(self.root, self.license, 'staging', 'b' * 40, runner=None), {})
 
     def test_a_worker_that_ships_nowhere_bundles_its_configuration_as_written(self):
         # Without a distribution no engine deploy reads a staging or production environment,
@@ -135,13 +196,14 @@ class WorkerTests(unittest.TestCase):
         (self.root / 'web/worker/wrangler.jsonc').write_text('{"name": "portal"}')
         portal = {key: value for key, value in self.license.items() if key != 'distribution'}
         (command, _), = workers.build_steps(self.root, portal, 'staging')
-        self.assertEqual(command, ['/tools/wrangler', 'deploy', '--dry-run', '--config', 'wrangler.jsonc',
-                                   '--outdir', '.studio/worker/staging'])
+        self.assertEqual(command, ['env', 'STUDIO_ENVIRONMENT=staging', '/tools/wrangler', 'deploy', '--dry-run',
+                                   '--config', 'wrangler.jsonc', '--outdir', '.studio/worker/staging'])
 
     def test_the_lane_build_needs_no_product_build_script(self):
         calls = []
         run(self.config, 'build', component='license', runner=lambda argv, cwd: calls.append((argv, cwd)) or 0)
-        self.assertEqual(calls, [(['/tools/cf', 'build', '--mode', 'staging'], self.root / 'web/worker')])
+        self.assertEqual(calls, [(['env', 'STUDIO_ENVIRONMENT=staging', '/tools/cf', 'build', '--mode', 'staging'],
+                                  self.root / 'web/worker')])
 
     def test_prebuilt_output_deploys_without_rebuilding_and_probes_production(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -311,6 +373,61 @@ class WorkerReleaseTests(unittest.TestCase):
         migrations, = [entry for entry in entries if entry['channel'] == 'migrations']
         with zipfile.ZipFile(output / migrations['path']) as archive:
             self.assertEqual(archive.namelist(), ['0001_init.sql'])
+
+
+@patch('studio.workers.tool_path', tool)
+class PostgresMigrationTests(unittest.TestCase):
+    """A Worker backed by Postgres runs its reviewed migrator with its own secrets before it ships."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.temporary = Path(directory.name)
+        self.staged = self.temporary / 'staged'
+        self.staged.mkdir()
+        (self.staged / 'worker.mjs').write_text('export default {}')
+        self.config = self.temporary / 'wrangler.jsonc'
+        self.config.write_text('{}')
+        self.migrations = self.temporary / 'migrations'
+        self.migrations.mkdir()
+        (self.migrations / 'migrate.mjs').write_text('')
+        self.component = {'id': 'api', 'kind': 'cloudflare-worker', 'path': 'apps/api', 'distribution': 'workers',
+                          'migrations': {'type': 'postgres', 'directory': 'dist/migrations'},
+                          'deploy': {'secret_names': {'staging': ['DATABASE_URL'], 'production': ['DATABASE_URL']}}}
+        self.calls = []
+
+    def runner(self, command, cwd=None, capture=False, env=None):
+        self.calls.append((command, cwd, (env or {}).get('DATABASE_URL')))
+
+    def deploy(self):
+        from studio.credentials import worker_secrets_path
+        with patch.dict('os.environ', {'RUNNER_TEMP': str(self.temporary)}):
+            secrets = worker_secrets_path('api')
+            secrets.parent.mkdir(parents=True, exist_ok=True)
+            secrets.write_text(json.dumps({'DATABASE_URL': 'postgres://staging'}))
+            return workers.deploy(self.component, self.staged, 'staging', 'wrangler', source_sha='a' * 40,
+                                  config=self.config, migrations=self.migrations, runner=self.runner), secrets
+
+    def test_the_migrator_runs_with_the_workers_secrets_before_the_deployment(self):
+        _, secrets = self.deploy()
+        (migrate, cwd, database), (deploy, _, _) = self.calls
+        self.assertEqual((migrate, cwd, database), (['node', 'migrate.mjs'], self.migrations, 'postgres://staging'))
+        self.assertEqual(deploy[:3], ['/tools/wrangler', 'deploy', 'worker.mjs'])
+        self.assertEqual(deploy[-2:], ['--secrets-file', str(secrets)])
+
+    def test_a_candidate_without_its_migrator_ships_nothing(self):
+        (self.migrations / 'migrate.mjs').unlink()
+        with self.assertRaisesRegex(ValueError, 'migrate.mjs'):
+            self.deploy()
+        self.assertEqual(self.calls, [])
+
+    def test_postgres_migrations_must_name_the_secrets_that_reach_the_database(self):
+        from studio.config import ConfigError, _worker_migrations
+        _worker_migrations(self.temporary, 'api', self.component)
+        for change in ({'deploy': {'secret_names': {'production': ['DATABASE_URL']}}},
+                       {'migrations': {'type': 'postgres', 'directory': 'dist', 'binding': 'DB'}}):
+            with self.subTest(change=change), self.assertRaises(ConfigError):
+                _worker_migrations(self.temporary, 'api', {**self.component, **change})
 
 
 class WorkerPromotionTests(unittest.TestCase):

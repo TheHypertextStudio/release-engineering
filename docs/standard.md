@@ -119,6 +119,8 @@ The `scripts` kind holds a product's own repository tooling, such as release or 
 
 The engine runs the pinned Turbo with the component directory as Turbo's root, and it passes `--skip-infer`, so a `turbo` that the product installs never replaces the pin. It asks Turbo only for the standard tasks the component defines, because Turbo fails on a task that nothing defines. A component without a `pnpm-workspace.yaml`, or whose workspace lists only the root package (`packages: ['.']`, kept for pnpm settings), runs in Turbo's single-package mode, where a task is a `package.json` script, so a Worker with `typecheck` and `test` scripts and nothing to build skips `build`. A workspace with a `turbo.json` runs the tasks its packages have scripts for, and a root script counts only when `turbo.json` declares it as `//#<task>`. A workspace without a `turbo.json` runs every package's own scripts, the root's included. A component that defines none of the three tasks skips Turbo.
 
+One pnpm workspace may hold several components, such as a monorepo whose deployable apps are each a component beside the workspace root. Each workspace package then belongs to exactly one component: the innermost one whose folder holds it. A component runs Turbo only on the packages it owns, named with `--filter`, and a component that is a package of an enclosing workspace runs Turbo from that workspace with `--cwd`, so its `turbo.json` and its dependencies' tasks apply. The workspace root component owns the root's `//#<task>` tasks and every package that no nested component holds. ESLint and Prettier skip the folder of every nested component, which lints itself. Every package is therefore checked once, in one lane, and the lanes run side by side.
+
 A `pnpm`, `cloudflare-worker`, `static-site` or `scripts` component whose tests call Apple tools, such as `swift`, `xcrun`, `lipo` or `plutil`, declares `platform: macos` and gets a Mac lane instead. The lane still installs the pinned Node. One rule places every lane: a private repository's lanes run on the Studio pools, and a public repository's lanes run on GitHub-hosted runners, its Mac lanes on the hosted `xcode_runner` image. A run whose repository the plan cannot establish counts as private. A Studio guest runs as an account without `sudo`, so a component whose tests need root declares `privileged: true` and keeps the hosted image. The candidate, promote and installer jobs of a public repository stay on the hosted image. Every other kind rejects `platform`, because it already fixes its runner: the Apple kinds need Xcode, Gradle emulators need Linux KVM, Flatpak and Cloud Run need Linux and Docker, .NET runs on Windows and a Homebrew tap runs on a Mac.
 
 `./run setup` signs pnpm in to GitHub Packages whenever `NODE_AUTH_TOKEN` is set. It writes a user config that holds only the registry token and points `NPM_CONFIG_USERCONFIG` at it, so a lane, the candidate job and a developer's machine install `@thehypertextstudio` packages the same way.
@@ -264,7 +266,10 @@ A `cloudflare-worker` or `static-site` component needs no build facts. The engin
 | --- | --- | --- |
 | `cloudflare.config.ts` | `cf build --mode <environment>`, which writes a self-contained `.cloudflare/output/v1` with the static assets | `cf deploy --prebuilt --mode <environment> --provision=false` |
 | Any Wrangler configuration | `wrangler deploy --dry-run --env <environment> --outdir .studio/worker/<environment>` | `wrangler deploy --no-bundle --env <environment>` with the reviewed configuration |
-| A JSON, JSONC or TOML Wrangler configuration with `assets.directory` and no `main` | The same dry run, then a copy of the assets directory into the output's `assets` | `wrangler deploy --assets assets --env <environment>` with the reviewed configuration |
+| A JSON, JSONC or TOML Wrangler configuration with `assets.directory` | The same dry run, then a copy of the assets directory into the output's `assets` | The same deployment with `--assets assets` |
+| A JSON, JSONC or TOML Wrangler configuration whose environment declares `containers` built from a Dockerfile | The same dry run, then `docker build --platform linux/amd64` of each image and `wrangler containers push` to the account's Cloudflare registry, tagged with the source revision | The same deployment, with the reviewed configuration naming the pushed images instead of the Dockerfiles |
+
+Each build step of an environment receives `STUDIO_ENVIRONMENT` set to `staging` or `production`. A Wrangler Worker's build steps also receive that environment's plain-text `vars`, except names the runner owns, so a framework that inlines public settings at build time, such as Next.js or Vite, builds each environment with the values that environment serves. The values are declared once, beside the Worker that serves them. A Worker script with an assets directory, such as a Next.js app built by OpenNext, carries its assets in the candidate as an assets-only Worker does. A container image is built once per environment by the candidate and never at promotion.
 
 An assets-only Worker has no script, so it carries no `STUDIO_SOURCE_SHA` variable, and its `health_url` probe checks only that production answers. A repository with several Workers declares one component per Worker, each naming its configuration in `deploy.config`, and the components may share a directory. The environments are always `staging` and `production`. A component that declares no `distribution` ships nowhere, so its lane bundles a Wrangler configuration as written, without `--env`, and the configuration needs neither environment. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
 
@@ -292,6 +297,20 @@ migrations:
 The candidate packs `directory` next to the Worker outputs, so promotion applies exactly the migrations that were reviewed with those bytes. Migrations need a Worker built from `cloudflare.config.ts`, because its build output names the account and the database. The engine reads both from the reviewed output, then runs `cf d1 get` and refuses to continue unless the database with that id has the name the binding declares. It lists the unapplied migrations with `cf d1 migrations list`, applies them with `cf d1 migrations apply`, and deploys the Worker only afterwards, in staging and again in production.
 
 `maintenance` names a text binding that the Worker reads to refuse writes while its database changes. The reviewed output must bind it to the text `false`, and the engine fails otherwise. When migrations are pending, the engine first deploys a copy of the reviewed output whose only difference is that binding set to `true`, then applies the migrations, then deploys the reviewed output itself. The last deployment is always the reviewed output, so a run that stops halfway leaves the Worker in maintenance until the next deployment applies the rest and ends it. Nothing is pending most of the time, and then the engine deploys once with no maintenance window.
+
+A Worker that reads a Postgres database declares migrations of type `postgres` instead:
+
+```yaml
+migrations:
+  type: postgres
+  directory: dist/migrations   # holds migrate.mjs and every file it reads
+deploy:
+  secret_names:
+    staging: [DATABASE_URL]
+    production: [DATABASE_URL]
+```
+
+The component's build writes `migrate.mjs` into `directory`, beside every file it reads, as a self-contained Node program. The candidate packs that directory with the Worker outputs. Before each deployment, in staging and again in production, the engine runs `node migrate.mjs` in the reviewed directory with the environment's `deploy.secret_names` values in its environment, so it reaches the same database as the Worker it precedes. The migrator applies only what is pending and exits non-zero on failure, which stops the deployment before the Worker ships. Postgres migrations therefore require `secret_names` for both environments.
 
 A Worker that builds from `build.output` keeps the older `migrations` facts (`database` and `compatible_contract`) that its Wrangler promotion reads.
 

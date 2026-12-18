@@ -107,8 +107,21 @@ These parts are implemented and covered by this repository's tests:
   cover the commands. LogDate for Linux is the first product that will run them.
 - Web lanes and candidates on `main` use the shared Turbo remote cache
   through workload identity when the product sets the cache variables.
-- Assets-only Wrangler Workers carry their static files in the candidate and
-  deploy them with `wrangler deploy --assets`.
+- Wrangler Workers with an assets directory, with or without a script, carry
+  their static files in the candidate and deploy them with `--assets`.
+- Several components may share one pnpm workspace. Each package belongs to the
+  innermost component that holds it, Turbo runs only that component's packages
+  from the workspace root, and ESLint and Prettier skip nested components.
+- Worker builds receive `STUDIO_ENVIRONMENT` and, for Wrangler, the
+  environment's plain-text `vars`, so build-time public settings follow the
+  environment being built.
+- Wrangler Workers with Dockerfile containers get each environment's image
+  built and pushed to the Cloudflare registry by the candidate, and the
+  reviewed configuration names the pushed images.
+- Workers that read Postgres declare `migrations.type: postgres`; promotion
+  runs the reviewed `migrate.mjs` with the environment's Worker secrets before
+  each deployment. Only unit tests cover these four paths; Docket is the first
+  product that will exercise them with real credentials.
 - A Play component may name a `sideload_variant`. Its candidate assembles that
   APK in the bundle's Gradle run with the same version and upload key and
   records it as a `sideload` artifact. Only unit tests cover it; Curfew for

@@ -337,15 +337,28 @@ def _component(root, component):
 
 
 def _worker_migrations(root, identifier, component):
-    """D1 migrations the engine applies before it deploys the Worker that reads them."""
+    """Database migrations the engine applies before it deploys the Worker that reads them.
+
+    A D1 database is migrated by the Cloudflare CLI from SQL files. A Postgres database is migrated
+    by the migrate.mjs the component's build writes into its migrations directory, which connects
+    with the Worker's own secrets for that environment.
+    """
     migrations = component['migrations']
     label = f'{identifier}.migrations'
     if component.get('distribution') != 'workers' or component['kind'] not in WORKER_KINDS:
         raise ConfigError(f'{label} applies only to a Worker with distribution: workers')
+    if isinstance(migrations, dict) and migrations.get('type') == 'postgres':
+        if set(migrations) != {'type', 'directory'}:
+            raise ConfigError(f'{label} for Postgres declares type and directory')
+        _relative_path((root / component['path']).resolve(), migrations['directory'], f'{label}.directory')
+        named = component.get('deploy', {}).get('secret_names', {})
+        if not all(named.get(environment) for environment in ('staging', 'production')):
+            raise ConfigError(f'{label} for Postgres needs staging and production deploy.secret_names to reach the database')
+        return
     if not isinstance(migrations, dict) or not {'type', 'binding', 'directory'} <= set(migrations) <= WORKER_MIGRATIONS:
         raise ConfigError(f'{label} declares type, binding, directory and optionally maintenance')
     if migrations['type'] != 'd1':
-        raise ConfigError(f'{label}.type must be d1')
+        raise ConfigError(f'{label}.type must be d1 or postgres')
     if not isinstance(migrations['binding'], str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', migrations['binding']):
         raise ConfigError(f'{label}.binding must name the D1 binding of the Worker')
     _relative_path((root / component['path']).resolve(), migrations['directory'], f'{label}.directory')

@@ -7,6 +7,7 @@ Build Output Specification tree; any Wrangler configuration builds a bundle with
 """
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -98,18 +99,29 @@ def settings(config):
     return {}
 
 
-def _assets_only(config):
+def _environment_settings(config, environment):
+    """The settings Wrangler applies to one environment: its own section over the inheritable top level."""
+    declared = settings(config)
+    section = (declared.get('env') or {}).get(environment) if environment else None
+    if not isinstance(section, dict):
+        return declared
+    # Wrangler never inherits vars or containers into an environment, so those come only from its section.
+    inherited = {key: value for key, value in declared.items() if key not in {'env', 'vars', 'containers', 'durable_objects'}}
+    return {**inherited, **section}
+
+
+def _assets(config, environment=None):
     if flavor(config) != 'wrangler':
         return None
-    declared = settings(config)
+    declared = _environment_settings(config, environment)
     directory = declared.get('assets', {}).get('directory') if isinstance(declared.get('assets'), dict) else None
-    return None if declared.get('main') or not directory else (config.parent / directory).resolve()
+    return (config.parent / directory).resolve() if directory else None
 
 
 def stage_assets(root, component, environment):
-    """Carry an assets-only Worker's files in its candidate, because it has no bundle to hold them."""
+    """Carry a Wrangler Worker's static assets in its candidate, because its bundle does not hold them."""
     config = config_path(root, component)
-    source = _assets_only(config) if config else None
+    source = _assets(config, environment if component.get('distribution') else None) if config else None
     if source is None:
         return
     if not source.is_relative_to(Path(root).resolve()) or not source.is_dir():
@@ -126,24 +138,90 @@ def output_directory(root, component, environment):
     return config.parent / WRANGLER_OUTPUT / environment
 
 
+def build_variables(config, component, environment):
+    """What every build step of one environment sees: the environment's name and its Worker's plain-text vars.
+
+    A framework that inlines public settings at build time, such as Next.js or Vite, then builds each
+    environment with the values that environment serves, declared once beside the Worker.
+    """
+    from .config import RESERVED_INPUTS
+    variables = {}
+    if config is not None and flavor(config) == 'wrangler':
+        declared = _environment_settings(config, environment if component.get('distribution') else None)
+        variables = {name: value for name, value in (declared.get('vars') or {}).items()
+                     if isinstance(value, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) and not RESERVED_INPUTS.fullmatch(name)}
+    return {**variables, 'STUDIO_ENVIRONMENT': environment}
+
+
 def build_steps(root, component, environment):
     if environment not in ENVIRONMENTS:
         raise ValueError(f'Workers build for {", ".join(ENVIRONMENTS)} only')
     base = (Path(root) / component['path']).resolve()
-    steps = [(['pnpm', 'run', 'build'], base)] if _build_script(base) else []
     config = config_path(root, component)
+    variables = ['env', *(f'{name}={value}' for name, value in sorted(build_variables(config, component, environment).items()))]
+    steps = [([*variables, 'pnpm', 'run', 'build'], base)] if _build_script(base) else []
     if config is None:
         if not steps:
             raise ValueError(f'{component["id"]} has neither a build script nor a Worker configuration')
         return steps
     if flavor(config) == 'cf':
-        steps.append(([tool_path('cf'), 'build', '--mode', environment], config.parent))
+        steps.append(([*variables, tool_path('cf'), 'build', '--mode', environment], config.parent))
     else:
         # Only a component the engine deploys must declare the staging and production environments.
         selected = ['--env', environment] if component.get('distribution') else []
-        steps.append(([tool_path('wrangler'), 'deploy', '--dry-run', '--config', config.name,
+        steps.append(([*variables, tool_path('wrangler'), 'deploy', '--dry-run', '--config', config.name,
                        '--outdir', (WRANGLER_OUTPUT / environment).as_posix(), *selected], config.parent))
     return steps
+
+
+REGISTRY = 'registry.cloudflare.com'
+
+
+def container_images(root, component, environment, source_sha, runner=execute):
+    """Build and push each container image one environment's Worker declares, and name the pushed images.
+
+    Promotion deploys the reviewed configuration with these references in place of the Dockerfiles,
+    so it ships exactly the images built here and never rebuilds one.
+    """
+    config = config_path(root, component)
+    if config is None or flavor(config) != 'wrangler':
+        return {}
+    declared = _environment_settings(config, environment if component.get('distribution') else None)
+    account = declared.get('account_id') or os.environ.get('CLOUDFLARE_ACCOUNT_ID')
+    worker = declared.get('name') or component['id']
+    images = {}
+    for container in declared.get('containers') or []:
+        image = container.get('image', '')
+        dockerfile = (config.parent / image).resolve()
+        if image.startswith(REGISTRY) or not dockerfile.is_file():
+            continue
+        if not account:
+            raise ValueError(f'{component["id"]} builds a container image but names no Cloudflare account')
+        if not dockerfile.is_relative_to(Path(root).resolve()):
+            raise ValueError(f'{component["id"]} declares a container image outside the repository')
+        context = (config.parent / container.get('image_build_context', str(Path(image).parent))).resolve()
+        name = re.sub(r'[^a-z0-9]+', '-', f'{worker}-{container["class_name"]}'.lower()).strip('-')
+        tag = f'{name}:{source_sha}'
+        # Cloudflare runs containers on x86-64 whatever machine built them.
+        runner(['docker', 'build', '--platform', 'linux/amd64', '--file', str(dockerfile), '--tag', tag, str(context)], cwd=config.parent)
+        runner([tool_path('wrangler'), 'containers', 'push', tag], cwd=config.parent,
+               env={**os.environ, 'CLOUDFLARE_ACCOUNT_ID': account})
+        images[container['class_name']] = f'{REGISTRY}/{account}/{tag}'
+    return images
+
+
+def pin_images(reviewed, images):
+    """Point the reviewed Wrangler configuration's containers at the images the candidate pushed."""
+    if not any(images.values()):
+        return
+    declared = settings(reviewed)
+    for environment, pushed in images.items():
+        section = (declared.get('env') or {}).get(environment) if environment else declared
+        for container in (section or {}).get('containers') or []:
+            if container.get('class_name') in pushed:
+                container['image'] = pushed[container['class_name']]
+                container.pop('image_build_context', None)
+    reviewed.write_text(json.dumps(declared, indent=2) + '\n')
 
 
 def add_assets(staged, files):
@@ -221,6 +299,21 @@ def _migrate(component, staged, environment, directory, secrets, source_sha, run
     runner([tool_path('cf'), 'd1', 'migrations', 'apply', database['id'], *location], cwd=staged, env=variables)
 
 
+def _migrate_postgres(component, directory, secrets, runner):
+    """Run the reviewed Postgres migrator against the environment's database before its Worker ships.
+
+    The migrator is the `migrate.mjs` the component's build wrote into its migrations directory,
+    beside every file it reads. It receives the environment's Worker secrets, so it connects to the
+    same database the Worker does, and it must apply only what is pending.
+    """
+    if directory is None or not (Path(directory) / 'migrate.mjs').is_file():
+        raise ValueError(f'The candidate holds no reviewed migrate.mjs for {component["id"]}')
+    if secrets is None:
+        raise ValueError(f'{component["id"]} migrates a Postgres database but declares no secrets to reach it')
+    values = json.loads(Path(secrets).read_text())
+    runner(['node', 'migrate.mjs'], cwd=directory, env={**os.environ, **values})
+
+
 def deploy(component, staged, environment, kind, *, source_sha, config=None, migrations=None, runner=execute):
     """Deploy prebuilt files without rebuilding, then probe production."""
     if environment not in ENVIRONMENTS:
@@ -228,22 +321,27 @@ def deploy(component, staged, environment, kind, *, source_sha, config=None, mig
     staged = Path(staged)
     secrets = _secrets_file(component, environment)
     if kind == 'cf':
-        if component.get('migrations'):
+        if (component.get('migrations') or {}).get('type') == 'postgres':
+            _migrate_postgres(component, migrations, secrets, runner)
+        elif component.get('migrations'):
             _migrate(component, staged, environment, migrations, secrets, source_sha, runner)
         _cf_deploy(staged, environment, f'source {source_sha}', secrets, runner)
     else:
-        if component.get('migrations'):
+        if (component.get('migrations') or {}).get('type') == 'd1':
             raise ValueError('D1 migrations deploy only with a Worker built from cloudflare.config.ts')
+        if component.get('migrations'):
+            _migrate_postgres(component, migrations, secrets, runner)
         upload = ['--secrets-file', str(secrets)] if secrets else []
+        assets = ['--assets', 'assets'] if (staged / 'assets').is_dir() else []
         bundles = sorted(path.name for path in staged.iterdir() if path.suffix in {'.js', '.mjs'})
-        if not bundles and config is not None and (staged / 'assets').is_dir():
+        if not bundles and config is not None and assets:
             # An assets-only Worker has no script to carry STUDIO_SOURCE_SHA.
-            runner([tool_path('wrangler'), 'deploy', '--config', str(config), '--env', environment, '--assets', 'assets', *upload], cwd=staged)
+            runner([tool_path('wrangler'), 'deploy', '--config', str(config), '--env', environment, *assets, *upload], cwd=staged)
         elif len(bundles) != 1 or config is None:
             raise ValueError('A Wrangler candidate must hold one bundled entry point and its configuration')
         else:
             runner([tool_path('wrangler'), 'deploy', bundles[0], '--no-bundle', '--config', str(config), '--env', environment,
-                    '--var', f'STUDIO_SOURCE_SHA:{source_sha}', *upload], cwd=staged)
+                    *assets, '--var', f'STUDIO_SOURCE_SHA:{source_sha}', *upload], cwd=staged)
     if environment == 'production' and component.get('health_url'):
         probe(component['health_url'])
     return {'state': 'completed', 'environment': environment}
