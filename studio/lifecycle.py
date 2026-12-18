@@ -203,8 +203,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     `generated` lists the product's declared generated paths, relative to the repository.
     """
     kind = component['kind']
+    # A component nested inside this one runs its own checks, so this one leaves its folder alone.
     generated = [*toolchains.component_generated(generated, component.get('path', '.')),
-                 *toolchains.git_ignored(root if root is not None else os.getcwd())]
+                 *toolchains.git_ignored(root if root is not None else os.getcwd()), *component.get('_nested', ())]
     skip = toolchains.skip_patterns(generated)
     if kind in toolchains.APPLE:
         # Tools resolve excludes written in a shared config against the config's own
@@ -262,7 +263,7 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if not uses_node(component, root if root is not None else os.getcwd()):
             return []
         directory = root if root is not None else os.getcwd()
-        turbo = _turbo(directory)
+        turbo = _turbo(directory, component.get('_nested', ()), component.get('_repository'))
         return [*_web_lint(skip, component), *([turbo] if turbo else []), ['pnpm', 'audit', '--prod', '--audit-level', 'high']]
     raise ConfigError(f'Unsupported kind {kind}')
 
@@ -295,37 +296,63 @@ def _workspace_packages(directory):
                   if (path / 'package.json').is_file() and 'node_modules' not in path.parts)
 
 
-def _turbo(directory):
-    """Run the standard tasks that this component defines, with the component as Turbo's root.
+def _workspace_root(directory, repository):
+    """The repository folder whose pnpm workspace lists this directory as one of its packages."""
+    if repository is None:
+        return None
+    repository = Path(repository).resolve()
+    for folder in directory.parents:
+        if not folder.is_relative_to(repository):
+            return None
+        if (folder / 'pnpm-workspace.yaml').is_file():
+            return folder if directory / 'package.json' in _workspace_packages(folder) else None
+    return None
+
+
+def _turbo(directory, nested=(), repository=None):
+    """Run the standard tasks of the packages this component owns, with their workspace as Turbo's root.
 
     Turbo rejects a task no package defines, so a component without a build script skips build.
     --skip-infer keeps the engine's pinned Turbo instead of one the product installs, and it
     also stops Turbo from climbing to an enclosing directory, so the mode is named here.
+    A component owns the workspace packages inside its folder except those inside a component
+    nested in it, so each package's tasks run in exactly one lane. A component that is itself a
+    package of an enclosing workspace runs from that workspace, where its dependencies' tasks live.
     """
-    directory = Path(directory)
+    directory = Path(directory).resolve()
+    enclosing = _workspace_root(directory, repository)
+    root = enclosing or directory
+    packages = _workspace_packages(root) if (root / 'pnpm-workspace.yaml').is_file() else []
     # A workspace that lists only its root package, to hold pnpm settings, is one package.
-    if not (directory / 'pnpm-workspace.yaml').is_file() or _workspace_packages(directory) == [directory / 'package.json']:
-        tasks = _scripts(directory / 'package.json')
-        mode = ['--single-package']
+    if not packages or packages == [root / 'package.json']:
+        selected = [task for task in TURBO_TASKS if task in _scripts(directory / 'package.json')]
+        return [tool_path('turbo'), '--skip-infer', 'run', *selected, '--single-package', '--concurrency=2'] if selected else None
+    inner = [(directory / path).resolve() for path in nested]
+    owned = [manifest for manifest in packages if manifest.parent != root and manifest.parent.is_relative_to(directory)
+             and not any(manifest.parent.is_relative_to(folder) for folder in inner)]
+    members = set().union(set(), *(_scripts(manifest) for manifest in owned))
+    config = next((root / name for name in ('turbo.json', 'turbo.jsonc') if (root / name).is_file()), None)
+    if config is None:
+        # Without a turbo.json, Turbo runs each package's own scripts, the root's included.
+        rooted = _scripts(root / 'package.json') if directory == root else set()
+        mode = ['--experimental-allow-no-turbo-json']
     else:
-        members = set().union(*(_scripts(manifest) for manifest in _workspace_packages(directory)))
-        config = next((directory / name for name in ('turbo.json', 'turbo.jsonc') if (directory / name).is_file()), None)
-        if config is None:
-            # Without a turbo.json, Turbo runs each package's own scripts, the root's included.
-            tasks = members | _scripts(directory / 'package.json')
-            mode = ['--experimental-allow-no-turbo-json']
-        else:
-            try:
-                defined = set(workers.jsonc(config.read_text()).get('tasks') or {})
-            except (ValueError, AttributeError):
-                defined = set()
-            # A root script is a Turbo task only when turbo.json declares it as //#task.
-            tasks = members | {task for task in _scripts(directory / 'package.json') if f'//#{task}' in defined}
-            mode = []
-    selected = [task for task in TURBO_TASKS if task in tasks]
+        try:
+            defined = set(workers.jsonc(config.read_text()).get('tasks') or {})
+        except (ValueError, AttributeError):
+            defined = set()
+        # A root script is a Turbo task only when turbo.json declares it as //#task.
+        rooted = {task for task in _scripts(root / 'package.json') if f'//#{task}' in defined} if directory == root else set()
+        mode = []
+    selected = [task for task in TURBO_TASKS if task in members | rooted]
     if not selected:
         return None
-    return [tool_path('turbo'), '--skip-infer', 'run', *selected, *mode, '--concurrency=2']
+    filters = []
+    if enclosing is not None or inner:
+        filters = [*(['--filter=//'] if rooted & set(selected) else []),
+                   *(f'--filter=./{manifest.parent.relative_to(root).as_posix()}' for manifest in owned)]
+    location = ['--cwd', str(root)] if enclosing is not None else []
+    return [tool_path('turbo'), '--skip-infer', 'run', *selected, *location, *filters, *mode, '--concurrency=2']
 
 
 def _web_lint(skip, component):
@@ -405,6 +432,17 @@ def _component_commands(config, item, action, cwd, runner, target=None):
     return results
 
 
+def _nested(config, component):
+    """The folders, relative to this web component, of the other web components inside it."""
+    base = (config.root / component['path']).resolve()
+    found = set()
+    for other in config.components:
+        folder = (config.root / other['path']).resolve()
+        if other['kind'] in WEB and folder != base and folder.is_relative_to(base):
+            found.add(folder.relative_to(base).as_posix())
+    return sorted(found)
+
+
 def _web_manifests(config, selected):
     """Each package.json inside a selected web component, paired with the innermost component that holds it."""
     components = sorted(((item, (config.root / item['path']).resolve()) for item in selected if item['kind'] in WEB),
@@ -473,6 +511,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
             continue
         if item['kind'] == 'scripts':
             item = {**item, '_locked': (cwd / 'pnpm-lock.yaml').is_file()}
+        if item['kind'] in WEB:
+            item = {**item, '_nested': _nested(config, item), '_repository': str(config.root)}
         if action == 'build' and item.get('build', {}).get('profile') == 'static-copy':
             source = (cwd / item['build']['source']).resolve()
             target = (cwd / item['build']['output']).resolve()
