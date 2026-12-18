@@ -114,6 +114,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([trusted(value) for value in ('false', 'False', 'true', '', 'null')],
                          [True, True, False, False, False])
 
+    def test_only_a_product_that_uses_google_cloud_signs_in_to_it(self):
+        # A product whose credentials live in GitHub secrets never touches Google Cloud, so
+        # a Google Cloud outage, billing stop or identity change cannot block its releases.
+        self.assertTrue(plan(self.load())['google_cloud'])
+        mac = PRODUCT.split('  - id: android')[0] + ('  - id: app\n    kind: macos\n    path: .\n'
+                                                     '    distribution: direct\n'
+                                                     '    project: App.xcodeproj\n    scheme: App\n')
+        self.assertFalse(plan(self.load(mac + 'release: {}\n'))['google_cloud'])
+        bound = mac + ("release:\n  credential_bindings:\n    SPARKLE_PRIVATE_KEY: "
+                       "projects/p/secrets/sparkle/versions/latest\n")
+        self.assertTrue(plan(self.load(bound))['google_cloud'])
+
     def test_only_an_explicitly_public_repository_counts_as_public(self):
         # A schedule event carries no repository, and an unknown one must not spend hosted minutes.
         self.assertEqual([private(value) for value in ('false', 'False', 'true', '', 'null')],

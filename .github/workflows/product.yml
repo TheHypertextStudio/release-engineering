@@ -34,6 +34,7 @@ jobs:
       java_lanes: ${{ steps.plan.outputs.java_lanes }}
       app_store: ${{ steps.plan.outputs.app_store }}
       direct: ${{ steps.plan.outputs.direct }}
+      google_cloud: ${{ steps.plan.outputs.google_cloud }}
       health: ${{ steps.plan.outputs.health }}
       health_access: ${{ steps.plan.outputs.health_access }}
       codeql: ${{ steps.plan.outputs.codeql }}
@@ -422,13 +423,13 @@ jobs:
       - name: Prepare the standard toolchain
         run: python -I -m studio.ci_setup --source .
       - name: Authenticate the product workload identity
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
           service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
       - name: Install the provider CLI
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - name: Prepare the declared credential bindings
         env:
@@ -635,13 +636,13 @@ jobs:
         working-directory: source
         run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source .
       - name: Authenticate the product workload identity
-        if: vars.STUDIO_PRODUCTION_WIF_PROVIDER != '' && vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_PRODUCTION_WIF_PROVIDER != '' && vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: ${{ vars.STUDIO_PRODUCTION_WIF_PROVIDER }}
           service_account: ${{ vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT }}
       - name: Install the provider CLI
-        if: vars.STUDIO_PRODUCTION_WIF_PROVIDER != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_PRODUCTION_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - name: Prepare the declared credential bindings
         working-directory: source
@@ -710,13 +711,13 @@ jobs:
           python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
           echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
       - name: Authenticate the product workload identity
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
           service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
       - name: Install the provider CLI
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - run: ./run health
         env:
@@ -790,13 +791,13 @@ jobs:
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
       - name: Authenticate the product workload identity
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
           service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
       - name: Install the provider CLI
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - name: Report which credentials are configured
         env:
@@ -849,13 +850,13 @@ jobs:
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
       - name: Authenticate the product workload identity
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != '' && vars.STUDIO_STAGING_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
           service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
       - name: Install the provider CLI
-        if: vars.STUDIO_STAGING_WIF_PROVIDER != ''
+        if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - name: Inspect live Play tracks
         run: python -I -m studio --root . release tracks

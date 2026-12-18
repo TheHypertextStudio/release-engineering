@@ -186,7 +186,7 @@ A `cloud-run` component is a container image, whatever builds inside it. `./run 
 
 ## Turbo remote cache
 
-Every web lane and every candidate on a push to `main` authenticates to the shared Studio Turbo cache through `actions/turbo-cache`, from the same engine revision as the rest of the run. The action mints a short-lived Google ID token through workload identity, so no static cache token exists. Pull requests and every other event stay on the local cache, because they never receive the signing key or a token. The candidate therefore reuses what the `main` lanes of the same commit built. A product enables the cache with four repository variables, `GCP_TURBO_CACHE_WIF_PROVIDER`, `GCP_TURBO_CACHE_SERVICE_ACCOUNT`, `TURBO_API` and `TURBO_TEAM`, and the `TURBO_REMOTE_CACHE_SIGNATURE_KEY` secret, as `docs/remote-cache.md` describes. A product without them runs with the local cache and nothing fails.
+Every web lane and every candidate on a push to `main` authenticates to the shared Studio Turbo cache through `actions/turbo-cache`, from the same engine revision as the rest of the run. The action mints a short-lived Google ID token through workload identity, so no static cache token exists. Pull requests and every other event stay on the local cache, because they never receive the signing key or a token. The candidate therefore reuses what the `main` lanes of the same commit built. A product enables the cache with four repository variables, `GCP_TURBO_CACHE_WIF_PROVIDER`, `GCP_TURBO_CACHE_SERVICE_ACCOUNT`, `TURBO_API` and `TURBO_TEAM`, and the `TURBO_REMOTE_CACHE_SIGNATURE_KEY` secret, as `docs/remote-cache.md` describes. A product without them runs with the local cache and nothing fails. A failed cache sign-in also leaves the build on the local cache instead of failing the job.
 
 ## Formatting, hooks and commits
 
@@ -295,7 +295,7 @@ A Worker that builds from `build.output` keeps the older `migrations` facts (`da
 
 ## Credentials
 
-The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in `studio/credentials.py`. Each is a repository or environment secret with exactly this name, or a `release.credential_bindings` entry that names a Secret Manager version. The pipeline masks every value and never prints it. A Worker adds the names it lists under `deploy.secret_names`, which deploy as Worker secrets, as the Workers section describes. Cloud access uses workload identity through the `STUDIO_STAGING_*` and `STUDIO_PRODUCTION_*` variables.
+The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in `studio/credentials.py`. Each is a repository or environment secret with exactly this name, or a `release.credential_bindings` entry that names a Secret Manager version. The pipeline masks every value and never prints it. A Worker adds the names it lists under `deploy.secret_names`, which deploy as Worker secrets, as the Workers section describes. Cloud access uses workload identity through the `STUDIO_STAGING_*` and `STUDIO_PRODUCTION_*` variables. A job signs in to Google Cloud only when the product uses it: a `credential_bindings` entry, a `hosting.bucket`, a `cloud-run` component, or a Play app. A product whose credentials are all GitHub secrets never signs in, even when those variables exist, so a Google Cloud outage, billing stop or identity change cannot block its candidates or promotions.
 
 | Secret | Holds |
 | --- | --- |

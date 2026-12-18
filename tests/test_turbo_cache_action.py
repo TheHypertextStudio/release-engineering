@@ -22,6 +22,11 @@ class TurboCacheActionTests(unittest.TestCase):
             self.assertIn('inputs.' + name + " != ''", validate['if'])
         self.assertEqual("steps.validate.outputs.enabled == 'true'", self.steps[1]['if'])
 
+    def test_a_failed_cache_sign_in_falls_back_to_an_uncached_build(self):
+        # The remote cache only saves time, so a Google Cloud outage or billing stop
+        # must leave the build running without it instead of failing the job.
+        self.assertEqual('true', self.steps[1]['continue-on-error'])
+
     def test_google_action_is_pinned_and_never_creates_a_credential_file(self):
         auth = self.steps[1]
         self.assertEqual('google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093', auth['uses'])
