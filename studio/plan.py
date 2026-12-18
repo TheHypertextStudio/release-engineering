@@ -33,18 +33,36 @@ def private(value=None):
     return str(value).strip().lower() != 'false'
 
 
-def runners(is_private):
+def trusted(value=None):
+    """Whether this run's code comes from the repository itself, from STUDIO_FORK_PULL_REQUEST.
+
+    Only an explicit `false` is trusted. A pull request from a fork, or a run whose origin is
+    unknown, never runs on a Studio machine.
+    """
+    value = os.environ.get('STUDIO_FORK_PULL_REQUEST', '') if value is None else value
+    return str(value).strip().lower() == 'false'
+
+
+_trusted = trusted
+
+
+def runners(is_private, is_trusted=False):
     """The runs-on value for each kind of machine a job needs.
 
     A private repository pays for every hosted minute, so its jobs run on the Studio's
     self-hosted pools, which studio/toolchains.json names once. Google ships no Linux ARM64
-    aapt2, so Android builds on a private repository take the macOS pool.
+    aapt2, so Android builds on a private repository take the macOS pool. A public
+    repository's lanes need a Mac too, and GitHub runs only a few hosted Macs per
+    organization at once, so a trusted run's Apple lanes take the Studio's Mac pool, which
+    admits public repositories. Release jobs keep their hosted machines.
     """
     pins = toolchains.load()
     if is_private:
         pools = pins['runners']
-        return {'linux': pools['linux'], 'mac': pools['macos'], 'android': pools['macos']}
-    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'android': LINUX}
+        return {'linux': pools['linux'], 'mac': pools['macos'], 'mac_lane': pools['macos'],
+                'android': pools['macos']}
+    mac_lane = pins['runners']['macos'] if is_trusted else pins['xcode_runner']
+    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'mac_lane': mac_lane, 'android': LINUX}
 
 
 def _lanes(item, root, machines):
@@ -57,7 +75,9 @@ def _lanes(item, root, machines):
             'services': bool(item.get('services')),
             'runner': machines['linux']}
     if lane['apple']:
-        lane['runner'] = machines['mac']
+        # A Studio guest runs as an account without sudo, so a component whose tests need root
+        # keeps the hosted Xcode image.
+        lane['runner'] = toolchains.load()['xcode_runner'] if item.get('privileged') else machines['mac_lane']
     elif lane['java']:
         lane['runner'] = machines['android']
     if item['kind'] == 'homebrew-tap':
@@ -72,9 +92,10 @@ def _lanes(item, root, machines):
     return [lane]
 
 
-def plan(config, is_private=None):
+def plan(config, is_private=None, trusted=None):
     components = config.components
-    machines = runners(private() if is_private is None else is_private)
+    machines = runners(private() if is_private is None else is_private,
+                       _trusted() if trusted is None else trusted)
     lanes = [lane for item in components for lane in _lanes(item, config.root, machines)]
     emulators = []
     for item in components:
