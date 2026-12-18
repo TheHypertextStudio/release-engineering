@@ -71,6 +71,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ steps.engine.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         run: python -I -m pip install --disable-pip-version-check ./engine
       - name: Conformance gate
@@ -138,6 +139,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine for ./run
         working-directory: .
         run: |
@@ -263,6 +265,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine for ./run
         working-directory: .
         run: |
@@ -398,6 +401,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine for ./run
         working-directory: .
         run: |
@@ -534,6 +538,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
@@ -589,6 +594,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
@@ -694,6 +700,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine for ./run
         working-directory: .
         run: |
@@ -742,6 +749,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
@@ -775,6 +783,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
@@ -833,6 +842,7 @@ jobs:
       - uses: ./engine/actions/setup-python
         with:
           python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
       - name: Install the engine
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check ./engine
