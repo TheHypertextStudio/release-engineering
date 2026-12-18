@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -138,14 +139,21 @@ def signing_init_script():
         path.unlink(missing_ok=True)
 
 
-def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release', *, init_script=None):
+def sideload_variant(component):
+    """The release variant whose APK people install without Play, such as plainRelease, or None."""
+    return component.get('sideload_variant')
+
+
+def bundle_command(version, build_number, keystore, wrapper='./gradlew', variant='release', *, init_script=None, apk_variant=None):
     """Build a Play bundle with injected version metadata and an init script for DSL signing/versioning.
-    Without a keystore AGP leaves the bundle unsigned, which only a held component may record."""
+    Without a keystore AGP leaves the bundle unsigned, which only a held component may record.
+    An apk_variant also assembles that variant's APK in the same Gradle run, signed and versioned the same way."""
     resolved_version = versioning.validate_semver(version, allow_prerelease=False, label='Play release version')
     if keystore and init_script is None:
         raise ValueError('Signed Play bundles require an init_script')
     extra = ['--init-script', str(init_script)] if init_script is not None else []
-    return [wrapper, f'bundle{variant[:1].upper()}{variant[1:]}', '--max-workers=2', '--no-daemon',
+    assemble = [f'assemble{apk_variant[:1].upper()}{apk_variant[1:]}'] if apk_variant else []
+    return [wrapper, f'bundle{variant[:1].upper()}{variant[1:]}', *assemble, '--max-workers=2', '--no-daemon',
             f'-Pandroid.injected.version.code={build_number}', f'-Pandroid.injected.version.name={resolved_version}', *extra]
 
 
@@ -166,6 +174,33 @@ def bundle_env(environ, signed=True, *, keystore=None, variant='release', versio
     if keystore is not None:
         env['ANDROID_UPLOAD_KEYSTORE_PATH'] = str(keystore)
     return env
+
+
+APK_SIGNING_BLOCK_MAGIC = b'APK Sig Block 42'
+
+
+def find_apk(root, variant):
+    """Return the one APK AGP wrote for a variant: plainRelease becomes *-plain-release.apk, or -unsigned.apk."""
+    stem = re.sub(r'([A-Z])', lambda match: '-' + match.group(1).lower(), variant)
+    apks = sorted(path for pattern in (f'*-{stem}.apk', f'*-{stem}-unsigned.apk')
+                  for path in Path(root).glob(f'**/build/outputs/apk/**/{pattern}'))
+    if len(apks) != 1:
+        raise ValueError(f'Expected exactly one {variant} APK, found {len(apks)}')
+    return apks[0]
+
+
+def verify_signed_apk(apk_path, *, verify_tool=True, env=None):
+    """Reject an APK without an APK Signature Scheme block, and run apksigner when the SDK provides it."""
+    path = Path(apk_path)
+    if not zipfile.is_zipfile(path):
+        raise ValueError(f'Release APK is not a valid archive: {path}')
+    if path.name.endswith('-unsigned.apk') or APK_SIGNING_BLOCK_MAGIC not in path.read_bytes():
+        raise ValueError(f'Release APK is unsigned (no APK signing block): {path}')
+    tool = shutil.which('apksigner', path=(env or os.environ).get('PATH')) if verify_tool else None
+    if tool:
+        result = subprocess.run([tool, 'verify', str(path)], capture_output=True, text=True, env=env, check=False)
+        if result.returncode != 0:
+            raise ValueError(f'apksigner rejected the release APK: {path}')
 
 
 def _proto_fields(buf):
