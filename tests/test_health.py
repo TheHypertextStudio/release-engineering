@@ -161,6 +161,24 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertFalse(healthy)
         self.assertIn('ANR rate 0.50%', detail)
 
+    def test_an_app_play_holds_no_vitals_for_yet_is_not_failing(self):
+        class Empty(Reporting):
+            def request(self, method, path, data=None):
+                answer = super().request(method, path, data)
+                return answer if method == 'GET' else {}
+        healthy, detail = play_vitals(self.COMPONENT, client=Empty())
+        self.assertTrue(healthy, detail)
+        self.assertIn('no crash or ANR data yet', detail)
+
+    def test_one_missing_rate_does_not_hide_the_other_above_threshold(self):
+        class CrashOnly(Reporting):
+            def request(self, method, path, data=None):
+                answer = super().request(method, path, data)
+                return {} if method == 'POST' and 'anrRateMetricSet' in path else answer
+        healthy, detail = play_vitals(self.COMPONENT, client=CrashOnly(crash='0.0210'))
+        self.assertFalse(healthy)
+        self.assertIn('crash rate 2.10%', detail)
+
     def test_unreachable_vitals_fail_instead_of_passing_silently(self):
         class Broken:
             def request(self, *arguments, **keywords):

@@ -76,7 +76,7 @@ def _metric(client, application_id, metric_set, metric):
              'metrics': [metric]}
     rows = client.request('POST', base + ':query', query).get('rows', [])
     if not rows:
-        raise ValueError(f'Play reported no {metric} for {application_id}')
+        return None
     latest = max(rows, key=lambda row: _day(row['startTime']))
     return float(next(item['decimalValue']['value'] for item in latest['metrics'] if item['metric'] == metric))
 
@@ -89,9 +89,14 @@ def play_vitals(component, *, client=None):
                  for metric_set, metric, label, limit in VITALS]
     except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError) as error:
         return False, f'Play vitals unavailable: {error}'
-    bad = [f'user-perceived {label} {value:.2%} is above {limit:.2%}' for label, value, limit in rates if value > limit]
+    bad = [f'user-perceived {label} {value:.2%} is above {limit:.2%}'
+           for label, value, limit in rates if value is not None and value > limit]
     if bad:
         return False, 'Play vitals: ' + '; '.join(bad)
+    # Play answered but holds no daily rows: an app with no live release, or too few users for Play to
+    # report a rate. There is nothing to judge yet, which is not the same as an outage.
+    if any(value is None for _, value, _ in rates):
+        return True, 'Play vitals: no crash or ANR data yet (no live release, or too few users for Play to report)'
     return True, 'Play vitals: ' + ', '.join(f'user-perceived {label} {value:.2%}' for label, value, _ in rates)
 
 
