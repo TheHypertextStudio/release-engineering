@@ -98,6 +98,19 @@ def _lanes(item, root, machines):
     return [lane]
 
 
+def uses_google_cloud(config):
+    """Whether any job of this product needs a Google Cloud sign-in.
+
+    Products whose credentials are GitHub secrets never sign in, so a Google Cloud
+    outage, billing stop or identity change cannot block their releases.
+    """
+    release = config['release']
+    if release.get('credential_bindings') or release.get('hosting', {}).get('bucket'):
+        return True
+    return any(item['kind'] == 'cloud-run' or item.get('distribution') == 'play'
+               or judged_by_vitals(item) for item in config.components)
+
+
 def plan(config, is_private=None, trusted=None):
     components = config.components
     machines = runners(private() if is_private is None else is_private,
@@ -123,6 +136,7 @@ def plan(config, is_private=None, trusted=None):
         'java_lanes': any(lane['java'] for lane in lanes),
         'app_store': any(packaged(item) and item['distribution'] == 'app-store' for item in components),
         'direct': any(item.get('distribution') == 'direct' for item in components),
+        'google_cloud': uses_google_cloud(config),
         'health': any(item.get('health_url') or judged_by_vitals(item) for item in components),
         'health_access': any(item.get('health_access') for item in components),
         'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),

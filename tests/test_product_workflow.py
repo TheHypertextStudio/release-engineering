@@ -301,6 +301,13 @@ class ProductPipelineTests(unittest.TestCase):
                 cleanup = next(step for step in steps if 'studio.credentials cleanup' in step.get('run', ''))
                 self.assertEqual(cleanup['if'], 'always()')
 
+    def test_google_cloud_sign_in_runs_only_for_products_that_use_it(self):
+        for name, job in self.jobs.items():
+            for step in job.get('steps', []):
+                if 'google-github-actions/' in step.get('uses', ''):
+                    with self.subTest(job=name, step=step.get('name')):
+                        self.assertIn("needs.plan.outputs.google_cloud == 'true'", step.get('if', ''))
+
     def test_health_runs_on_schedule_and_may_file_issues(self):
         health = self.jobs['health']
         self.assertIn("github.event_name == 'schedule'", health['if'])
