@@ -52,8 +52,8 @@ def runners(is_private, is_trusted=False):
     """The runs-on value for each kind of machine a job needs.
 
     A private repository pays for every hosted minute, so its jobs run on the Studio's
-    self-hosted pools, which studio/toolchains.json names once. Google ships no Linux ARM64
-    aapt2, so Android builds on a private repository take the macOS pool. A public
+    self-hosted pools, which studio/toolchains.json names once. Android builds take the Linux
+    pool: the pinned Android Gradle Plugin fetches Google's own Linux ARM64 aapt2. A public
     repository's Xcode app lanes take the hosted Xcode image. GitHub runs only a few hosted
     Macs per organization at once, so a trusted run's other Mac lanes take the Studio's Mac
     pool, which admits public repositories. Release jobs keep their hosted machines.
@@ -61,10 +61,9 @@ def runners(is_private, is_trusted=False):
     pins = toolchains.load()
     if is_private:
         pools = pins['runners']
-        return {'linux': pools['linux'], 'mac': pools['macos'], 'mac_lane': pools['macos'],
-                'android': pools['macos']}
+        return {'linux': pools['linux'], 'mac': pools['macos'], 'mac_lane': pools['macos']}
     mac_lane = pins['runners']['macos'] if is_trusted else pins['xcode_runner']
-    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'mac_lane': mac_lane, 'android': LINUX}
+    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'mac_lane': mac_lane}
 
 
 def _lanes(item, root, machines):
@@ -87,8 +86,6 @@ def _lanes(item, root, machines):
             lane['runner'] = machines['mac']
         else:
             lane['runner'] = machines['mac_lane']
-    elif lane['java']:
-        lane['runner'] = machines['android']
     if item['kind'] == 'homebrew-tap':
         # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
         lane['runner'] = toolchains.load()['xcode_runner']
@@ -132,10 +129,8 @@ def plan(config, is_private=None, trusted=None):
         # Each job's machine, as the JSON its runs-on reads with fromJSON.
         'linux_runner': machines['linux'],
         'mac_runner': machines['mac'],
-        # The candidate builds every packaged component on one machine: Apple needs a Mac, and an
-        # Android bundle on a private repository needs the macOS pool for aapt2.
-        'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else
-        machines['android'] if any(lane['java'] for lane in lanes) else machines['linux'],
+        # The candidate builds every packaged component on one machine, which is a Mac when any is Apple.
+        'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
         'promote_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
         # The signed installer copies the app into /Applications, which a pool's job account
         # cannot write, so it stays on the hosted Xcode image.

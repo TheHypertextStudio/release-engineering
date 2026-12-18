@@ -66,11 +66,10 @@ class PlanTests(unittest.TestCase):
         pools = toolchains.load()['runners']
         result = plan(self.load(), is_private=True)
         android, server, protocol = result['lanes']
-        # No Linux ARM64 aapt2 exists, so Android builds take the macOS pool.
-        self.assertEqual(android['runner'], pools['macos'])
-        self.assertEqual((server['runner'], protocol['runner']), (pools['linux'], pools['linux']))
+        # The pinned Android Gradle Plugin fetches Google's Linux ARM64 aapt2, so Android stays off the Mac pool.
+        self.assertEqual([lane['runner'] for lane in (android, server, protocol)], [pools['linux']] * 3)
         self.assertEqual(result['linux_runner'], pools['linux'])
-        self.assertEqual(result['candidate_runner'], pools['macos'])
+        self.assertEqual(result['candidate_runner'], pools['linux'])
         self.assertEqual(result['promote_runner'], pools['linux'])
 
     def test_public_repositories_run_on_free_hosted_runners(self):
