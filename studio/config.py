@@ -51,7 +51,7 @@ ENGINE_SETTINGS = re.compile(r'(?:CODE_SIGN|PROVISIONING_PROFILE|DEVELOPMENT_TEA
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
 RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
-COMPONENT = {'id', 'kind', 'path', 'platform', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
+COMPONENT = {'id', 'kind', 'path', 'platform', 'privileged', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
              'health_access', 'services',
              # Apple facts
              'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_name', 'app_store_id',
