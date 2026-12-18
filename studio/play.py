@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import Request
 import zipfile
 
@@ -402,9 +403,32 @@ class Client:
         body = upload if upload is not None else (json.dumps(data).encode() if data is not None else None)
         headers = {'Authorization': f'Bearer {self.token}',
                    'Content-Type': 'application/octet-stream' if upload else 'application/json'}
-        with urlopen(Request(url, data=body, method=method, headers=headers), timeout=600) as response:
-            content = response.read()
+        try:
+            with urlopen(Request(url, data=body, method=method, headers=headers), timeout=600) as response:
+                content = response.read()
+        except HTTPError as error:
+            raise PlayError(method, path, error.code, _google_reason(error.read())) from None
         return json.loads(content) if content else {}
+
+
+class PlayError(RuntimeError):
+    """A refused Play Developer API call, carrying Google's own reason so a log says what to fix."""
+
+    def __init__(self, method, path, status, reason):
+        self.status = status
+        self.reason = reason
+        super().__init__(f'Play API {method} {path} returned HTTP {status}: {reason}')
+
+
+def _google_reason(body):
+    """Return the message and reason codes from a Google API error body; never the request."""
+    try:
+        error = json.loads(body).get('error', {})
+    except (ValueError, AttributeError):
+        return 'no error details in the response'
+    reasons = sorted({item.get('reason') for item in error.get('errors', []) if item.get('reason')})
+    message = str(error.get('message') or error.get('status') or 'no message')[:500]
+    return message + (f' ({", ".join(reasons)})' if reasons else '')
 
 
 def _edit(component, client, change):
