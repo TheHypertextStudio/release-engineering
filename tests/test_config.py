@@ -255,6 +255,15 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'release_variant'):
             self.load(CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    release_variant: gmsRelease\n'))
 
+    def test_a_play_app_may_name_a_sideload_variant(self):
+        play = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    distribution: play\n    application_id: app.curfew\n    sideload_variant: plainRelease\n')
+        self.assertEqual(self.load(play).components[0]['sideload_variant'], 'plainRelease')
+        for invalid in ('plain', 'PlainRelease', 'plainDebug'):
+            with self.assertRaisesRegex(ConfigError, 'sideload_variant'):
+                self.load(play.replace('sideload_variant: plainRelease', f'sideload_variant: {invalid}'))
+        with self.assertRaisesRegex(ConfigError, 'sideload_variant'):
+            self.load(CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    sideload_variant: plainRelease\n'))
+
     def test_firebase_config_path_stays_inside_a_gradle_app(self):
         android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    application_id: app.logdate\n    google_services: src/release/google-services.json\n')
         self.assertEqual(self.load(android).components[0]['google_services'], 'src/release/google-services.json')

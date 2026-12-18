@@ -109,6 +109,10 @@ These parts are implemented and covered by this repository's tests:
   through workload identity when the product sets the cache variables.
 - Assets-only Wrangler Workers carry their static files in the candidate and
   deploy them with `wrangler deploy --assets`.
+- A Play component may name a `sideload_variant`. Its candidate assembles that
+  APK in the bundle's Gradle run with the same version and upload key and
+  records it as a `sideload` artifact. Only unit tests cover it; Curfew for
+  Android is the first product that will use it, once its upload key exists.
 
 ### Acceptance
 

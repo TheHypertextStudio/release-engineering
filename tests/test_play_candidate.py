@@ -1,4 +1,5 @@
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,7 +38,7 @@ def _fake_manifest(code, name):
 
 
 class PlayCandidateTests(unittest.TestCase):
-    def build(self, component, *, keystore, emit_signed=True, manifest_code=7, manifest_name='1.0.0'):
+    def build(self, component, *, keystore, emit_signed=True, apk_signed=True, manifest_code=7, manifest_name='1.0.0'):
         """Run the Play candidate step with Gradle replaced by a stub that writes the bundle AGP would."""
         with tempfile.TemporaryDirectory() as directory:
             root, temp = Path(directory) / 'product', Path(directory) / 'runner'
@@ -61,6 +62,19 @@ class PlayCandidateTests(unittest.TestCase):
                         archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
                         archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
                         archive.writestr('META-INF/UPLOAD.RSA', b'pkcs7')
+                for task in command[2:]:
+                    if not task.startswith('assemble'):
+                        continue
+                    flavor, build_type = re.fullmatch(r'assemble([A-Z][a-z0-9]*)([A-Z][a-z0-9]*)', task).groups()
+                    suffix = '' if emit_signed else '-unsigned'
+                    apk = (Path(cwd) / 'app' / 'build' / 'outputs' / 'apk' / flavor.lower() / build_type.lower()
+                           / f'app-{flavor.lower()}-{build_type.lower()}{suffix}.apk')
+                    apk.parent.mkdir(parents=True)
+                    with zipfile.ZipFile(apk, 'w') as archive:
+                        archive.writestr('AndroidManifest.xml', b'binary')
+                    if emit_signed and apk_signed:
+                        with apk.open('ab') as handle:
+                            handle.write(play.APK_SIGNING_BLOCK_MAGIC)
 
             environment = {'RUNNER_TEMP': str(temp), **(SIGNING if keystore else {})}
             with mock.patch.dict(os.environ, environment, clear=True), \
@@ -80,6 +94,26 @@ class PlayCandidateTests(unittest.TestCase):
         self.assertEqual(env['STUDIO_PLAY_VERSION_NAME'], '1.0.0')
         self.assertEqual(entries[0]['path'], 'app-release.aab')
         self.assertTrue(entries[0]['signed'])
+
+    def test_a_sideload_variant_ships_a_signed_apk_from_the_same_build(self):
+        commands, entries = self.build({**PHONE, 'release_variant': 'gmsRelease', 'sideload_variant': 'plainRelease'},
+                                       keystore=True)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][0][1:3], ['bundleGmsRelease', 'assemblePlainRelease'])
+        apk = next(entry for entry in entries if entry['channel'] == 'sideload')
+        self.assertEqual(apk['path'], 'android-1.0.0.apk')
+        self.assertEqual(apk['version_code'], 7)
+        self.assertTrue(apk['signed'])
+        self.assertEqual([entry['channel'] for entry in entries], ['play', 'sideload'])
+
+    def test_a_held_app_without_an_upload_key_records_an_unsigned_sideload_apk(self):
+        _, entries = self.build({**PHONE, 'hold': True, 'sideload_variant': 'plainRelease'}, keystore=False, emit_signed=False)
+        apk = next(entry for entry in entries if entry['channel'] == 'sideload')
+        self.assertFalse(apk['signed'])
+
+    def test_an_apk_without_a_signing_block_fails_when_the_keystore_is_present(self):
+        with self.assertRaisesRegex(CandidateError, 'APK is unsigned'):
+            self.build({**PHONE, 'sideload_variant': 'plainRelease'}, keystore=True, apk_signed=False)
 
     def test_a_held_app_without_an_upload_key_still_builds_unsigned(self):
         commands, entries = self.build({**PHONE, 'hold': True}, keystore=False, emit_signed=False)

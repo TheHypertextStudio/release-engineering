@@ -313,10 +313,12 @@ def _gradle_candidate(config, component, directory, output, version, number):
             raise CandidateError('Play candidates require the prepared upload keystore')
         code = play.version_code(number, component)
         variant = play.bundle_directory(component)
+        apk_variant = play.sideload_variant(component)
         env = toolchains.environment()
         with play.signing_init_script() as init_script:
             subprocess.run(
-                play.bundle_command(version, code, keystore if signed else None, wrapper, variant, init_script=init_script),
+                play.bundle_command(version, code, keystore if signed else None, wrapper, variant, init_script=init_script,
+                                    apk_variant=apk_variant),
                 cwd=cwd,
                 check=True,
                 env=play.bundle_env(
@@ -349,7 +351,19 @@ def _gradle_candidate(config, component, directory, output, version, number):
             raise CandidateError(str(error)) from error
         target = directory / 'app-release.aab'
         shutil.copyfile(bundles[0], target)
-        return [artifact(target, output, component['id'], 'play', version_code=code, signed=signed)]
+        entries = [artifact(target, output, component['id'], 'play', version_code=code, signed=signed)]
+        if apk_variant:
+            # The sideload APK comes from the same Gradle run, version and upload key as the Play bundle.
+            try:
+                apk = play.find_apk(cwd, apk_variant)
+                if signed:
+                    play.verify_signed_apk(apk, env=env)
+            except ValueError as error:
+                raise CandidateError(str(error)) from error
+            apk_target = directory / f'{component["id"]}-{version}.apk'
+            shutil.copyfile(apk, apk_target)
+            entries.append(artifact(apk_target, output, component['id'], 'sideload', version_code=code, signed=signed))
+        return entries
     staged = Path(tempfile.mkdtemp(prefix='studio-maven-'))
     subprocess.run(maven.stage_command(staged, wrapper), cwd=cwd, check=True, env=toolchains.environment())
     target = directory / 'maven.zip'
@@ -359,7 +373,7 @@ def _gradle_candidate(config, component, directory, output, version, number):
 
 def _play_beta(candidate, component):
     from . import play
-    entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'])
+    entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'] and item['channel'] == 'play')
     return play.upload(component, candidate.path.parent / entry['path'], entry['version_code'])
 
 
@@ -481,6 +495,8 @@ def promote_component(config, candidate, component, environment, *, play_track='
     if component['kind'] == 'gradle':
         if environment != 'production':
             raise CandidateError('Store and package channels have no staging deployment')
+        # A sideload APK rides along for direct installs; Play and Maven promotion move only their own artifact.
+        matches = [item for item in matches if item['channel'] != 'sideload']
         if len(matches) != 1:
             raise CandidateError('Component must select one immutable artifact')
         if component['distribution'] == 'play':
