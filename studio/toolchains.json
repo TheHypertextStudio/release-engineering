@@ -175,5 +175,26 @@
         "sha256": "a1dc7f402ad6c4939b080bf2d63ba9cd2b1a47d33d21402cec1f97c58a5d89f6"
       }
     }
+  },
+  "gh": {
+    "version": "2.108.0",
+    "platforms": {
+      "linux-arm64": {
+        "asset": "gh_2.108.0_linux_arm64.tar.gz",
+        "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+      },
+      "linux-amd64": {
+        "asset": "gh_2.108.0_linux_amd64.tar.gz",
+        "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+      },
+      "darwin-arm64": {
+        "asset": "gh_2.108.0_macOS_arm64.zip",
+        "sha256": "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509"
+      },
+      "darwin-amd64": {
+        "asset": "gh_2.108.0_macOS_amd64.zip",
+        "sha256": "6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4"
+      }
+    }
   }
 }

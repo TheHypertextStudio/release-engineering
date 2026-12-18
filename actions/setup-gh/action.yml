@@ -1,0 +1,55 @@
+name: Set up the Studio's pinned GitHub CLI
+description: >-
+  Puts a gh binary on PATH for engine commands that call it. Hosted runners already ship gh, so
+  this does nothing there. Self-hosted pool guests run jobs as an account without sudo and their
+  base images carry no gh, so the toolchains.json pin is downloaded, checked against its digest
+  and unpacked into a cache the job account can write.
+inputs:
+  engine:
+    description: Path of the release-engineering checkout that holds studio/toolchains.json.
+    required: false
+    default: engine
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TOOLCHAINS: ${{ inputs.engine }}/studio/toolchains.json
+      run: |
+        set -euo pipefail
+        if command -v gh >/dev/null 2>&1; then
+          exit 0
+        fi
+        case "$(uname -s)-$(uname -m)" in
+          Linux-aarch64|Linux-arm64) platform=linux-arm64 ;;
+          Linux-x86_64) platform=linux-amd64 ;;
+          Darwin-arm64) platform=darwin-arm64 ;;
+          Darwin-x86_64) platform=darwin-amd64 ;;
+          *) echo "::error::No pinned gh build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+        esac
+        version="$(jq -r '.gh.version' "$TOOLCHAINS")"
+        asset="$(jq -r --arg p "$platform" '.gh.platforms[$p].asset' "$TOOLCHAINS")"
+        digest="$(jq -r --arg p "$platform" '.gh.platforms[$p].sha256' "$TOOLCHAINS")"
+        root="${RUNNER_TOOL_CACHE:-}"
+        # Guest images may point the tool cache at a directory this account cannot write.
+        if [[ -z "$root" || "$root" == /Users/runner/* ]] || ! mkdir -p "$root" 2>/dev/null; then
+          root="$HOME/.cache/hypertext-studio"
+        fi
+        home="$root/gh/$version/$platform"
+        if [[ ! -x "$home/bin/gh" ]]; then
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 3 -o "$tmp/$asset" \
+            "https://github.com/cli/cli/releases/download/v$version/$asset"
+          echo "$digest  $tmp/$asset" | shasum -a 256 -c -
+          mkdir -p "$tmp/unpacked"
+          case "$asset" in
+            *.tar.gz) tar -xzf "$tmp/$asset" -C "$tmp/unpacked" ;;
+            *.zip) unzip -q "$tmp/$asset" -d "$tmp/unpacked" ;;
+          esac
+          mkdir -p "$home/bin"
+          install -m 0755 "$tmp/unpacked/${asset%.*}"/bin/gh "$home/bin/gh" 2>/dev/null \
+            || install -m 0755 "$tmp/unpacked/${asset%.tar.gz}"/bin/gh "$home/bin/gh"
+        fi
+        "$home/bin/gh" --version | grep -q "gh version $version "
+        echo "$home/bin" >> "$GITHUB_PATH"
