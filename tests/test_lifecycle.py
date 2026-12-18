@@ -227,6 +227,47 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.turbo(landing), ['/tools/turbo', '--skip-infer', 'run', 'build',
                                                '--experimental-allow-no-turbo-json', '--concurrency=2'])
 
+    def test_nested_components_split_one_workspace_without_running_a_package_twice(self):
+        # Docket is one pnpm workspace whose deployable apps are their own components.
+        from studio.config import load_config
+        from studio.lifecycle import run
+        files = {'package.json': '{"scripts": {"test": "node --test repo", "typecheck": "tsc"}}',
+                 'pnpm-workspace.yaml': 'packages:\n  - apps/*\n  - packages/*\n',
+                 'turbo.json': '{"tasks": {"typecheck": {}, "test": {}, "build": {}, "//#test": {}}}',
+                 'apps/api/package.json': '{"scripts": {"test": "vitest run", "build": "tsc"}}',
+                 'apps/web/package.json': '{"scripts": {"typecheck": "tsc", "build": "next build"}}',
+                 'packages/ui/package.json': '{"scripts": {"typecheck": "tsc", "test": "vitest run"}}',
+                 'studio.yaml': 'schema: 1\nproduct: docket\nrepository: o/docket\nowner_repository: o/docket\n'
+                                'components:\n  - {id: workspace, kind: pnpm, path: .}\n'
+                                '  - {id: api, kind: cloudflare-worker, path: apps/api}\n'
+                                '  - {id: web, kind: cloudflare-worker, path: apps/web}\nrelease: {}\n'}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for relative, text in files.items():
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(text)
+            config = load_config(root / 'studio.yaml')
+            calls = {}
+            for component in ('workspace', 'api', 'web'):
+                commands = []
+                run(config, 'check', component=component, gate=False,
+                    runner=lambda argv, cwd: commands.append((argv, cwd)) or 0)
+                calls[component] = commands
+        def turbo(component):
+            return next(argv for argv, _ in calls[component] if argv[0] == '/tools/turbo')
+        self.assertEqual(turbo('workspace'), ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'test',
+                                              '--filter=//', '--filter=./packages/ui', '--concurrency=2'])
+        self.assertEqual(turbo('api'), ['/tools/turbo', '--skip-infer', 'run', 'test', 'build', '--cwd', str(root),
+                                        '--filter=./apps/api', '--concurrency=2'])
+        self.assertEqual(turbo('web'), ['/tools/turbo', '--skip-infer', 'run', 'typecheck', 'build', '--cwd', str(root),
+                                        '--filter=./apps/web', '--concurrency=2'])
+        lint = next(argv for argv, _ in calls['workspace'] if 'eslint' in ' '.join(argv))
+        ignored = [lint[index + 1] for index, value in enumerate(lint) if value == '--ignore-pattern']
+        self.assertIn('apps/api/**', ignored)
+        self.assertIn('apps/web/**', ignored)
+        api_lint = next(argv for argv, _ in calls['api'] if 'eslint' in ' '.join(argv))
+        self.assertNotIn('apps/web/**', api_lint)
+
     def test_cloud_run_checks_its_image_and_its_node_sources_only_when_it_has_them(self):
         pins = {'node': '24.20.0', 'pnpm': '12.11.2'}
         with tempfile.TemporaryDirectory() as directory, patch('studio.toolchains.load', return_value=pins):
