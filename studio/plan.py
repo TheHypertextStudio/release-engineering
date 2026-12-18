@@ -19,8 +19,6 @@ DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-ru
 # minutes for them. Windows and the x86_64 Flatpak have no Studio pool, so they stay hosted
 # everywhere. Apple lanes on hosted runners use the Xcode image studio/toolchains.json pins.
 LINUX = 'ubuntu-latest'
-# Kinds whose lanes build and test a whole Xcode app.
-APP_KINDS = {'macos', 'ios'}
 WINDOWS = 'windows-latest'
 FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
 
@@ -35,35 +33,21 @@ def private(value=None):
     return str(value).strip().lower() != 'false'
 
 
-def trusted(value=None):
-    """Whether this run's code comes from the repository itself, from STUDIO_FORK_PULL_REQUEST.
-
-    Only an explicit `false` is trusted. A pull request from a fork, or a run whose origin is
-    unknown, never runs on a Studio machine.
-    """
-    value = os.environ.get('STUDIO_FORK_PULL_REQUEST', '') if value is None else value
-    return str(value).strip().lower() == 'false'
-
-
-_trusted = trusted
-
-
-def runners(is_private, is_trusted=False):
+def runners(is_private):
     """The runs-on value for each kind of machine a job needs.
 
-    A private repository pays for every hosted minute, so its jobs run on the Studio's
-    self-hosted pools, which studio/toolchains.json names once. Android builds take the Linux
-    pool: the pinned Android Gradle Plugin fetches Google's own Linux ARM64 aapt2. A public
-    repository's Xcode app lanes take the hosted Xcode image. GitHub runs only a few hosted
-    Macs per organization at once, so a trusted run's other Mac lanes take the Studio's Mac
-    pool, which admits public repositories. Release jobs keep their hosted machines.
+    One rule decides: a public repository runs on GitHub-hosted runners, which cost it
+    nothing, and a private repository runs on the Studio's self-hosted pools, which
+    studio/toolchains.json names once. Android builds take the Linux pool: the pinned Android
+    Gradle Plugin fetches Google's own Linux ARM64 aapt2. A fork's pull request to a public
+    repository therefore never reaches a Studio machine either. Release jobs keep their hosted
+    machines.
     """
     pins = toolchains.load()
     if is_private:
         pools = pins['runners']
-        return {'linux': pools['linux'], 'mac': pools['macos'], 'mac_lane': pools['macos']}
-    mac_lane = pins['runners']['macos'] if is_trusted else pins['xcode_runner']
-    return {'linux': LINUX, 'mac': pins['xcode_runner'], 'mac_lane': mac_lane}
+        return {'linux': pools['linux'], 'mac': pools['macos']}
+    return {'linux': LINUX, 'mac': pins['xcode_runner']}
 
 
 def _lanes(item, root, machines):
@@ -77,15 +61,11 @@ def _lanes(item, root, machines):
             'runner': machines['linux']}
     if lane['apple']:
         # A Studio guest runs as an account without sudo, so a component whose tests need root
-        # keeps the hosted Xcode image. Xcode app lanes take the general Mac machine, and the
-        # lighter Mac lanes take the Mac lane machine, so a public repository's Mac work spreads
-        # over the hosted Macs and the Studio pool instead of queueing for one of them.
+        # keeps the hosted Xcode image.
         if item.get('privileged'):
             lane['runner'] = toolchains.load()['xcode_runner']
-        elif item['kind'] in APP_KINDS:
-            lane['runner'] = machines['mac']
         else:
-            lane['runner'] = machines['mac_lane']
+            lane['runner'] = machines['mac']
     if item['kind'] == 'homebrew-tap':
         # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
         lane['runner'] = toolchains.load()['xcode_runner']
@@ -111,10 +91,9 @@ def uses_google_cloud(config):
                or judged_by_vitals(item) for item in config.components)
 
 
-def plan(config, is_private=None, trusted=None):
+def plan(config, is_private=None):
     components = config.components
-    machines = runners(private() if is_private is None else is_private,
-                       _trusted() if trusted is None else trusted)
+    machines = runners(private() if is_private is None else is_private)
     lanes = [lane for item in components for lane in _lanes(item, config.root, machines)]
     emulators = []
     for item in components:
