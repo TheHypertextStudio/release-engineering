@@ -45,6 +45,8 @@ class Client:
         self.calls.append((method, path, data, upload))
         if path.endswith('/edits') and method == 'POST':
             return {'id': 'edit-1'}
+        if method == 'GET':
+            return getattr(self, 'published', {}).get(path.rsplit('/', 1)[-1], {})
         if '/bundles' in path:
             return {'versionCode': getattr(self, 'version_code', 1201)}
         return {}
@@ -173,7 +175,9 @@ class PlayTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
                     mock.patch('studio.play.subprocess.run', side_effect=fake_gradle), \
                     mock.patch('studio.play.shutil.which', return_value=None):
-                result = play.build_local_bundle(config, version='0.1.0', version_code_override=2, output=output_aab)
+                client = Client()
+                client.published = {'bundles': {'bundles': [{'versionCode': 1}]}}
+                result = play.build_local_bundle(config, version='0.1.0', output=output_aab, client=client)
 
             self.assertTrue(recorded['init_exists'])
             self.assertEqual(recorded['env']['ANDROID_UPLOAD_KEYSTORE_PATH'], str(keystore.resolve()))
@@ -195,7 +199,7 @@ class PlayTests(unittest.TestCase):
                 with self.subTest(version=invalid), \
                         mock.patch.dict(os.environ, {'XDG_STATE_HOME': str(state_home)}, clear=True), \
                         self.assertRaisesRegex(ValueError, 'SemVer'):
-                    play.build_local_bundle(config, version=invalid, version_code_override=1)
+                    play.build_local_bundle(config, version=invalid, client=Client())
 
     def test_beta_uploads_the_candidate_bundle_to_the_internal_track(self):
         client = Client()
@@ -291,21 +295,64 @@ WEAR = {**COMPONENT, 'id': 'wear', 'form_factor': 'wear'}
 
 
 class FormFactorTests(unittest.TestCase):
-    def test_each_form_factor_has_its_own_version_code_and_track(self):
-        self.assertEqual(play.version_code(41_001_003, COMPONENT), 41_001_003)
-        self.assertEqual(play.version_code(41_001_003, WEAR), 41_001_103)
-        self.assertEqual(play.version_code(41_001_003, {**COMPONENT, 'form_factor': 'tv'}), 41_001_203)
+    def test_each_form_factor_has_its_own_track(self):
         self.assertEqual(play.track('internal', COMPONENT), 'internal')
         self.assertEqual(play.track('production', WEAR), 'wear:production')
 
-    def test_form_factor_codes_never_collide_with_another_candidate(self):
-        codes = {}
-        for run in range(1, 30):
-            for attempt in range(1, 100):
-                for component in (COMPONENT, WEAR, {**COMPONENT, 'form_factor': 'tv'}, {**COMPONENT, 'form_factor': 'automotive'}):
-                    code = play.version_code(run * 1000 + attempt, component)
-                    self.assertNotIn(code, codes)
-                    codes[code] = (run, attempt)
+
+class VersionCodeTests(unittest.TestCase):
+    def published(self, bundles=(), apks=(), tracks=()):
+        client = Client()
+        client.published = {
+            'bundles': {'bundles': [{'versionCode': code} for code in bundles]},
+            'apks': {'apks': [{'versionCode': code} for code in apks]},
+            'tracks': {'tracks': [{'track': 'internal', 'releases': [{'versionCodes': [str(code) for code in tracks]}]}]},
+        }
+        return client
+
+    def test_the_next_upload_is_one_above_the_highest_code_play_holds(self):
+        client = self.published(bundles=[57001, 58001], tracks=[58001])
+        self.assertEqual(play.candidate_version_codes([COMPONENT], client=client), {'android': 58002})
+
+    def test_codes_held_only_by_apks_or_tracks_still_count(self):
+        self.assertEqual(play.candidate_version_codes([COMPONENT], client=self.published(bundles=[3], apks=[9]))['android'], 10)
+        self.assertEqual(play.candidate_version_codes([COMPONENT], client=self.published(bundles=[3], tracks=[12]))['android'], 13)
+
+    def test_an_app_play_has_no_uploads_for_starts_at_one(self):
+        self.assertEqual(play.candidate_version_codes([COMPONENT], client=self.published())['android'], 1)
+
+    def test_form_factors_of_one_app_take_consecutive_codes_phone_first(self):
+        tv = {**COMPONENT, 'id': 'tv', 'form_factor': 'tv'}
+        codes = play.candidate_version_codes([tv, WEAR, COMPONENT], client=self.published(bundles=[58001]))
+        self.assertEqual(codes, {'android': 58002, 'wear': 58003, 'tv': 58004})
+
+    def test_play_is_asked_once_per_app_and_the_edit_is_discarded(self):
+        client = self.published(bundles=[5])
+        play.candidate_version_codes([COMPONENT, WEAR], client=client)
+        self.assertEqual(sum(1 for method, path, _, _ in client.calls if method == 'POST' and path.endswith('/edits')), 1)
+        self.assertEqual(client.calls[-1][0], 'DELETE')
+        self.assertFalse(any(path.endswith(':commit') for _, path, _, _ in client.calls))
+
+    def test_a_rerun_after_an_upload_takes_the_next_code(self):
+        first = play.candidate_version_codes([COMPONENT], client=self.published(bundles=[58001]))['android']
+        rerun = play.candidate_version_codes([COMPONENT], client=self.published(bundles=[58001, first]))['android']
+        self.assertEqual((first, rerun), (58002, 58003))
+
+    def test_a_held_app_proves_its_build_with_code_one_without_asking_play(self):
+        held = {**COMPONENT, 'hold': True}
+        with mock.patch('studio.play.Client', side_effect=AssertionError('a held app must not ask Play')):
+            self.assertEqual(play.candidate_version_codes([held]), {'android': 1})
+
+    def test_a_refused_play_read_stops_the_candidate(self):
+        client = mock.MagicMock()
+        client.request.side_effect = [{'id': 'e1'}, play.PlayError('GET', '/bundles', 403, 'forbidden'), {}]
+        with self.assertRaises(play.PlayError):
+            play.candidate_version_codes([COMPONENT], client=client)
+        self.assertEqual(client.request.call_args_list[-1].args[0], 'DELETE')
+
+    def test_codes_past_plays_limit_are_refused(self):
+        with self.assertRaisesRegex(ValueError, 'exhausted'):
+            play.candidate_version_codes([COMPONENT], client=self.published(bundles=[play.MAX_VERSION_CODE]))
 
     def test_wear_bundles_ship_on_the_wear_tracks(self):
         client = Client()

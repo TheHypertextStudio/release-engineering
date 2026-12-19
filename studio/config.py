@@ -29,7 +29,7 @@ DISTRIBUTIONS = {
 }
 REQUIRED_DISTRIBUTION = {'macos', 'cloud-run'}
 SERVICES = {'postgres', 'redis'}
-# Play form factors in version-code order; play.version_code reads the same order.
+# Play form factors in version-code order; play.candidate_version_codes numbers them in this order.
 FORM_FACTORS = ('phone', 'wear', 'tv', 'automotive')
 FRAMEWORKS = {'react', 'next', 'astro'}
 # The gateways a production probe may need to pass; each maps to one standard service token.
