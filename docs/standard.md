@@ -222,6 +222,8 @@ Every Studio repository and deliverable uses Semantic Versioning (`0.1.0`, `MAJO
 
 Every product follows the same states: a candidate from `main`, then the beta channel, then production on promotion of a reviewed candidate. A component's `distribution` field picks the channels. The steps are identical for every product that uses a channel.
 
+Each candidate carries one numeric build number, which Apple builds use as `CFBundleVersion` (and so the Sparkle feed and App Store Connect) and which orders candidates for promotion. It is one above every build number the product already used: the `build/<number>` tags earlier candidates created, the build numbers in its promotion and production records, and, for an App Store app, every build App Store Connect holds for it. The candidate claims its number by creating the `build/<number>` tag at its commit before it builds. A rerun claims the next number, and a candidate that fails after its claim leaves that number unused. A refused App Store Connect read stops the candidate. No product declares a build number or offset.
+
 | Kind | `distribution` | Beta | Production |
 | --- | --- | --- | --- |
 | `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host, Homebrew cask |
