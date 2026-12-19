@@ -53,9 +53,9 @@ def promotion_order(components, host=None):
 
 
 def candidate_build_number(offset, run_number, attempt):
-    # Play form factors add hundreds to the build number (play.version_code), so attempts stay below 100.
-    if type(attempt) is not int or not 1 <= attempt < 100:
-        raise ValueError('Candidate attempt must be between 1 and 99')
+    # Apple builds carry this number. Play version codes come from Play itself (play.candidate_version_codes).
+    if type(attempt) is not int or not 1 <= attempt < 1000:
+        raise ValueError('Candidate attempt must be between 1 and 999')
     return build_number(offset, int(run_number) * 1000 + attempt)
 
 
@@ -175,6 +175,10 @@ def create(config, output, tooling_revision):
         # Promotion publishes the notes reviewed with these bytes, never a newer branch's.
         shutil.copyfile(notes,output/'release-notes.md')
         artifacts.append(artifact(output/'release-notes.md',output,'_policy','release-notes'))
+    play_codes = {}
+    if any(item.get('distribution') == 'play' and packaged(item) for item in resolved):
+        from . import play
+        play_codes = play.candidate_version_codes([item for item in resolved if packaged(item)])
     for component in resolved:
         kind = component['kind']
         directory = output / component['id']
@@ -208,7 +212,7 @@ def create(config, output, tooling_revision):
                                       revision=f'{component["deploy"]["environments"]["production"]["service"]}-{identifier}',source_sha=source_sha))
         elif kind == 'gradle':
             with inputs(component):
-                artifacts += _gradle_candidate(config, component, directory, output, version, number)
+                artifacts += _gradle_candidate(config, component, directory, output, version, play_codes.get(component['id']))
         elif workers.derived(config.root, component):
             artifacts += _worker_candidate(config, component, directory, output, source_sha)
         else:
@@ -304,7 +308,7 @@ def testflight(config, candidate):
             if component['distribution'] == 'app-store'}
 
 
-def _gradle_candidate(config, component, directory, output, version, number):
+def _gradle_candidate(config, component, directory, output, version, code):
     """Build the shipping bytes once; promotion only moves them."""
     from . import maven, play
     from .lifecycle import gradle_wrapper
@@ -316,7 +320,6 @@ def _gradle_candidate(config, component, directory, output, version, number):
         # A held component never leaves the candidate, so it proves the build before the upload key exists.
         if not signed and not component.get('hold'):
             raise CandidateError('Play candidates require the prepared upload keystore')
-        code = play.version_code(number, component)
         variant = play.bundle_directory(component)
         apk_variant = play.sideload_variant(component)
         env = toolchains.environment()

@@ -43,7 +43,6 @@ def parser():
     release.add_argument('--rollout', type=float)
     release.add_argument('--component')
     release.add_argument('--version')
-    release.add_argument('--version-code', type=int)
     release.add_argument('--output', type=Path)
     release.add_argument('--keystore', type=Path)
     release.add_argument('--alias')
@@ -86,7 +85,6 @@ def main(argv=None):
                     config,
                     component_id=arguments.component,
                     version=arguments.version,
-                    version_code_override=arguments.version_code,
                     output=arguments.output,
                     keystore=arguments.keystore,
                     alias=arguments.alias,
