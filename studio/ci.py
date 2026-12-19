@@ -16,7 +16,7 @@ from .config import XCODE, load_config, packaged
 from .lifecycle import image_build_command, inputs, run
 from .providers import deploy_cloud_run, deploy_worker, publish_npm, execute, probe, upload_asset, worker_plan, verify_download
 from .product_root import repository_relative_root, validate_product_root
-from .versioning import build_number, version_from_git
+from .versioning import version_from_git
 from . import direct, workers
 
 
@@ -52,11 +52,60 @@ def promotion_order(components, host=None):
     return sorted(components, key=lambda component: (component['id'] == host, rank[component['kind']]))
 
 
-def candidate_build_number(offset, run_number, attempt):
-    # Play form factors add hundreds to the build number (play.version_code), so attempts stay below 100.
-    if type(attempt) is not int or not 1 <= attempt < 100:
-        raise ValueError('Candidate attempt must be between 1 and 99')
-    return build_number(offset, int(run_number) * 1000 + attempt)
+BUILD_TAG = 'refs/tags/build/'
+
+
+def _pages(route):
+    """Every item of a paginated GitHub list route, 100 at a time."""
+    page = 1
+    while True:
+        items = api(f'{route}{"&" if "?" in route else "?"}per_page=100&page={page}') or []
+        yield from items
+        if len(items) < 100:
+            return
+        page += 1
+
+
+def used_build_numbers(repository):
+    """Build numbers this repository's candidates already claimed or released.
+
+    Each candidate claims its number with a build/<number> tag. Promotion and production records also carry
+    the build numbers of candidates that predate the tags."""
+    numbers = set()
+    for ref in _pages(f'repos/{repository}/git/matching-refs/tags/build/'):
+        name = ref['ref'].removeprefix(BUILD_TAG)
+        if name.isdigit():
+            numbers.add(int(name))
+    for release in _pages(f'repos/{repository}/releases'):
+        if not release['tag_name'].startswith(('promotion-', 'production-')):
+            continue
+        try:
+            number = json.loads(release['body']).get('build_number')
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if type(number) is int:
+            numbers.add(number)
+    return numbers
+
+
+def claim_build_number(config, source_sha, *, store_client=None):
+    """Claim the candidate's build number: one above every build number the product already used.
+
+    Apple build numbers (CFBundleVersion, the Sparkle feed and App Store Connect) and candidate ordering read
+    this number. App Store Connect's own builds count too, since TestFlight refuses a build number it holds.
+    Candidate runs of one repository queue one at a time, so the build/<number> tag records the claim rather
+    than racing for it. A rerun claims the next number."""
+    numbers = used_build_numbers(config['repository'])
+    stores = [item for item in delivered(config.components) if item.get('distribution') == 'app-store']
+    if stores:
+        from . import store
+        client = store_client or store.AppStoreClient()
+        for component in stores:
+            numbers |= store.build_numbers(component, client=client)
+    number = max(numbers, default=0) + 1
+    api(f'repos/{config["repository"]}/git/refs', method='POST',
+        payload={'ref': f'{BUILD_TAG}{number}', 'sha': source_sha})
+    return number
 
 
 def assert_current_authorization(candidate, records):
@@ -159,7 +208,7 @@ def create(config, output, tooling_revision):
     output.mkdir(parents=True, exist_ok=False)
     run(config, 'check')
     version = version_from_git(config.root, config['release'].get('next_version'),previous=production_baseline(config['repository']))
-    number = candidate_build_number(config['release'].get('build_offset', 0), os.environ['GITHUB_RUN_NUMBER'], int(os.environ['GITHUB_RUN_ATTEMPT']))
+    number = claim_build_number(config, source_sha)
     identifier = f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'
     from . import bindings
     resolved,files=bindings.snapshot(config,output,source_sha,api)
@@ -175,6 +224,10 @@ def create(config, output, tooling_revision):
         # Promotion publishes the notes reviewed with these bytes, never a newer branch's.
         shutil.copyfile(notes,output/'release-notes.md')
         artifacts.append(artifact(output/'release-notes.md',output,'_policy','release-notes'))
+    play_codes = {}
+    if any(item.get('distribution') == 'play' and packaged(item) for item in resolved):
+        from . import play
+        play_codes = play.candidate_version_codes([item for item in resolved if packaged(item)])
     for component in resolved:
         kind = component['kind']
         directory = output / component['id']
@@ -208,7 +261,7 @@ def create(config, output, tooling_revision):
                                       revision=f'{component["deploy"]["environments"]["production"]["service"]}-{identifier}',source_sha=source_sha))
         elif kind == 'gradle':
             with inputs(component):
-                artifacts += _gradle_candidate(config, component, directory, output, version, number)
+                artifacts += _gradle_candidate(config, component, directory, output, version, play_codes.get(component['id']))
         elif workers.derived(config.root, component):
             artifacts += _worker_candidate(config, component, directory, output, source_sha)
         else:
@@ -304,7 +357,7 @@ def testflight(config, candidate):
             if component['distribution'] == 'app-store'}
 
 
-def _gradle_candidate(config, component, directory, output, version, number):
+def _gradle_candidate(config, component, directory, output, version, code):
     """Build the shipping bytes once; promotion only moves them."""
     from . import maven, play
     from .lifecycle import gradle_wrapper
@@ -316,7 +369,6 @@ def _gradle_candidate(config, component, directory, output, version, number):
         # A held component never leaves the candidate, so it proves the build before the upload key exists.
         if not signed and not component.get('hold'):
             raise CandidateError('Play candidates require the prepared upload keystore')
-        code = play.version_code(number, component)
         variant = play.bundle_directory(component)
         apk_variant = play.sideload_variant(component)
         env = toolchains.environment()

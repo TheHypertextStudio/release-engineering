@@ -18,6 +18,8 @@ from .network import urlopen
 API = 'https://androidpublisher.googleapis.com'
 PROMOTE_TRACKS = ('alpha', 'beta', 'production')
 STATUSES = ('completed', 'inProgress', 'halted')
+# The largest versionCode Google Play accepts.
+MAX_VERSION_CODE = 2_100_000_000
 SIGNING_ENV_VARS = (
     'ANDROID_UPLOAD_KEYSTORE_PASSWORD',
     'ANDROID_UPLOAD_KEY_ALIAS',
@@ -108,10 +110,48 @@ SIGNING_INIT_SCRIPT = """gradle.lifecycle.beforeProject { proj ->
 """
 
 
-def version_code(build_number, component):
-    """Bundles of one application id need distinct version codes. Each form factor takes its own hundred
-    above the candidate attempt, which stays below 100."""
-    return int(build_number) + 100 * FORM_FACTORS.index(component.get('form_factor', 'phone'))
+def published_version_codes(component, *, client):
+    """Every version code Play holds for the application: uploaded bundles, uploaded APKs and track releases.
+
+    Reads in an ephemeral edit that is deleted afterwards, so nothing on Play changes."""
+    base = f'/androidpublisher/v3/applications/{component["application_id"]}'
+    edit = client.request('POST', f'{base}/edits', {})['id']
+    try:
+        bundles = client.request('GET', f'{base}/edits/{edit}/bundles').get('bundles', [])
+        apks = client.request('GET', f'{base}/edits/{edit}/apks').get('apks', [])
+        tracks = client.request('GET', f'{base}/edits/{edit}/tracks').get('tracks', [])
+    finally:
+        client.request('DELETE', f'{base}/edits/{edit}')
+    codes = {int(item['versionCode']) for item in [*bundles, *apks] if 'versionCode' in item}
+    codes |= {int(code) for item in tracks for release in item.get('releases', []) for code in release.get('versionCodes', [])}
+    return codes
+
+
+def candidate_version_codes(components, *, client=None):
+    """Give each Play component of a candidate the next version code Play will accept.
+
+    Play rejects a version code at or below one it already holds, so each application starts one above the
+    highest code Play has for it, and the components that share it (phone, then Wear OS, TV and Automotive)
+    take consecutive codes from there. Candidate runs of one repository queue one at a time and upload in the
+    same job, so no other run can claim the code in between. A held component never leaves the candidate,
+    so it proves its build with code 1 and never asks Play."""
+    plays = [item for item in components if item.get('distribution') == 'play']
+    codes = {item['id']: 1 for item in plays if item.get('hold')}
+    shipping = sorted((item for item in plays if not item.get('hold')),
+                      key=lambda item: FORM_FACTORS.index(item.get('form_factor', 'phone')))
+    if not shipping:
+        return codes
+    client = client or Client()
+    highest = {}
+    for component in shipping:
+        application = component['application_id']
+        if application not in highest:
+            highest[application] = max(published_version_codes(component, client=client), default=0)
+        highest[application] += 1
+        if highest[application] > MAX_VERSION_CODE:
+            raise ValueError(f'Play version codes for {application} are exhausted')
+        codes[component['id']] = highest[application]
+    return codes
 
 
 def track(name, component):
@@ -346,9 +386,9 @@ def _select_play_component(config, component_id=None):
     return candidates[0]
 
 
-def build_local_bundle(config, *, component_id=None, version=None, version_code_override=None,
-                       output=None, keystore=None, alias=None):
-    """Build and verify a locally signed release bundle using the studio keystore and product inputs."""
+def build_local_bundle(config, *, component_id=None, version=None, output=None, keystore=None, alias=None, client=None):
+    """Build and verify a locally signed release bundle using the studio keystore and product inputs.
+    The bundle takes the next version code Play will accept, the same rule candidates follow."""
     from . import lifecycle, toolchains, versioning
 
     component = _select_play_component(config, component_id)
@@ -373,10 +413,7 @@ def build_local_bundle(config, *, component_id=None, version=None, version_code_
         allow_prerelease=False,
         label='Play release version',
     )
-    raw_code = 1 if version_code_override is None else int(version_code_override)
-    if raw_code < 1:
-        raise ValueError('Play bundle version code must be at least 1')
-    code = version_code(raw_code, component)
+    code = candidate_version_codes([component], client=client)[component['id']]
     cwd = config.root / component['path']
     wrapper = lifecycle.gradle_wrapper(config.root, cwd)
     variant = bundle_directory(component)
