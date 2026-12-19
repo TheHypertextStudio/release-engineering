@@ -49,7 +49,8 @@ These parts are implemented and covered by this repository's tests:
 - Play candidates upload a signed bundle to the internal track, and promotion
   moves that version code to production without a rebuild. The version code
   is one above the highest code Play already holds for the application, read
-  from Play before the build. Maven candidates
+  from Play before the build. Each candidate's build number is one above every
+  build number the product already used, claimed with a `build/<number>` tag. Maven candidates
   stage once and promotion publishes the staged files to GitHub Packages.
 - Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
   environment instead of per-product workflow revisions.

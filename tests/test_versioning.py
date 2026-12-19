@@ -1,5 +1,5 @@
 import unittest
-from studio.versioning import next_version, build_number, validate_semver, version_from_git
+from studio.versioning import next_version, validate_semver, version_from_git
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,16 +18,6 @@ class VersioningTests(unittest.TestCase):
 
     def test_maintenance_push_creates_patch_candidate(self):
         self.assertEqual(next_version('1.2.3', ['docs: Explain API']), '1.2.4')
-
-    def test_numeric_build_sequence(self):
-        self.assertEqual(build_number(100, 23), 123)
-        for args in ((0, 0), (-1, 2), (0, 'foo')):
-            with self.assertRaises(ValueError):
-                build_number(*args)
-
-    def test_non_integral_build_sequences_are_invalid(self):
-        with self.assertRaises(ValueError):
-            build_number(0, 1.5)
 
     def test_version_uses_recorded_production_instead_of_an_older_tag(self):
         with tempfile.TemporaryDirectory() as directory:

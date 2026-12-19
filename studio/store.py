@@ -202,6 +202,19 @@ class AppStoreClient:
             raise StoreError('App Store Connect request did not return valid JSON') from error
 
 
+def build_numbers(component, *, client):
+    """Every numeric build number App Store Connect holds for the component's app, on every version and platform."""
+    numbers = set()
+    path = '/v1/builds?' + urlencode({'filter[app]': app_id(component), 'fields[builds]': 'version', 'limit': '200'})
+    while path:
+        response = client.request('GET', path)
+        numbers |= {int(item['attributes']['version']) for item in response.get('data', [])
+                    if str(item.get('attributes', {}).get('version', '')).isdigit()}
+        following = response.get('links', {}).get('next')
+        path = following.removeprefix('https://api.appstoreconnect.apple.com') if following else None
+    return numbers
+
+
 def _authorized(config,candidate,component,digest):
     if digest != candidate.digest:
         raise StoreError('App Store action requires the authorized candidate digest')

@@ -1,4 +1,4 @@
-"""Derive release versions from conventional commits and CI sequences, enforcing SemVer."""
+"""Derive release versions from conventional commits, enforcing SemVer."""
 import re
 import subprocess
 
@@ -47,18 +47,6 @@ def next_version(previous, commits, override=None, *, allow_v_prefix=False):
     if not bump:
         bump = 1
     return f'{major + 1}.0.0' if bump == 3 else f'{major}.{minor + 1}.0' if bump == 2 else f'{major}.{minor}.{patch + 1}'
-
-
-def build_number(offset, run_number):
-    try:
-        if type(offset) not in {int, str} or type(run_number) not in {int, str}:
-            raise ValueError
-        offset, run_number = int(offset), int(run_number)
-        if offset < 0 or run_number < 1:
-            raise ValueError
-    except (ValueError, TypeError) as error:
-        raise ValueError('Build sequence requires a nonnegative offset and positive CI run number') from error
-    return offset + run_number
 
 
 def version_from_git(root, override=None, *, previous=None):

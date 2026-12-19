@@ -49,7 +49,7 @@ ENGINE_SETTINGS = re.compile(r'(?:CODE_SIGN|PROVISIONING_PROFILE|DEVELOPMENT_TEA
                              r'|ARCHS|ONLY_ACTIVE_ARCH|INFOPLIST_KEY_SU|STUDIO_PROFILE_)')
 # Commit facts name product domains, which may share a name with a command word.
 COMMIT_FACTS = {'commit_scopes', 'commit_identity'}
-RELEASE = {'required_checks', 'required_evidence', 'next_version', 'build_offset', 'version', 'macos', 'store',
+RELEASE = {'required_checks', 'required_evidence', 'next_version', 'version', 'macos', 'store',
            'hosting', 'dependencies', 'compatibility_versions', 'credential_bindings'}
 COMPONENT = {'id', 'kind', 'path', 'platform', 'privileged', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
              'health_access', 'services',
