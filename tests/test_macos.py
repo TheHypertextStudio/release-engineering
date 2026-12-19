@@ -48,7 +48,7 @@ class NativeRunner:
             (app / 'Contents' / 'Info.plist').write_bytes(plistlib.dumps(info))
         if command[0] == 'ditto':
             Path(command[-1]).write_bytes(b'zip-final')
-        if command[0] == 'hdiutil':
+        if command[0] == 'hdiutil' or command[1:4] == ['-I', '-m', 'dmgbuild']:
             Path(command[-1]).write_bytes(b'dmg-final')
         if command[:3] == ['xcrun', 'notarytool', 'submit']:
             return json.dumps({'status': 'Accepted' if self.accepted else 'Invalid', 'id': 'request'})
@@ -97,6 +97,41 @@ class MacOSTests(unittest.TestCase):
             codesign = [c for c in runner.calls if c[0] == 'codesign' and '--sign' in c and not c[-1].endswith('.dmg')]
             self.assertGreaterEqual(len(codesign), 2)
             self.assertTrue(all('runtime' in c and '--timestamp' in c for c in codesign))
+
+    def test_dmg_shows_the_app_beside_an_applications_shortcut(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, component = fixture(root)
+            runner = NativeRunner(root, config)
+            with patch.dict(os.environ, {'SPARKLE_PRIVATE_KEY': KEY}):
+                macos.prepare(config, component, root / 'out', '1.2.3', 42, 'direct', runner=runner)
+            command = next(c for c in runner.calls if c[1:4] == ['-I', '-m', 'dmgbuild'])
+            self.assertEqual(command[-2:], ['App', str(root / 'out' / 'App-1.2.3-42.dmg')])
+            layout = json.loads(Path(command[command.index('-s') + 1]).read_text())
+            self.assertEqual(layout['title'], 'App')
+            self.assertEqual(layout['background'], 'builtin-arrow')
+            app, link = layout['contents']
+            self.assertTrue(app['path'].endswith('App.app'))
+            self.assertEqual((link['type'], link['path'], link['name']), ('link', '/Applications', 'Applications'))
+            self.assertEqual(app['y'], link['y'])
+            self.assertLess(app['x'], link['x'])
+            self.assertEqual((layout['format'], layout['filesystem']), ('ULFO', 'APFS'))
+            # The DMG is still signed and notarized after it is laid out.
+            dmg_index = runner.calls.index(command)
+            self.assertTrue(any(c[0] == 'codesign' and c[-1].endswith('.dmg') for c in runner.calls[dmg_index:]))
+
+    def test_dmg_background_is_a_repository_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, component = fixture(root)
+            (root / 'art').mkdir()
+            (root / 'art' / 'dmg.png').write_bytes(b'png')
+            facts = {'app_name': 'App', 'dmg_background': 'art/dmg.png'}
+            layout = macos.dmg_layout(config, facts, root / 'App.app')
+            self.assertEqual(layout['background'], str((root / 'art' / 'dmg.png').resolve()))
+            for bad in ('../outside.png', 'art/missing.png', '', 'app.entitlements'):
+                with self.assertRaisesRegex(macos.MacOSError, 'dmg_background'):
+                    macos.dmg_layout(config, {'app_name': 'App', 'dmg_background': bad}, root / 'App.app')
 
     def test_direct_profiles_select_native_targets_and_export_bindings(self):
         with tempfile.TemporaryDirectory() as directory:

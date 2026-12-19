@@ -14,7 +14,12 @@ entitlements and checks the signed app against the declared entitlements.
 Apple receives a ZIP containing the signed app. The adapter never submits a raw
 `.app`. After Apple accepts that ZIP, the adapter staples and validates the app.
 It creates a DMG, signs it, obtains separate notarization acceptance, and staples
-and validates the DMG. It then creates the final updater ZIP from the stapled app.
+and validates the DMG. The DMG opens on an installer window built by `dmgbuild`:
+the app on the left and an Applications shortcut on the right, at the same height,
+so a person drags one onto the other. A product can declare `dmg_background` in its
+component's `macos` mapping: a 660 by 400 PNG in the repository, with an optional
+`@2x` file beside it for Retina displays. Without one the window shows a plain
+arrow. It then creates the final updater ZIP from the stapled app.
 Sparkle's official `sign_update` signs and verifies those final ZIP bytes.
 `generate_appcast` emits the feed. The adapter checks the feed's version, build,
 URL, size and signature against the ZIP and rejects any mutation of the ZIP.

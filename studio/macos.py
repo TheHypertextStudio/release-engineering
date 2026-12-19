@@ -7,6 +7,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlparse, urljoin
 import xml.etree.ElementTree as ET
@@ -407,6 +408,50 @@ def _appcast(config, component, zip_path, version, build_number, *, runner):
     return feed
 
 
+# The installer window: the app on the left, an Applications shortcut on the
+# right, and the product's background (or a plain arrow) behind them.
+DMG_WINDOW = {'position': {'x': 200, 'y': 160}, 'size': {'width': 660, 'height': 400}}
+DMG_ICON_Y = 190
+DMG_APP_X = 170
+DMG_APPLICATIONS_X = 490
+
+
+def dmg_layout(config, facts, app):
+    """The appdmg-style layout for the installer DMG, as dmgbuild reads it.
+
+    A product declares `dmg_background` (a 660x400 PNG in the repository; an
+    `@2x` file beside it is used on Retina displays). Without one the window
+    shows dmgbuild's plain arrow."""
+    background = facts.get('dmg_background')
+    if background is not None:
+        path = (config.root / background).resolve() if isinstance(background, str) and background else None
+        if path is None or not path.is_relative_to(config.root.resolve()) or not path.is_file() or path.suffix != '.png':
+            raise MacOSError('dmg_background must name a PNG inside the repository')
+        background = str(path)
+    return {
+        'title': facts['app_name'],
+        'background': background or 'builtin-arrow',
+        'icon-size': 128,
+        'text-size': 13,
+        'window': DMG_WINDOW,
+        'format': 'ULFO',
+        'filesystem': 'APFS',
+        'contents': [
+            {'x': DMG_APP_X, 'y': DMG_ICON_Y, 'type': 'file', 'path': str(app)},
+            {'x': DMG_APPLICATIONS_X, 'y': DMG_ICON_Y, 'type': 'link', 'path': '/Applications', 'name': 'Applications'},
+        ],
+    }
+
+
+def disk_image(config, facts, app, dmg, work, *, runner):
+    """Creates the installer DMG with its drag-to-Applications window."""
+    spec = Path(work) / 'dmg.json'
+    spec.write_text(json.dumps(dmg_layout(config, facts, app)))
+    runner([sys.executable, '-I', '-m', 'dmgbuild', '-s', str(spec), facts['app_name'], str(dmg)], config.root)
+    if not Path(dmg).is_file():
+        raise MacOSError('dmgbuild did not create the DMG')
+
+
 def prepare(config, component, output, version, build_number, channel='direct', *, runner=None):
     runner = runner or execute
     preflight(config, component, channel=channel, runner=runner)
@@ -422,7 +467,7 @@ def prepare(config, component, output, version, build_number, channel='direct', 
     runner(['xcrun', 'stapler', 'validate', str(app)], config.root)
     runner(['spctl', '--assess', '--type', 'execute', '--verbose=2', str(app)], config.root)
     dmg = output / f'{facts["app_name"]}-{version}-{build_number}.dmg'
-    runner(['hdiutil', 'create', '-volname', facts['app_name'], '-srcfolder', str(app), '-format', 'ULFO', '-fs', 'APFS', str(dmg)], config.root)
+    disk_image(config, facts, app, dmg, output / 'work', runner=runner)
     runner(['codesign', '--sign', policy['developer_id'], '--timestamp', str(dmg)], config.root)
     notarize(config, dmg, runner=runner)
     runner(['xcrun', 'stapler', 'staple', str(dmg)], config.root)
