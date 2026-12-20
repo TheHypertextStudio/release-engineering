@@ -89,6 +89,20 @@ def entitlements(config, path, *, store=False):
     return values
 
 
+def resolve_entitlements(values, team_id):
+    """Expand Xcode build placeholders that codesign resolves inside signed binaries."""
+    prefix = f'{team_id}.'
+    def expand(value):
+        if isinstance(value, str):
+            return value.replace('$(AppIdentifierPrefix)', prefix).replace('$(TeamIdentifierPrefix)', prefix)
+        if isinstance(value, list):
+            return [expand(item) for item in value]
+        if isinstance(value, dict):
+            return {k: expand(v) for k, v in value.items()}
+        return value
+    return expand(values)
+
+
 def validate_entitlements(values, *, store=False):
     if not isinstance(values, dict):
         raise MacOSError('Entitlements must be a dictionary')
@@ -297,7 +311,7 @@ def sign(config, component, app, *, runner):
         if profile:
             relative=str(target.relative_to(app)) if target != app else '.'
             declared=facts['entitlements'] if target==app else facts.get('nested_entitlements',{}).get(relative)
-            expected=entitlements(config,declared)
+            expected=resolve_entitlements(entitlements(config,declared),policy['team_id'])
             actual=plistlib.loads(runner(['codesign','-d','--entitlements',':-',str(target)],config.root).encode())
             validate_entitlements(actual)
             if any(actual.get(key)!=value for key,value in expected.items()):
