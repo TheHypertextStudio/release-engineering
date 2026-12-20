@@ -339,7 +339,7 @@ def sign(config, component, app, *, runner):
     actual = runner(['codesign', '-d', '--entitlements', ':-', str(app)], config.root)
     actual_values = plistlib.loads(actual.encode())
     validate_entitlements(actual_values)
-    expected_values = entitlements(config, facts['entitlements'])
+    expected_values = resolve_entitlements(entitlements(config, facts['entitlements']), policy['team_id'])
     if any(actual_values.get(key) != value for key, value in expected_values.items()):
         raise MacOSError('Signed app does not contain declared entitlements')
 
