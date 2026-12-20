@@ -264,3 +264,17 @@ class MacOSTests(unittest.TestCase):
             root=Path(directory); config,component=fixture(root)
             with self.assertRaisesRegex(macos.MacOSError,'universal.*Contents/Resources/app-ctl'):
                 macos.archive(config,component,root/'archive','1.2.3',42,runner=ThinHelper(root,config))
+
+
+class EntitlementExpansionTests(unittest.TestCase):
+    def test_expands_app_identifier_prefix_without_mutating_other_values(self):
+        from studio.macos import resolve_entitlements
+        declared = {
+            'keychain-access-groups': ['$(AppIdentifierPrefix)studio.hypertext.curfew'],
+            'com.apple.security.application-groups': ['group.studio.hypertext.apps.curfew'],
+            'com.apple.security.app-sandbox': False,
+        }
+        resolved = resolve_entitlements(declared, 'T95VDD3A4W')
+        self.assertEqual(resolved['keychain-access-groups'], ['T95VDD3A4W.studio.hypertext.curfew'])
+        self.assertEqual(resolved['com.apple.security.application-groups'], ['group.studio.hypertext.apps.curfew'])
+        self.assertFalse(resolved['com.apple.security.app-sandbox'])
