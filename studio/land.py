@@ -6,11 +6,14 @@ moved `main`, check the commits, push only this branch, reuse the branch's open
 pull request, and merge it by rebase. It never squashes, never creates a second
 pull request for a branch, and never touches `main` or a release branch.
 """
+import json
 import subprocess
 
 from . import commits, hooks
 
 PROTECTED = ('main', 'master')
+CHECK_SUITE_EVENT = 'com.github.pull_request.check_suite.status.changed.v1'
+CHECK_WAIT_TIMEOUT = '60m'
 
 
 def _git(root, *arguments, check=True):
@@ -23,9 +26,13 @@ def _git(root, *arguments, check=True):
 def _gh(root):
     def call(*arguments):
         result = subprocess.run(['gh', *arguments], cwd=root, capture_output=True, text=True)
-        if result.returncode:
-            raise ValueError(f'gh {arguments[0]} failed: {(result.stderr or result.stdout).strip()}')
-        return result.stdout.strip()
+        stdout = result.stdout.strip()
+        # `gh pr checks --json` exits 8 while checks are pending and 1 when one fails.
+        if result.returncode and not (
+            arguments[:2] == ('pr', 'checks') and '--json' in arguments and stdout.startswith('[')
+        ):
+            raise ValueError(f'gh {arguments[0]} failed: {(result.stderr or stdout).strip()}')
+        return stdout
     return call
 
 
@@ -62,6 +69,34 @@ def _pull_request(github, branch):
     return github('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number', '--jq', '.[0].number')
 
 
+def _checks_state(github, number):
+    raw = github('pr', 'checks', number, '--json', 'name,bucket')
+    if not raw:
+        return 'pending', []
+    checks = json.loads(raw)
+    if not checks:
+        return 'pending', []
+    failed = [entry.get('name', '?') for entry in checks if entry.get('bucket') in {'fail', 'cancel'}]
+    if failed:
+        return 'failed', failed
+    if any(entry.get('bucket') == 'pending' for entry in checks):
+        return 'pending', []
+    return 'passed', []
+
+
+def _wait_for_checks(github, number):
+    url = github('pr', 'view', number, '--json', 'url', '--jq', '.url')
+    while True:
+        state, failed = _checks_state(github, number)
+        if state == 'passed':
+            return
+        if state == 'failed':
+            names = ', '.join(failed)
+            raise ValueError(f'Checks failed on pull request {number}: {names}')
+        # Wait for the next check-suite completion instead of polling with --watch.
+        github('event', 'listen', '--resource', url, '--event', CHECK_SUITE_EVENT, '--timeout', CHECK_WAIT_TIMEOUT)
+
+
 def land(root, github=None, check_commits=None, remote='origin', base='main'):
     """Land the current branch; returns the pull request number."""
     github = github or _gh(root)
@@ -77,7 +112,7 @@ def land(root, github=None, check_commits=None, remote='origin', base='main'):
     if _requires_checks(github, base):
         github('pr', 'merge', number, '--rebase', '--auto')
     else:
-        github('pr', 'checks', number, '--watch', '--fail-fast')
+        _wait_for_checks(github, number)
         github('pr', 'merge', number, '--rebase')
     return number
 

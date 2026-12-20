@@ -1,4 +1,5 @@
 """./run land puts a branch on main through its one pull request, by rebase."""
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,10 +18,14 @@ def git(root, *args):
 class FakeGitHub:
     """Stands in for gh; records every call and answers from `state`."""
 
-    def __init__(self, open_pull=None, required_checks=False):
+    def __init__(self, open_pull=None, required_checks=False, check_sequences=None):
         self.calls = []
         self.open_pull = open_pull
         self.required_checks = required_checks
+        self.check_sequences = list(check_sequences) if check_sequences is not None else [
+            [{'name': 'ci', 'bucket': 'pass'}]
+        ]
+        self.check_index = 0
 
     def __call__(self, *arguments):
         self.calls.append(arguments)
@@ -29,6 +34,13 @@ class FakeGitHub:
         if arguments[:2] == ('pr', 'create'):
             self.open_pull = 9
             return 'https://github.com/owner/product/pull/9'
+        if arguments[:2] == ('pr', 'view'):
+            number = arguments[2]
+            return f'https://github.com/owner/product/pull/{number}'
+        if arguments[:2] == ('pr', 'checks'):
+            payload = self.check_sequences[min(self.check_index, len(self.check_sequences) - 1)]
+            self.check_index += 1
+            return json.dumps(payload)
         if arguments[0] == 'api':
             return 'true' if self.required_checks else 'false'
         return ''
@@ -100,11 +112,31 @@ class LandTests(Checkout):
 
     def test_waits_for_checks_before_merging_where_main_requires_none(self):
         self.commit('b.txt', 'feat(ui): Add b')
-        open_ruleset = FakeGitHub(open_pull=7)
+        open_ruleset = FakeGitHub(
+            open_pull=7,
+            check_sequences=[
+                [{'name': 'ci', 'bucket': 'pending'}],
+                [{'name': 'ci', 'bucket': 'pass'}],
+            ],
+        )
         self.land(open_ruleset)
         verbs = open_ruleset.verbs()
+        self.assertLess(verbs.index('event listen'), verbs.index('pr merge'))
         self.assertLess(verbs.index('pr checks'), verbs.index('pr merge'))
         self.assertNotIn('--auto', open_ruleset.calls[-1])
+        for call in open_ruleset.calls:
+            self.assertNotIn('--watch', call)
+
+    def test_stops_without_merging_when_checks_fail(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        failing = FakeGitHub(
+            open_pull=7,
+            check_sequences=[[{'name': 'ci', 'bucket': 'fail'}]],
+        )
+        with self.assertRaisesRegex(ValueError, 'failed'):
+            self.land(failing)
+        self.assertNotIn('pr merge', failing.verbs())
+        self.assertNotIn('event listen', failing.verbs())
 
     def test_refuses_to_land_main(self):
         git(self.root, 'checkout', '--quiet', 'main')
