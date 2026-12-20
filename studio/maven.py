@@ -11,7 +11,8 @@ def stage_command(repository, wrapper='./gradlew'):
 
 
 def _put(url, data):
-    request = Request(url, data=data, method='PUT', headers={'Authorization': f'Bearer {os.environ["GITHUB_TOKEN"]}'})
+    token = os.environ.get('GITHUB_TOKEN') or os.environ['GH_TOKEN']
+    request = Request(url, data=data, method='PUT', headers={'Authorization': f'Bearer {token}'})
     with urlopen(request, timeout=300) as response:
         if response.status not in {200, 201, 204}:
             raise ValueError(f'Maven upload failed with HTTP {response.status}: {url}')

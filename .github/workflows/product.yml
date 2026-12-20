@@ -574,6 +574,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
+      # Maven publishing reads GITHUB_TOKEN, matching lane and emulator jobs.
+      GITHUB_TOKEN: ${{ github.token }}
       STUDIO_ENGINE_ROOT: ${{ github.workspace }}/engine
       STUDIO_CANDIDATE_ID: ${{ github.event.inputs.promote }}
       STUDIO_RELEASE_ACTION: ${{ github.event.inputs.action }}
