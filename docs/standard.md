@@ -226,7 +226,7 @@ Each candidate carries one numeric build number, which Apple builds use as `CFBu
 
 | Kind | `distribution` | Beta | Production |
 | --- | --- | --- | --- |
-| `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host, Homebrew cask |
+| `macos` | `direct` | Sparkle beta feed | Notarized Developer ID DMG and Sparkle ZIP on the GitHub Release `v<version>`, Sparkle feed on the update host (pulled into the Homebrew tap automatically) |
 | `macos` | `app-store` | TestFlight | App Store |
 | `ios` | `app-store` | TestFlight | App Store |
 | `gradle` application | `play` | Play internal track | Play alpha, beta, and production tracks |
@@ -254,11 +254,12 @@ A Mac app that cannot live in the App Sandbox, such as Curfew with its privilege
 
 ### Direct Mac releases
 
-Promotion of a `direct` app runs three steps in order, and the journal records each one so a retry resumes where the last run stopped.
+Promotion of a `direct` app runs two steps in order, and the journal records each one so a retry resumes where the last run stopped.
 
 1. It creates the GitHub Release `v<version>` at the candidate's commit. The notes are `release-notes/<version>.md` at the product root, the one release notes convention for every product. The candidate copies that file when it exists, and promotion fails before any production step when it does not. The release carries the DMG as `<App>-v<version>.dmg` and the Sparkle ZIP, and promotion downloads both over HTTPS and compares their SHA-256 to the reviewed bytes. A retry that finds the release must find the same bytes.
-2. It updates `Casks/<product>.rb` in `TheHypertextStudio/homebrew-tap`. It changes only the `version` and `sha256` lines, and it fails unless the cask's `url` resolves to the released DMG. It authenticates using the shared `hypertext-homebrew-tap` GitHub App (`HOMEBREW_TAP_APP_ID` and `HOMEBREW_TAP_APP_PRIVATE_KEY`), minting a 1-hour installation token scoped only to the tap repository. Run `python3 -m studio homebrew-auth-setup` once per organization to create, install, store, and verify that App with zero per-repository tokens.
-3. It deploys the update host. `release.macos.sparkle.host` names the `distribution: workers` component that serves the feed, and the engine adds the candidate's `appcast.xml` to that Worker's production assets at the path of `feed_url`. The host deploys after the release exists, so the feed never names a missing download.
+2. It deploys the update host. `release.macos.sparkle.host` names the `distribution: workers` component that serves the feed, and the engine adds the candidate's `appcast.xml` to that Worker's production assets at the path of `feed_url`. The host deploys after the release exists, so the feed never names a missing download.
+
+`TheHypertextStudio/homebrew-tap` pulls published GitHub Releases automatically on a schedule using its own built-in `GITHUB_TOKEN`, so no product repository holds cross-repository write credentials to the tap.
 
 `release.macos.sparkle.download_url` defaults to the GitHub Release, so the feed's enclosures point at `https://github.com/<repository>/releases/download/v<version>/`. A product that declares `release.hosting.bucket` keeps the older Cloud Storage feed instead.
 
@@ -333,8 +334,6 @@ The pipeline reads only these secret names, listed once in `STANDARD_SECRETS` in
 | `GOOGLE_SERVICES_JSON_BASE64` | Base64 `google-services.json` for the environment's Firebase project |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Workers deployment |
 | `STUDIO_DISPATCH_TOKEN` | Cross-repository readiness notification |
-| `HOMEBREW_TAP_APP_ID`, `HOMEBREW_TAP_APP_PRIVATE_KEY` | Organization GitHub App installed only on `TheHypertextStudio/homebrew-tap` with `contents: write`; mints ephemeral promotion tokens automatically |
-| `HOMEBREW_TAP_TOKEN` | Legacy fallback personal token for contents write on `TheHypertextStudio/homebrew-tap`, read only when the GitHub App credentials are unset |
 | `CLOUDFLARE_ACCESS_CLIENT_ID`, `CLOUDFLARE_ACCESS_CLIENT_SECRET` | A Cloudflare Access service token in the `production` environment, read only by the health probe of a component that declares `health_access` |
 | `TURBO_REMOTE_CACHE_SIGNATURE_KEY` | The product's Turbo cache HMAC key, read only by web lanes and the candidate on a push to `main` |
 

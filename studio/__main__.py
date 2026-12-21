@@ -31,10 +31,6 @@ def parser():
     install = commands.add_parser('installer', help='Install the candidate DMG on this Mac and verify it')
     install.add_argument('--candidate', type=Path, required=True)
     commands.add_parser('health', help='Probe production and keep one issue per failing component')
-    tap_setup = commands.add_parser('homebrew-auth-setup', help='Create and install the org Homebrew tap GitHub App')
-    tap_setup.add_argument('--org', default='TheHypertextStudio')
-    tap_setup.add_argument('--tap-repository', default='TheHypertextStudio/homebrew-tap')
-    tap_setup.add_argument('--visibility', choices=('all', 'private', 'selected'), default='all')
     provision = commands.add_parser('provision')
     provision.add_argument('mode', choices=('plan', 'apply'))
     provision.add_argument('--env', required=True)
@@ -71,10 +67,6 @@ def main(argv=None):
             if not extra:
                 raise ValueError('Name the hook to run')
             return hook(root, extra[0], extra[1:], lambda: load_config(path))
-        if arguments.command == 'homebrew-auth-setup':
-            from .homebrew_auth import bootstrap_tap_app
-            bootstrap_tap_app(org=arguments.org, tap_repository=arguments.tap_repository, visibility=arguments.visibility)
-            return 0
         config = load_config(path)
         if arguments.command == 'land':
             from .land import main as land_main
