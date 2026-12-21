@@ -331,7 +331,7 @@ def create(config, output, tooling_revision):
         elif component.get('distribution') == 'play':
             _play_beta(candidate, component)
     testflight(config, candidate)
-    write_review(candidate, output)
+    write_review(candidate, output, config=config)
     return candidate
 
 
@@ -495,7 +495,7 @@ def ready_dependency(dependency, output):
     return {'manifest_sha256':candidate.digest, 'artifacts':[artifact(path,output,dependency['id'],'dependency') for path in paths]}
 
 
-def write_review(candidate, output):
+def write_review(candidate, output, config=None):
     data = candidate.data
     previous = api(f'repos/{data["repository"]}/releases?per_page=100')
     completed=[]
@@ -507,7 +507,13 @@ def write_review(candidate, output):
                 completed.append(item)
     prior = max(completed, key=lambda item:item['published_at'])['target_commitish'] if completed else None
     comparison = f'https://github.com/{data["repository"]}/compare/{prior}...{data["source_sha"]}' if prior else f'https://github.com/{data["repository"]}/commit/{data["source_sha"]}'
-    (Path(output) / 'review.md').write_text(f'# Review candidate {data["id"]}\n\nThe reviewer must install the shipping artifact and attach the declared acceptance evidence before invoking Promote.\n\nManifest SHA-256: `{candidate.digest}`.\n\n[Changes since production]({comparison}).\n\nThe candidate contains version {data["version"]} and numeric build {data["build_number"]}. Each artifact digest appears in candidate.json. Staging does not replace installation and upgrade evidence for these bytes.\n')
+    body = f'# Review candidate {data["id"]}\n\nThe reviewer must install the shipping artifact and attach the declared acceptance evidence before invoking Promote.\n\nManifest SHA-256: `{candidate.digest}`.\n\n[Changes since production]({comparison}).\n\nThe candidate contains version {data["version"]} and numeric build {data["build_number"]}. Each artifact digest appears in candidate.json. Staging does not replace installation and upgrade evidence for these bytes.\n'
+    if config is not None:
+        from . import summary
+        links = summary.render_links_section(config, stage='candidate', candidate=candidate)
+        if links:
+            body += '\n' + links
+    (Path(output) / 'review.md').write_text(body)
 
 
 def record_ready(config, candidate):
@@ -875,6 +881,8 @@ def main():
         candidate = load_candidate(args.output / 'candidate.json',expected_repository=config['repository'],expected_digest=args.manifest_sha256)
         if args.mode == 'ready':
             record_ready(config,candidate)
+            from . import summary
+            summary.append_step_summary(summary.render_summary(config, stage='candidate', candidate=candidate))
         else:
             review = json.loads(os.environ['STUDIO_REVIEW_EVIDENCE'])
             if args.mode=='withdraw':
@@ -885,6 +893,16 @@ def main():
                 rollout_raw = (os.environ.get('STUDIO_PLAY_ROLLOUT') or '').strip()
                 rollout = float(rollout_raw) if rollout_raw else None
                 result = reconcile_one(config,candidate,args.output.parent/'journal.json') if args.mode=='reconcile-one' else promote(config,candidate,review,args.output.parent / 'journal.json', play_track=play_track, rollout=rollout)
+                from . import summary
+                summary.append_step_summary(
+                    summary.render_summary(
+                        config,
+                        stage='promote',
+                        candidate=candidate,
+                        play_track=play_track,
+                        result=result,
+                    )
+                )
             print(json.dumps(result))
             if result['state'] in {'failed','partial'}: raise SystemExit(1)
 

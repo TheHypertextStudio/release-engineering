@@ -57,9 +57,10 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'privileged', 'distribution', 'bu
              'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_name', 'app_store_id',
              'min_system_version', 'store_configuration', 'build_settings', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
-             'store_provisioning_profiles', 'macos',
+             'store_provisioning_profiles', 'macos', 'testflight_url',
              # Android facts
              'application_id', 'emulator', 'form_factor', 'google_services', 'release_variant', 'sideload_variant',
+             'internal_testing_url',
              # Builds and records the candidate artifact without delivering it
              'hold',
              # Non-secret values the build reads from its environment
@@ -258,6 +259,20 @@ def _component(root, component):
                               'the engine passes direct profiles as STUDIO_PROFILE_<BUNDLE>')
     if 'app_store_id' in component and not re.fullmatch(r'\d+', str(component['app_store_id'])):
         raise ConfigError(f'{identifier}.app_store_id must be the numeric App Store Connect app identifier')
+    if 'testflight_url' in component:
+        value = component['testflight_url']
+        if distribution != 'app-store' or not isinstance(value, str) or any(ch.isspace() for ch in value) \
+                or not value.startswith('https://testflight.apple.com/join/'):
+            raise ConfigError(
+                f'{identifier}.testflight_url requires distribution: app-store and an https://testflight.apple.com/join/... URL'
+            )
+    if 'internal_testing_url' in component:
+        value = component['internal_testing_url']
+        if distribution != 'play' or not isinstance(value, str) or any(ch.isspace() for ch in value) \
+                or not value.startswith(('https://play.google.com/apps/internaltest/', 'https://play.google.com/apps/testing/')):
+            raise ConfigError(
+                f'{identifier}.internal_testing_url requires distribution: play and an https://play.google.com/apps/internaltest/... or /testing/... URL'
+            )
     if kind == 'gradle' and distribution == 'play':
         if not isinstance(component.get('application_id'), str) or not re.fullmatch(r'[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+', component['application_id']):
             raise ConfigError(f'{identifier} requires the Android application_id it publishes')
