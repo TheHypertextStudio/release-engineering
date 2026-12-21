@@ -337,6 +337,9 @@ cat <<EOF
     2) On $PACKAGE_ID -> Testing -> Open testing (beta):
        - Ensure Open testing is enabled and Data Safety / Content Rating / Privacy Policy
          forms are submitted so https://play.google.com/apps/testing/$PACKAGE_ID activates.
+    3) Optional: Play Console -> Testing -> Internal testing -> Testers:
+       - Copy the internal testing opt-in URL and set internal_testing_url in studio.yaml
+         if you want track opt-in alongside the autopopulated Internal App Sharing link.
 
 EOF
 if [[ -t 0 ]]; then

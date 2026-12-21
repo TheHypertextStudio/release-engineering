@@ -325,13 +325,24 @@ def create(config, output, tooling_revision):
     execute(['git','diff','--exit-code','HEAD','--'],cwd=config.root,capture=True)
     candidate = write_candidate(output / 'candidate.json', data)
     # Staging consumes the candidate's immutable files. It never receives production identities.
+    discovered_links = {}
     for component in delivered(config.components):
         if component.get('distribution') in {'cloud-run','workers'}:
             promote_component(config, candidate, component, 'staging')
         elif component.get('distribution') == 'play':
-            _play_beta(candidate, component)
-    testflight(config, candidate)
-    write_review(candidate, output, config=config)
+            play_result = _play_beta(candidate, component)
+            if isinstance(play_result, dict) and play_result.get('internal_app_sharing_url'):
+                discovered_links[component['id']] = {
+                    'internal_app_sharing_url': play_result['internal_app_sharing_url'],
+                }
+    tf_results = testflight(config, candidate)
+    for comp_id, tf_result in tf_results.items():
+        if isinstance(tf_result, dict) and tf_result.get('testflight_url'):
+            discovered_links.setdefault(comp_id, {})['testflight_url'] = tf_result['testflight_url']
+    if discovered_links:
+        from . import summary
+        summary.save_discovered_links(output, discovered_links)
+    write_review(candidate, output, config=config, discovered_links=discovered_links)
     return candidate
 
 
@@ -447,7 +458,16 @@ def _gradle_candidate(config, component, directory, output, version, code):
 def _play_beta(candidate, component):
     from . import play
     entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'] and item['channel'] == 'play')
-    return play.upload(component, candidate.path.parent / entry['path'], entry['version_code'])
+    bundle_path = candidate.path.parent / entry['path']
+    result = play.upload(component, bundle_path, entry['version_code'])
+    try:
+        sharing_url = play.upload_internal_app_sharing(component, bundle_path)
+    except Exception as error:
+        print(f'Internal App Sharing upload skipped for {component["id"]}: {error}', file=sys.stderr)
+        sharing_url = None
+    if sharing_url and isinstance(result, dict):
+        result = {**result, 'internal_app_sharing_url': sharing_url}
+    return result
 
 
 def download(repository, identifier, destination, *, expected_product_root=None):
@@ -495,7 +515,7 @@ def ready_dependency(dependency, output):
     return {'manifest_sha256':candidate.digest, 'artifacts':[artifact(path,output,dependency['id'],'dependency') for path in paths]}
 
 
-def write_review(candidate, output, config=None):
+def write_review(candidate, output, config=None, discovered_links=None):
     data = candidate.data
     previous = api(f'repos/{data["repository"]}/releases?per_page=100')
     completed=[]
@@ -510,27 +530,44 @@ def write_review(candidate, output, config=None):
     body = f'# Review candidate {data["id"]}\n\nThe reviewer must install the shipping artifact and attach the declared acceptance evidence before invoking Promote.\n\nManifest SHA-256: `{candidate.digest}`.\n\n[Changes since production]({comparison}).\n\nThe candidate contains version {data["version"]} and numeric build {data["build_number"]}. Each artifact digest appears in candidate.json. Staging does not replace installation and upgrade evidence for these bytes.\n'
     if config is not None:
         from . import summary
-        links = summary.render_links_section(config, stage='candidate', candidate=candidate)
+        links = summary.render_links_section(
+            config,
+            stage='candidate',
+            candidate=candidate,
+            discovered_links=discovered_links,
+        )
         if links:
             body += '\n' + links
     (Path(output) / 'review.md').write_text(body)
 
 
 def record_ready(config, candidate):
+    from . import summary
     tag = f'component-ready-{candidate.data["id"]}'
+    digest_line = f'Manifest SHA-256: {candidate.digest}'
+    links_section = summary.render_links_section(config, stage='candidate', candidate=candidate)
+    notes = f'{digest_line}\n\n{links_section}'.rstrip() if links_section else digest_line
     existing=next((entry for entry in api(f'repos/{config["repository"]}/releases?per_page=100') if entry['tag_name']==tag),None)
     if existing:
-        if existing['body']!=f'Manifest SHA-256: {candidate.digest}':
+        first_line = (existing.get('body') or '').splitlines()[0] if existing.get('body') else ''
+        if first_line != digest_line:
             raise CandidateError('A duplicate readiness notification names different bytes')
     else:
         execute(['gh','release','create',tag,'--repo',config['repository'],'--target',candidate.data['source_sha'],
-                 '--draft','--title',f'Component candidate {candidate.data["id"]}','--notes',f'Manifest SHA-256: {candidate.digest}'])
+                 '--draft','--title',f'Component candidate {candidate.data["id"]}','--notes',notes])
     bundle_name=f'candidate-{candidate.data["id"]}.zip'
-    if not existing or not any(asset['name']==bundle_name for asset in existing.get('assets',[])):
+    existing_assets = {asset['name'] for asset in existing.get('assets', [])} if existing else set()
+    if bundle_name not in existing_assets:
         with tempfile.TemporaryDirectory() as temporary:
             bundle=Path(temporary)/bundle_name
             pack_tree(candidate.path.parent,bundle)
             execute(['gh','release','upload',tag,str(bundle),'--repo',config['repository']])
+    # Upload standalone sideload APKs so testers download the installer directly without unzipping the candidate.
+    for entry in candidate.data.get('artifacts', []):
+        if entry.get('channel') == 'sideload':
+            apk_path = candidate.path.parent / entry['path']
+            if apk_path.is_file() and apk_path.name not in existing_assets:
+                execute(['gh','release','upload',tag,str(apk_path),'--repo',config['repository']])
     if config['repository'] != config['owner_repository']:
         if not os.environ.get('STUDIO_DISPATCH_TOKEN'):
             raise CandidateError('Cross-repository notification requires the product-scoped dispatch credential')

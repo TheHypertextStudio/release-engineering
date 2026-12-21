@@ -536,6 +536,15 @@ def _release(edit, client, name, code, *, status='completed', user_fraction=None
     return result
 
 
+def upload_internal_app_sharing(component, bundle, *, client=None):
+    """Upload a bundle to Google Play Internal App Sharing and return its direct downloadUrl."""
+    client = client or Client()
+    path = f'/androidpublisher/v3/applications/internalappsharing/{component["application_id"]}/artifacts/bundle'
+    response = client.request('POST', path, upload=Path(bundle).read_bytes())
+    url = response.get('downloadUrl') if isinstance(response, dict) else None
+    return url if isinstance(url, str) and url.startswith('https://') else None
+
+
 def upload(component, bundle, code, *, client=None):
     client = client or Client()
 

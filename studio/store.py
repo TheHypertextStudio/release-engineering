@@ -128,12 +128,41 @@ def prepare(config, component, output, version, build_number, channel='app-store
     return [package]
 
 
+def testflight_public_link(component, *, client=None):
+    """Return the App Store Connect TestFlight public invite URL when an enabled link exists."""
+    app = component.get('app_store_id')
+    if not app or not re.fullmatch(r'\d+', str(app)):
+        return None
+    try:
+        asc = client or AppStoreClient()
+        response = asc.request('GET', f'/v1/apps/{app}/betaGroups?limit=200')
+    except Exception:
+        return None
+    groups = response.get('data', []) if isinstance(response, dict) else []
+    fallback = None
+    for group in groups:
+        attrs = group.get('attributes', {}) if isinstance(group, dict) else {}
+        link = attrs.get('publicLink')
+        if not isinstance(link, str) or not link.startswith('https://testflight.apple.com/join/'):
+            continue
+        if not attrs.get('isInternalGroup') and attrs.get('publicLinkEnabled'):
+            return link
+        if fallback is None and attrs.get('publicLinkEnabled', True):
+            fallback = link
+    return fallback
+
+
 def upload(config, candidate, component, *, authorized_digest, runner=None, client=None):
     package = _authorized(config,candidate,component,authorized_digest)
-    _, existing, _ = _lookup(config, candidate, component, client or AppStoreClient())
+    asc = client or AppStoreClient()
+    _, existing, _ = _lookup(config, candidate, component, asc)
     if existing is not None:
         if existing['attributes'].get('processingState') in {'VALID', 'PROCESSING'}:
-            return {'state': 'completed', 'uploaded': True, 'already_present': True, 'manifest_sha256': candidate.digest}
+            result = {'state': 'completed', 'uploaded': True, 'already_present': True, 'manifest_sha256': candidate.digest}
+            link = testflight_public_link(component, client=asc)
+            if link:
+                result['testflight_url'] = link
+            return result
         raise StoreError('Existing Apple build is invalid and cannot be replaced')
     _credentials()
     runner = runner or macos.execute
@@ -145,7 +174,11 @@ def upload(config, candidate, component, *, authorized_digest, runner=None, clie
         args = ['--file',str(package),'--type',platform(component)[1],'--apiKey',os.environ['APPLE_API_KEY_ID'],'--apiIssuer',os.environ['APPLE_API_ISSUER'],'--output-format','json']
         runner(['xcrun','altool','--validate-app',*args],config.root,env=environment)
         runner(['xcrun','altool','--upload-app',*args],config.root,env=environment)
-    return {'state':'completed','uploaded':True,'manifest_sha256':candidate.digest}
+    result = {'state':'completed','uploaded':True,'manifest_sha256':candidate.digest}
+    link = testflight_public_link(component, client=asc)
+    if link:
+        result['testflight_url'] = link
+    return result
 
 
 def _b64(data):
