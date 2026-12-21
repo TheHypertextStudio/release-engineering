@@ -78,6 +78,13 @@ jobs:
       - name: Conformance gate
         working-directory: product
         run: python -I -m studio --root . conform
+      - name: Read the toolchain pin
+        id: toolchain
+        run: python -I -m studio.toolchains --github-output
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          node-version: ${{ steps.toolchain.outputs.node }}
       - name: Formatting of the changed files
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         working-directory: product
@@ -86,9 +93,6 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         working-directory: product
         run: python -I -m studio --root . commits
-      - name: Read the toolchain pin
-        id: toolchain
-        run: python -I -m studio.toolchains --github-output
       - name: Plan lanes from studio.yaml
         id: plan
         working-directory: product

@@ -71,12 +71,22 @@ class ProductPipelineTests(unittest.TestCase):
         # The commit range needs the base commit, which a shallow checkout lacks.
         self.assertEqual(product['with']['fetch-depth'], '0')
         changed = "github.event_name == 'pull_request' || github.event_name == 'push'"
-        formatting = next(step for step in plan['steps'] if 'format --check' in step.get('run', ''))
-        policy = next(step for step in plan['steps'] if ' commits' in step.get('run', ''))
+        steps = plan['steps']
+        toolchain = next(i for i, step in enumerate(steps) if step.get('id') == 'toolchain')
+        setup_node = next(
+            i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/setup-node@')
+        )
+        formatting = next(step for step in steps if 'format --check' in step.get('run', ''))
+        formatting_index = steps.index(formatting)
+        self.assertLess(toolchain, setup_node)
+        self.assertLess(setup_node, formatting_index)
+        self.assertEqual(steps[setup_node]['if'], changed)
+        self.assertEqual(steps[setup_node]['with']['node-version'], '${{ steps.toolchain.outputs.node }}')
+        policy = next(step for step in steps if ' commits' in step.get('run', ''))
         for step in (formatting, policy):
             self.assertEqual(step['if'], changed)
             self.assertEqual(step['working-directory'], 'product')
-        runs = [step.get('run', '') for step in plan['steps']]
+        runs = [step.get('run', '') for step in steps]
         self.assertLess(runs.index(formatting['run']), next(i for i, run in enumerate(runs) if 'studio.plan' in run))
 
     def test_every_job_has_a_timeout_and_a_planned_runner(self):
