@@ -113,7 +113,7 @@ class DirectPublicationTests(unittest.TestCase):
         self.assertEqual(calls[1][1]['sha'], 'blob')
         self.assertTrue(all(token == 'tap-token' for _, _, token in calls))
         self.assertEqual(result['state'], 'completed')
-        with patch.dict('os.environ', {}, clear=True), self.assertRaisesRegex(ValueError, 'HOMEBREW_TAP_TOKEN'):
+        with patch.dict('os.environ', {}, clear=True), self.assertRaisesRegex(ValueError, 'HOMEBREW_TAP_APP_ID'):
             direct.update_tap(self.config, '0.0.27', 'c' * 64, 'url', gh=gh)
 
     def test_the_update_host_receives_the_feed_at_its_url_path(self):

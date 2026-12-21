@@ -50,7 +50,13 @@ These parts are implemented and covered by this repository's tests:
   moves that version code to production without a rebuild. The version code
   is one above the highest code Play already holds for the application, read
   from Play before the build. Each candidate's build number is one above every
-  build number the product already used, claimed with a `build/<number>` tag. Maven candidates
+  build number the product already used, claimed with an annotated
+  `build/<number>` tag carrying `studio-version: <semver>`. SemVer starts at
+  `0.1.0` and autoincrements from Conventional Commits against the latest
+  production or candidate baseline. Homebrew tap updates authenticate via the
+  shared org GitHub App (`HOMEBREW_TAP_APP_ID` and
+  `HOMEBREW_TAP_APP_PRIVATE_KEY`), bootstrapped once with
+  `python3 -m studio homebrew-auth-setup`. Maven candidates
   stage once and promotion publishes the staged files to GitHub Packages.
 - Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
   environment instead of per-product workflow revisions.

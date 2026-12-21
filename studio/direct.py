@@ -18,6 +18,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 
+from . import homebrew_auth
 from .providers import execute
 
 TAP = 'TheHypertextStudio/homebrew-tap'
@@ -128,9 +129,7 @@ def _gh(route, *, payload=None, token=None):
 
 
 def update_tap(config, version, digest, url, *, gh=_gh):
-    token = os.environ.get('HOMEBREW_TAP_TOKEN')
-    if not token:
-        raise ValueError('Direct distribution requires HOMEBREW_TAP_TOKEN to update the Homebrew tap')
+    token = homebrew_auth.resolve_tap_token(repository=TAP)
     route = f'repos/{TAP}/contents/Casks/{config.product}.rb'
     current = gh(route, token=token)
     source = base64.b64decode(current['content']).decode()

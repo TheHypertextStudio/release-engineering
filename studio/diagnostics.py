@@ -21,7 +21,8 @@ def _read_binding(resource):
 def report(path,config=None,*,migration_public_key=None,migration_output=None):
     variables=('APPLE_CERTIFICATE','APPLE_CERTIFICATE_PASSWORD',
                'APPLE_API_PRIVATE_KEY','APPLE_API_KEY_ID','APPLE_API_ISSUER',
-               'APPLE_PROVISIONING_PROFILES','SPARKLE_PRIVATE_KEY')
+               'APPLE_PROVISIONING_PROFILES','SPARKLE_PRIVATE_KEY',
+               'HOMEBREW_TAP_APP_ID','HOMEBREW_TAP_APP_PRIVATE_KEY','HOMEBREW_TAP_TOKEN')
     bindings=config['release'].get('credential_bindings',{}) if config is not None else {}
     data={'schema':1,'credentials':{},'sources':{}}
     sparkle_key=None
