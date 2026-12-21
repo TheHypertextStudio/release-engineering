@@ -88,13 +88,14 @@ def used_build_numbers(repository):
     return numbers
 
 
-def claim_build_number(config, source_sha, *, store_client=None):
+def claim_build_number(config, source_sha, *, version=None, store_client=None):
     """Claim the candidate's build number: one above every build number the product already used.
 
     Apple build numbers (CFBundleVersion, the Sparkle feed and App Store Connect) and candidate ordering read
     this number. App Store Connect's own builds count too, since TestFlight refuses a build number it holds.
     Candidate runs of one repository queue one at a time, so the build/<number> tag records the claim rather
-    than racing for it. A rerun claims the next number."""
+    than racing for it. When version is provided, an annotated tag records studio-version so later candidates
+    advance SemVer monotonically before first production promotion. A rerun claims the next number."""
     numbers = used_build_numbers(config['repository'])
     stores = [item for item in delivered(config.components) if item.get('distribution') == 'app-store']
     if stores:
@@ -103,8 +104,23 @@ def claim_build_number(config, source_sha, *, store_client=None):
         for component in stores:
             numbers |= store.build_numbers(component, client=client)
     number = max(numbers, default=0) + 1
+    target_sha = source_sha
+    if version is not None:
+        tag_object = api(
+            f'repos/{config["repository"]}/git/tags',
+            method='POST',
+            payload={
+                'tag': f'build/{number}',
+                'message': f'studio-version: {version}\n',
+                'object': source_sha,
+                'type': 'commit',
+            },
+        )
+        if not isinstance(tag_object, dict) or not tag_object.get('sha'):
+            raise CandidateError(f'Failed to create annotated candidate tag build/{number}')
+        target_sha = tag_object['sha']
     api(f'repos/{config["repository"]}/git/refs', method='POST',
-        payload={'ref': f'{BUILD_TAG}{number}', 'sha': source_sha})
+        payload={'ref': f'{BUILD_TAG}{number}', 'sha': target_sha})
     return number
 
 
@@ -208,7 +224,7 @@ def create(config, output, tooling_revision):
     output.mkdir(parents=True, exist_ok=False)
     run(config, 'check')
     version = version_from_git(config.root, config['release'].get('next_version'),previous=production_baseline(config['repository']))
-    number = claim_build_number(config, source_sha)
+    number = claim_build_number(config, source_sha, version=version)
     identifier = f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'
     from . import bindings
     resolved,files=bindings.snapshot(config,output,source_sha,api)

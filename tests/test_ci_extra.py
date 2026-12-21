@@ -62,6 +62,28 @@ class BuildNumberTests(unittest.TestCase):
         self.assertEqual(self.claim(github, MAC), 1)
         self.assertEqual(github.created, [('repos/Studio/app/git/refs', {'ref': 'refs/tags/build/1', 'sha': 'a' * 40})])
 
+    def test_claim_with_version_creates_annotated_tag(self):
+        created = []
+
+        def api(route, method=None, payload=None):
+            if method == 'POST':
+                created.append((route, payload))
+                if route.endswith('/git/tags'):
+                    return {'sha': 'b' * 40}
+                return {}
+            return []
+
+        with mock.patch.object(ci, 'api', api):
+            number = ci.claim_build_number(Config((MAC,)), 'a' * 40, version='0.1.0')
+        self.assertEqual(number, 1)
+        self.assertEqual(
+            created,
+            [
+                ('repos/Studio/app/git/tags', {'tag': 'build/1', 'message': 'studio-version: 0.1.0\n', 'object': 'a' * 40, 'type': 'commit'}),
+                ('repos/Studio/app/git/refs', {'ref': 'refs/tags/build/1', 'sha': 'b' * 40}),
+            ],
+        )
+
     def test_the_next_candidate_takes_one_above_every_claimed_build(self):
         self.assertEqual(self.claim(GitHub(tags=['3', '12', '7']), MAC), 13)
 
