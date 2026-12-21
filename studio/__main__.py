@@ -77,7 +77,10 @@ def main(argv=None):
         if arguments.command == 'release':
             if arguments.mode == 'tracks':
                 from .ci import play_tracks
-                print(json.dumps(play_tracks(config), indent=2))
+                tracks_output = play_tracks(config)
+                from . import summary
+                summary.append_step_summary(summary.render_summary(config, stage='tracks', tracks=tracks_output))
+                print(json.dumps(tracks_output, indent=2))
                 return 0
             if arguments.mode == 'bundle':
                 from .play import build_local_bundle
