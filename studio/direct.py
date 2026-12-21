@@ -1,27 +1,23 @@
-"""Publish a promoted direct-distribution Mac app: GitHub Release, update feed and Homebrew cask.
+"""Publish a promoted direct-distribution Mac app: GitHub Release and update feed.
 
-Every product with a `distribution: direct` component gets the same three steps.
+Every product with a `distribution: direct` component gets the same two steps.
 The GitHub Release `v<version>` carries the notes from `release-notes/<version>.md`,
 the notarized DMG as `<App>-v<version>.dmg` and the Sparkle ZIP. The Sparkle feed is
-served by the Workers component named in `release.macos.sparkle.host`, and the cask
-`Casks/<product>.rb` in the shared tap moves to the released DMG.
+served by the Workers component named in `release.macos.sparkle.host`.
+`TheHypertextStudio/homebrew-tap` pulls published releases automatically using its
+own built-in `GITHUB_TOKEN`.
 """
-import base64
 import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
 import urllib.parse
 import urllib.request
 
-from . import homebrew_auth
 from .providers import execute
 
-TAP = 'TheHypertextStudio/homebrew-tap'
 NOTES = 'release-notes'
 
 
@@ -106,39 +102,6 @@ def github_release(config, candidate, *, runner=execute):
         verify_url(urls[name], entry['sha256'])
     dmg_name = f'{app}-v{version}.dmg'
     return {'state': 'completed', 'tag': tag, 'dmg': urls[dmg_name], 'dmg_sha256': dmg['sha256']}
-
-
-def cask_update(source, version, digest, url):
-    """Move a cask's version and checksum; its URL template must name the released DMG."""
-    template = re.search(r'^\s*url "([^"]+)"', source, re.M)
-    if not template or template.group(1).replace('#{version}', version) != url:
-        raise ValueError(f'The cask url must resolve to the released DMG: {url}')
-    if len(re.findall(r'^  version "[^"]+"$', source, re.M)) != 1 or len(re.findall(r'^  sha256 "[^"]+"$', source, re.M)) != 1:
-        raise ValueError('The cask needs exactly one version and one sha256 line')
-    source = re.sub(r'^  version "[^"]+"$', f'  version "{version}"', source, flags=re.M)
-    return re.sub(r'^  sha256 "[^"]+"$', f'  sha256 "{digest}"', source, flags=re.M)
-
-
-def _gh(route, *, payload=None, token=None):
-    command = ['gh', 'api', route] + (['--method', 'PUT', '--input', '-'] if payload is not None else [])
-    result = subprocess.run(command, input=json.dumps(payload) if payload is not None else None, capture_output=True,
-                            text=True, check=False, env={**os.environ, 'GH_TOKEN': token})
-    if result.returncode:
-        raise ValueError(f'The Homebrew tap rejected the cask {"update" if payload else "read"}')
-    return json.loads(result.stdout) if result.stdout.strip() else {}
-
-
-def update_tap(config, version, digest, url, *, gh=_gh):
-    token = homebrew_auth.resolve_tap_token(repository=TAP)
-    route = f'repos/{TAP}/contents/Casks/{config.product}.rb'
-    current = gh(route, token=token)
-    source = base64.b64decode(current['content']).decode()
-    updated = cask_update(source, version, digest, url)
-    if updated != source:
-        app = _app_name(config)
-        gh(route, token=token, payload={'message': f'chore(casks): Update {app} to {version}',
-                                        'content': base64.b64encode(updated.encode()).decode(), 'sha': current['sha']})
-    return {'state': 'completed', 'cask': f'{TAP}/Casks/{config.product}.rb', 'version': version}
 
 
 def host(config):

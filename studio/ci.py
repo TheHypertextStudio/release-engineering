@@ -771,8 +771,7 @@ def promote(config,candidate,review,journal_path,*,play_track='production',rollo
             if component['kind'] in XCODE:
                 if component['distribution']=='direct':
                     require_completed(journal.perform(component['id']+':direct',lambda c=component:promote_component(config,candidate,c,'production')))
-                    release=require_completed(journal.perform(component['id']+':release',lambda:direct.github_release(config,candidate)))
-                    require_completed(journal.perform(component['id']+':homebrew',lambda r=release:direct.update_tap(config,candidate.data['version'],r['dmg_sha256'],r['dmg'])))
+                    require_completed(journal.perform(component['id']+':release',lambda:direct.github_release(config,candidate)))
                 if component['distribution']=='app-store':
                     from . import store
                     journal.perform(component['id']+':store-upload',lambda c=component:store.upload(config,candidate,c,authorized_digest=candidate.digest))

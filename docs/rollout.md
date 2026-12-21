@@ -53,10 +53,7 @@ These parts are implemented and covered by this repository's tests:
   build number the product already used, claimed with an annotated
   `build/<number>` tag carrying `studio-version: <semver>`. SemVer starts at
   `0.1.0` and autoincrements from Conventional Commits against the latest
-  production or candidate baseline. Homebrew tap updates authenticate via the
-  shared org GitHub App (`HOMEBREW_TAP_APP_ID` and
-  `HOMEBREW_TAP_APP_PRIVATE_KEY`), bootstrapped once with
-  `python3 -m studio homebrew-auth-setup`. Maven candidates
+  production or candidate baseline. Maven candidates
   stage once and promotion publishes the staged files to GitHub Packages.
 - Product workload identities bind `product.yml@refs/tags/v1` and the GitHub
   environment instead of per-product workflow revisions.
@@ -74,8 +71,9 @@ These parts are implemented and covered by this repository's tests:
   the lane downloads only the browsers.
 - The `scripts` kind owns repository tooling tests.
 - Direct Mac promotion creates the GitHub Release with notes from
-  `release-notes/<version>.md`, updates the shared Homebrew tap and publishes
-  the Sparkle feed through the update host. Workers components build and deploy
+  `release-notes/<version>.md` and publishes the Sparkle feed through the update
+  host; `TheHypertextStudio/homebrew-tap` pulls published releases automatically
+  with its own `GITHUB_TOKEN`. Workers components build and deploy
   from their `cloudflare.config.ts` or Wrangler configuration without build facts.
 - Lint and format checks skip generated trees at any depth, and the plan's
   Node and Java lane flags reach the candidate and promote jobs intact.
