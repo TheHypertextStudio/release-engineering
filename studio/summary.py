@@ -63,7 +63,28 @@ def _sideload_url(repository, candidate, component, candidate_url):
     return candidate_url
 
 
-def _play_links(config, component, *, stage, candidate, play_track, release_url, discovered):
+def _active_play_tracks(tracks, comp_id):
+    """Return track names with active releases from play.tracks() output, or None when unknown."""
+    if not isinstance(tracks, dict):
+        return None
+    info = tracks.get('components', {}).get(comp_id)
+    if not isinstance(info, dict):
+        return None
+    active = set()
+    for entry in info.get('tracks', []):
+        if not isinstance(entry, dict):
+            continue
+        has_release = any(
+            (rel.get('version_codes') or rel.get('versionCodes'))
+            for rel in entry.get('releases', [])
+            if isinstance(rel, dict)
+        )
+        if has_release and entry.get('track'):
+            active.add(str(entry['track']))
+    return active
+
+
+def _play_links(config, component, *, stage, candidate, play_track, release_url, discovered, tracks=None):
     app_id = component.get('application_id')
     comp_id = component['id']
     extra = discovered.get(comp_id, {}) if isinstance(discovered, dict) else {}
@@ -80,7 +101,25 @@ def _play_links(config, component, *, stage, candidate, play_track, release_url,
     internal_url = component.get('internal_testing_url')
     needs_note = False
 
-    if stage in {'candidate', 'tracks'}:
+    if stage == 'tracks':
+        active = _active_play_tracks(tracks, comp_id)
+        if sharing_url:
+            entries.append((comp_id, 'Download build', sharing_url, 'Google Play Internal App Sharing'))
+        if active is None or 'internal' in active:
+            if internal_url:
+                entries.append((comp_id, 'Join internal testing', internal_url, 'Play internal track opt-in'))
+            elif not sharing_url:
+                needs_note = True
+        if app_id and active is not None:
+            if 'alpha' in active:
+                entries.append((comp_id, 'Join closed testing', PLAY_TESTING.format(app_id=app_id), 'Play alpha track'))
+            if 'beta' in active:
+                entries.append((comp_id, 'Join open testing', PLAY_TESTING.format(app_id=app_id), 'Play beta track'))
+            if 'production' in active:
+                entries.append((comp_id, 'Open on Google Play', PLAY_STORE.format(app_id=app_id), 'Production listing'))
+        elif app_id:
+            entries.append((comp_id, 'Join testing', PLAY_TESTING.format(app_id=app_id), 'Play testing opt-in'))
+    elif stage == 'candidate':
         if sharing_url:
             entries.append((comp_id, 'Download build', sharing_url, 'Google Play Internal App Sharing'))
         if internal_url:
@@ -110,7 +149,7 @@ def _play_links(config, component, *, stage, candidate, play_track, release_url,
     return entries, needs_note
 
 
-def _component_links(config, component, *, stage, candidate, play_track, candidate_url, prod_url, discovered):
+def _component_links(config, component, *, stage, candidate, play_track, candidate_url, prod_url, discovered, tracks=None):
     comp_id = component['id']
     distribution = component.get('distribution')
     extra = discovered.get(comp_id, {}) if isinstance(discovered, dict) else {}
@@ -125,6 +164,7 @@ def _component_links(config, component, *, stage, candidate, play_track, candida
             play_track=play_track,
             release_url=candidate_url,
             discovered=discovered,
+            tracks=tracks,
         )
     if distribution == 'app-store':
         entries = []
@@ -158,7 +198,7 @@ def _component_links(config, component, *, stage, candidate, play_track, candida
     return [], False
 
 
-def install_links(config, *, stage, candidate=None, play_track=None, discovered_links=None):
+def install_links(config, *, stage, candidate=None, play_track=None, discovered_links=None, tracks=None):
     """Return structured link dicts and whether to show the optional Play setup hint."""
     repository = config['repository']
     data = candidate.data if candidate is not None else {}
@@ -172,7 +212,7 @@ def install_links(config, *, stage, candidate=None, play_track=None, discovered_
     discovered = discovered or {}
     items = []
     needs_internal_note = False
-    for component in config.components:
+    for component in getattr(config, 'components', ()):
         entries, note = _component_links(
             config,
             component,
@@ -182,6 +222,7 @@ def install_links(config, *, stage, candidate=None, play_track=None, discovered_
             candidate_url=candidate_url,
             prod_url=prod_url,
             discovered=discovered,
+            tracks=tracks,
         )
         if note:
             needs_internal_note = True
@@ -191,7 +232,7 @@ def install_links(config, *, stage, candidate=None, play_track=None, discovered_
     return items, needs_internal_note
 
 
-def render_links_section(config, *, stage, candidate=None, play_track=None, discovered_links=None):
+def render_links_section(config, *, stage, candidate=None, play_track=None, discovered_links=None, tracks=None):
     """Render a clean Markdown table of clickable install and tester opt-in links."""
     items, needs_internal_note = install_links(
         config,
@@ -199,6 +240,7 @@ def render_links_section(config, *, stage, candidate=None, play_track=None, disc
         candidate=candidate,
         play_track=play_track,
         discovered_links=discovered_links,
+        tracks=tracks,
     )
     if not items and not needs_internal_note:
         return ''
@@ -256,6 +298,7 @@ def render_summary(config, *, stage, candidate=None, play_track=None, result=Non
         candidate=candidate,
         play_track=play_track,
         discovered_links=discovered_links,
+        tracks=tracks,
     )
     if section:
         lines.append('')

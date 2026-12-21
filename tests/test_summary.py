@@ -217,6 +217,20 @@ class SummaryRenderingTests(unittest.TestCase):
         )
         self.assertIn('internal: 58001', md_tracks)
         self.assertIn(summary.INTERNAL_TESTING_NOTE, md_tracks)
+        self.assertNotIn('play.google.com/apps/testing/', md_tracks)
+        self.assertNotIn('play.google.com/store/apps/details', md_tracks)
+
+        md_tracks_prod = summary.render_summary(
+            live,
+            stage='tracks',
+            tracks={'components': {'app': {'tracks': [
+                {'track': 'alpha', 'releases': [{'version_codes': [58001]}]},
+                {'track': 'production', 'releases': [{'version_codes': [57001]}]},
+            ]}}},
+        )
+        self.assertIn('[Join closed testing](https://play.google.com/apps/testing/studio.hypertext.apps.docket)', md_tracks_prod)
+        self.assertIn('[Open on Google Play](https://play.google.com/store/apps/details?id=studio.hypertext.apps.docket)', md_tracks_prod)
+        self.assertNotIn(summary.INTERNAL_TESTING_NOTE, md_tracks_prod)
 
     def test_app_store_autopopulated_direct_worker_and_packages(self):
         cand = self._candidate()
