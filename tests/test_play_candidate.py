@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import tempfile
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 import zipfile
 
-from studio import ci, play
+from studio import baseline_profiles, ci, play
 from studio.candidate import CandidateError
 
 PHONE = {'id': 'android', 'kind': 'gradle', 'path': '.', 'distribution': 'play', 'application_id': 'app.curfew'}
@@ -38,7 +39,8 @@ def _fake_manifest(code, name):
 
 
 class PlayCandidateTests(unittest.TestCase):
-    def build(self, component, *, keystore, emit_signed=True, apk_signed=True, manifest_code=7, manifest_name='1.0.0'):
+    def build(self, component, *, keystore, emit_signed=True, apk_signed=True, manifest_code=7, manifest_name='1.0.0',
+              ordered=None):
         """Run the Play candidate step with Gradle replaced by a stub that writes the bundle AGP would."""
         with tempfile.TemporaryDirectory() as directory:
             root, temp = Path(directory) / 'product', Path(directory) / 'runner'
@@ -48,6 +50,10 @@ class PlayCandidateTests(unittest.TestCase):
             if keystore:
                 (temp / 'studio-signing').mkdir()
                 (temp / 'studio-signing' / 'upload.jks').write_bytes(b'jks')
+            if ordered is not None:
+                profile = root / 'app' / baseline_profiles.DIRECTORY / 'baseline-prof.txt'
+                profile.parent.mkdir(parents=True)
+                profile.write_text('HSPLapp/curfew/MainActivity;->onCreate()V\n')
             commands = []
 
             def gradle(command, cwd, check, env):
@@ -58,6 +64,9 @@ class PlayCandidateTests(unittest.TestCase):
                 bundle.parent.mkdir(parents=True)
                 with zipfile.ZipFile(bundle, 'w') as archive:
                     archive.writestr('base/manifest/AndroidManifest.xml', _fake_manifest(manifest_code, manifest_name))
+                    if ordered is not None:
+                        archive.writestr(baseline_profiles.COMPILED, b'pro')
+                        archive.writestr(baseline_profiles.R8_REPORT, json.dumps({'dexFiles': [{'startup': ordered}]}))
                     if emit_signed:
                         archive.writestr('META-INF/MANIFEST.MF', b'Manifest-Version: 1.0\n')
                         archive.writestr('META-INF/UPLOAD.SF', b'Signature-Version: 1.0\n')
@@ -94,6 +103,11 @@ class PlayCandidateTests(unittest.TestCase):
         self.assertEqual(env['STUDIO_PLAY_VERSION_NAME'], '1.0.0')
         self.assertEqual(entries[0]['path'], 'app-release.aab')
         self.assertTrue(entries[0]['signed'])
+
+    def test_a_recorded_baseline_profile_has_to_reach_the_bundle(self):
+        self.build(PHONE, keystore=True, ordered=True)
+        with self.assertRaisesRegex(CandidateError, 'did not order the release bundle for startup'):
+            self.build(PHONE, keystore=True, ordered=False)
 
     def test_a_sideload_variant_ships_a_signed_apk_from_the_same_build(self):
         commands, entries = self.build({**PHONE, 'release_variant': 'gmsRelease', 'sideload_variant': 'plainRelease'},

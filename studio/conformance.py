@@ -5,9 +5,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 
-from . import toolchains, versioning
+from . import baseline_profiles, toolchains, versioning
 from .config import load_config
 
 CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
@@ -157,7 +158,8 @@ def _global_json(path, name):
 
 def _version_catalog(path, name):
     pins = toolchains.load()
-    expected = {'kotlin': pins['kotlin'], 'agp': pins['android_gradle_plugin'], 'android-gradle-plugin': pins['android_gradle_plugin']}
+    expected = {'kotlin': pins['kotlin'], 'agp': pins['android_gradle_plugin'], 'android-gradle-plugin': pins['android_gradle_plugin'],
+                'androidxBenchmark': pins['androidx_benchmark']}
     for key, value in re.findall(r'(?m)^\s*([\w-]+)\s*=\s*["\']([^"\']+)["\']', path.read_text()):
         if key in expected and value != expected[key]:
             raise ValueError(f'{name} pins {key} {value}; the standard is {expected[key]}')
@@ -203,6 +205,12 @@ def check(config):
     paths = _tracked(root)
     web_roots = {(root / item['path'] / 'package.json').resolve() for item in config.components if item['kind'] in toolchains.WEB}
     _workflows(root, paths)
+    for component in config.components:
+        if baseline_profiles.required(component):
+            baseline_profiles.check_committed(root, component)
+            note = baseline_profiles.staleness(root, component, paths)
+            if note:
+                print(note, file=sys.stderr)
     for name in paths:
         path = root / name
         if not path.is_file() or SKIPPED & set(Path(name).parts):

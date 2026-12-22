@@ -386,7 +386,7 @@ def testflight(config, candidate):
 
 def _gradle_candidate(config, component, directory, output, version, code):
     """Build the shipping bytes once; promotion only moves them."""
-    from . import maven, play
+    from . import baseline_profiles, maven, play
     from .lifecycle import gradle_wrapper
     cwd = config.root / component['path']
     wrapper = gradle_wrapper(config.root, cwd)
@@ -431,6 +431,8 @@ def _gradle_candidate(config, component, directory, output, version, code):
                     expected_version_code=code,
                     expected_version_name=version,
                 )
+            if baseline_profiles.committed(config.root, component):
+                baseline_profiles.verify_bundle(bundles[0])
         except ValueError as error:
             raise CandidateError(str(error)) from error
         target = directory / 'app-release.aab'
