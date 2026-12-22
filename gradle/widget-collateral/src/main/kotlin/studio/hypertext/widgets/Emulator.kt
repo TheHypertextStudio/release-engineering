@@ -57,6 +57,12 @@ internal class Emulator(
 
     fun shell(command: String): String = adb("shell", command)
 
+    /** Starts [command] on the device and leaves it running, with its input and output open. */
+    fun start(vararg command: String): Process =
+        ProcessBuilder(listOf(tool("platform-tools/adb"), "-s", serial, "shell", *command))
+            .redirectErrorStream(true)
+            .start()
+
     fun adb(
         vararg arguments: String,
         timeoutSeconds: Long = 300,
@@ -121,7 +127,7 @@ internal class Emulator(
             hw.cpu.ncore=4
             hw.gpu.enabled=yes
             hw.gpu.mode=$gpu
-            hw.keyboard=yes
+            hw.keyboard=no
             hw.lcd.density=${shape.dpi}
             hw.lcd.height=${shape.height}
             hw.lcd.width=${shape.width}

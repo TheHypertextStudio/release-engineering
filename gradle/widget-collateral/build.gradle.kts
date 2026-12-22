@@ -4,11 +4,12 @@ plugins {
 }
 
 group = "studio.hypertext"
-version = "0.1.0"
+version = "0.3.0"
 
 dependencies {
     // The product's own Android Gradle Plugin is on the classpath when this plugin runs.
     compileOnly("com.android.tools.build:gradle-api:9.5.2")
+    implementation("org.snakeyaml:snakeyaml-engine:3.2")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -18,6 +19,12 @@ gradlePlugin {
         implementationClass = "studio.hypertext.widgets.WidgetCollateralPlugin"
         displayName = "Widget collateral"
         description = "Widget previews, home screen screenshots and videos from an app's real widgets."
+    }
+    plugins.register("flows") {
+        id = "studio.hypertext.flows"
+        implementationClass = "studio.hypertext.flows.FlowsPlugin"
+        displayName = "Flows"
+        description = "Plays an app's flows on an emulator, as tests or as videos."
     }
 }
 
