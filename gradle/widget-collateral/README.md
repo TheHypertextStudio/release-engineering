@@ -64,6 +64,8 @@ widgetCollateral {
   `prepare(context: Context)` function that fills the app with sample data. It runs inside the app on
   the emulator. Never use a real person's data.
 - **Video steps:** `addFromPicker`, `tap`, `home` and `pause`, in the order a person does them.
+  Every touch shows as a dot. A video with no `screen` starts on an empty home screen with the first
+  declared screen's wallpaper.
 
 The launcher keeps the top row of its first page for the date, so start at `y = 1` there or set
 `page = 1`.
