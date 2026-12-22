@@ -25,7 +25,11 @@ class WidgetCollateralPlugin : Plugin<Project> {
         extension.conventions()
         project.pluginManager.withPlugin("com.android.application") {
             val tasks = CollateralTasks(project, extension)
-            if (project.gradle.startParameter.taskNames.any { it.substringAfterLast(':') in NAMES }) tasks.activate()
+            if (project.gradle.startParameter.taskNames
+                    .any { it.substringAfterLast(':') in NAMES }
+            ) {
+                tasks.activate()
+            }
         }
     }
 
@@ -88,7 +92,12 @@ private class CollateralTasks(
             }
         val previewJob =
             project.tasks.register("writeWidgetPreviewJob", PreviewJob::class.java) {
-                content.set(project.provider { extension.previewJob(directory(images, "previews"), directory(work, "picker")) })
+                content
+                    .set(
+                        project.provider {
+                            extension.previewJob(directory(images, "previews"), directory(work, "picker"))
+                        },
+                    )
                 job.set(work.map { it.file("previews.json") })
             }
         android.onVariants { variant ->
@@ -124,7 +133,8 @@ private class CollateralTasks(
         variant: ApplicationVariant,
         sources: TaskProvider<CollateralSources>,
     ) {
-        val unit = checkNotNull(variant.hostTests["UnitTest"]) { "${variant.name} has no unit tests to draw previews with" }
+        val unit =
+            checkNotNull(variant.hostTests["UnitTest"]) { "${variant.name} has no unit tests to draw previews with" }
         val device =
             checkNotNull(variant.deviceTests["AndroidTest"]) {
                 "${variant.name} has no instrumented tests. Capture a variant that matches testBuildType."

@@ -68,6 +68,17 @@ class JobsTest {
     }
 
     @Test
+    fun `a video with no screen starts on an empty home screen with the first screen's wallpaper`() {
+        collateral.screens.register("home") {
+            wallpaper.set(File("/light.png"))
+            place("clock", x = 0, y = 1)
+        }
+        val blank = stage(videos = true).list("screens").last()
+        assertEquals("home-light.png", blank["wallpaper-light"])
+        assertEquals(emptyList<Any>(), blank["items"])
+    }
+
+    @Test
     fun `a misspelled widget or screen fails with the name`() {
         collateral.videos.register("add") { addFromPicker("clokc") }
         val wrongWidget = assertThrows(IllegalArgumentException::class.java) { collateral.stageJob(videos = true) }

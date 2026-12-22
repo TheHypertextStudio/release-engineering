@@ -94,7 +94,11 @@ abstract class EmulatorService :
     private val installed = mutableSetOf<File>()
     private val emulator by lazy {
         val shape = parameters.run { DeviceShape(api.get(), width.get(), height.get(), dpi.get()) }
-        val folder = parameters.work.get().asFile.apply { mkdirs() }
+        val folder =
+            parameters.work
+                .get()
+                .asFile
+                .apply { mkdirs() }
         Emulator(parameters.sdk.get().asFile, folder, shape).also {
             started = true
             it.start()
@@ -146,7 +150,12 @@ abstract class StageTask : DefaultTask() {
     fun run() {
         val app = checkNotNull(loader.get().load(appApks.get())) { "The app APK was not built" }
         val test = checkNotNull(loader.get().load(testApks.get())) { "The test APK was not built" }
-        val target = output.get().asFile.apply { deleteRecursively() }.apply { mkdirs() }
+        val target =
+            output
+                .get()
+                .asFile
+                .apply { deleteRecursively() }
+                .apply { mkdirs() }
         val device = emulator.get().with(listOf(app, test).map { File(it.elements.first().outputFile) })
         device.shell("rm -rf $FOLDER && mkdir -p $FOLDER/out")
         val jobFile = temporaryDir.resolve("job.json").apply { writeText(job.get()) }

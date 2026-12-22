@@ -88,8 +88,7 @@ class WidgetStage {
 
     private fun statusBar(command: String) = shell("am broadcast -a com.android.systemui.demo -e command $command")
 
-    private fun screen(name: String) =
-        job.getJSONArray("screens").objects().first { it.getString("name") == name }
+    private fun screen(name: String) = job.getJSONArray("screens").objects().first { it.getString("name") == name }
 
     /** Gives the launcher [screen] as its only layout and waits until it has drawn every widget. */
     private fun arrange(
@@ -99,9 +98,19 @@ class WidgetStage {
         wallpaper(screen.optString("wallpaper-$appearance").ifEmpty { screen.optString("wallpaper-light") })
         write(layout(screen), "$FOLDER/layout.xml")
         shell("settings put secure launcher3.layout.provider studio.hypertext.widgets.layout")
-        val old = widgets.keys().asSequence().flatMap { ids(it).asSequence() }.toSet()
+        val old =
+            widgets
+                .keys()
+                .asSequence()
+                .flatMap { ids(it).asSequence() }
+                .toSet()
         shell("pm clear $launcher")
-        val placed = screen.getJSONArray("items").objects().map { it.getString("widget") }.filter { it.isNotEmpty() }
+        val placed =
+            screen
+                .getJSONArray("items")
+                .objects()
+                .map { it.getString("widget") }
+                .filter { it.isNotEmpty() }
         val expected = placed.groupingBy { it }.eachCount()
         // Usually the launcher restarts by itself, with new widgets before the old ones are seen to go. If
         // Android is still ending its old process, that start fails and nothing else tries again.
@@ -150,8 +159,10 @@ class WidgetStage {
             }
         val items =
             screen.getJSONArray("items").objects().map { item ->
-                val at = """container="desktop" screen="${screen.getInt("page")}" x="${item.getInt("x")}" y="${item.getInt("y")}""""
-                if (item.getString("widget").isEmpty()) return@map "<appicon $at ${launchable(item.getString("app"))} />"
+                val cell = """x="${item.getInt("x")}" y="${item.getInt("y")}""""
+                val at = """container="desktop" screen="${screen.getInt("page")}" $cell"""
+                val app = item.getString("app")
+                if (item.getString("widget").isEmpty()) return@map "<appicon $at ${launchable(app)} />"
                 val span = """spanX="${item.getInt("columns")}" spanY="${item.getInt("rows")}""""
                 val receiver = info(item.getString("widget")).provider
                 """<appwidget $at $span packageName="${receiver.packageName}" className="${receiver.className}" />"""
@@ -160,8 +171,8 @@ class WidgetStage {
     }
 
     private fun launchable(app: String): String {
-        val query = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
-        val activity = shell("$query $app").trim().lines().last()
+        val opens = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+        val activity = shell("cmd package resolve-activity --brief $opens $app").trim().lines().last()
         check(activity.startsWith("$app/")) { "This emulator has no app $app" }
         val name = activity.substringAfter('/').let { if (it.startsWith(".")) app + it else it }
         return """packageName="$app" className="$name""""
@@ -206,7 +217,8 @@ class WidgetStage {
             Thread.sleep(BEAT)
             video.getJSONArray("steps").objects().forEach { act(it, finger) }
             Thread.sleep(ENDING)
-            // The recorder writes a frame only when the screen is redrawn, so a still ending needs a change nobody notices.
+            // The recorder writes a frame only when the screen is redrawn, so a still ending needs a change
+            // nobody notices.
             statusBar(FULL_BATTERY.replace("100", "99"))
             Thread.sleep(REDRAW)
         } finally {

@@ -60,7 +60,8 @@ class WidgetRenderer {
             configure(cell)
             val image = draw(cell)
             check(!image.isBlank()) {
-                "${cell.getString("receiver")} drew nothing. Give its GlanceAppWidget a providePreview with sample content."
+                "${cell.getString("receiver")} drew nothing. " +
+                    "Give its GlanceAppWidget a providePreview with sample content."
             }
             write(image, cell.getString("out"))
         }
@@ -71,9 +72,8 @@ class WidgetRenderer {
         val locale = Locale.forLanguageTag(cell.getString("locale"))
         val language = "b+" + locale.toLanguageTag().replace('-', '+')
         val night = if (cell.getBoolean("night")) "night" else "notnight"
-        RuntimeEnvironment.setQualifiers(
-            "$language-w${cell.getInt("screen_width")}dp-h${cell.getInt("screen_height")}dp-$night-${cell.getInt("dpi")}dpi",
-        )
+        val size = "w${cell.getInt("screen_width")}dp-h${cell.getInt("screen_height")}dp"
+        RuntimeEnvironment.setQualifiers("$language-$size-$night-${cell.getInt("dpi")}dpi")
         Locale.setDefault(locale)
     }
 
@@ -122,8 +122,7 @@ class WidgetRenderer {
                 .queryBroadcastReceivers(
                     Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).setPackage(context.packageName),
                     0,
-                )
-                .map { it.activityInfo.name }
+                ).map { it.activityInfo.name }
         val name =
             declared.singleOrNull { it == receiver || it.endsWith(".${receiver.removePrefix(".")}") }
                 ?: error("No widget receiver named $receiver. This app declares: ${declared.sorted().joinToString()}")
