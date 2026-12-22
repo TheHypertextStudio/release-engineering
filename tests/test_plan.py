@@ -66,11 +66,17 @@ class PlanTests(unittest.TestCase):
         pools = toolchains.load()['runners']
         result = plan(self.load(), is_private=True)
         android, server, protocol = result['lanes']
-        # The pinned Android Gradle Plugin fetches Google's Linux ARM64 aapt2, so Android stays off the Mac pool.
+        # The pinned Android Gradle Plugin fetches Google's Linux aapt2, so Android stays off the Mac pool.
         self.assertEqual([lane['runner'] for lane in (android, server, protocol)], [pools['linux']] * 3)
         self.assertEqual(result['linux_runner'], pools['linux'])
         self.assertEqual(result['candidate_runner'], pools['linux'])
         self.assertEqual(result['promote_runner'], pools['linux'])
+
+    def test_only_a_job_whose_output_depends_on_the_processor_names_one(self):
+        # An idle X64 machine takes any job that leaves the processor out.
+        pools = toolchains.load()['runners']
+        self.assertFalse({'ARM64', 'X64'} & set(pools['linux']['labels']))
+        self.assertIn('ARM64', pools['linux_arm64']['labels'])
 
     def test_public_repositories_run_on_free_hosted_runners(self):
         result = plan(self.load(), is_private=False)
