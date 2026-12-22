@@ -433,9 +433,13 @@ def _install_rust():
     return home
 
 
+def on_spare_mac():
+    return os.environ.get('STUDIO_SPARE_MAC') == 'true'
+
+
 def _select_xcode():
     pins = load()
-    version = pins['spare_mac']['xcode'] if os.environ.get('STUDIO_SPARE_MAC') == 'true' else pins['xcode']
+    version = pins['spare_mac']['xcode'] if on_spare_mac() else pins['xcode']
     for app in sorted(Path('/Applications').glob('Xcode*.app')):
         developer = app / 'Contents/Developer'
         result = subprocess.run(['/usr/bin/xcodebuild', '-version'], env={**os.environ, 'DEVELOPER_DIR': str(developer)},

@@ -234,7 +234,10 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         if swift:
             commands.append([tool_path('swiftlint'), 'lint', '--strict', '--config', lint_config('swiftlint.yml'), '--', *swift])
         if kind == 'swiftpm':
-            return commands + [['swift', 'test', '--jobs', '2'], ['swift', 'build', '-c', 'release', '--jobs', '2']]
+            # An Intel Mac encodes HEIC in software, and a few tests encoding at once block every
+            # test thread for good, so the spare Mac runs one test at a time.
+            serial = ['--no-parallel'] if toolchains.on_spare_mac() else []
+            return commands + [['swift', 'test', '--jobs', '2', *serial], ['swift', 'build', '-c', 'release', '--jobs', '2']]
         plan = ['-testPlan', str(component['test_plan'])] if component.get('test_plan') else []
         test = ['xcodebuild', 'test', *_xcode_target(component), *plan, '-destination', _destination(component, 'test'), '-jobs', '2',
                 '-resultBundlePath', 'build/test.xcresult', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO']
