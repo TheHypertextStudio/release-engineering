@@ -32,6 +32,12 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual(result['status'], 'passed')
         self.assertNotIn('tooling_revision', result)
 
+    def test_release_notes_that_describe_the_implementation_fail(self):
+        (self.root / 'release-notes').mkdir()
+        (self.root / 'release-notes/0.1.0.md').write_text('Licensing now runs on the production D1 database.\n')
+        with self.assertRaisesRegex(ValueError, 'how the product is built'):
+            check(self.config())
+
     def test_templates_are_what_products_must_copy(self):
         self.assertEqual(template('studio.yml'), (ROOT / 'templates/studio.yml').read_bytes())
         self.assertEqual(template('run'), (ROOT / 'templates/run').read_bytes())

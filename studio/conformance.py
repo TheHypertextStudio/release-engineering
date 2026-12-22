@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tomllib
 
-from . import baseline_profiles, toolchains, versioning
+from . import baseline_profiles, notes, toolchains, versioning
 from .config import load_config
 
 CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
@@ -202,6 +202,7 @@ def check(config):
     load_config(root / 'studio.yaml')
     _canonical_files(root)
     _flatpak_manifests(config)
+    notes.check(root)
     paths = _tracked(root)
     web_roots = {(root / item['path'] / 'package.json').resolve() for item in config.components if item['kind'] in toolchains.WEB}
     _workflows(root, paths)
