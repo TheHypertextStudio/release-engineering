@@ -2,7 +2,7 @@
 
 Direct Mac promotion moves a cask's version and digest in the shared tap
 (studio/direct.py). That push runs the tap's own pipeline, and this acceptance is
-what proves the moved cask installs a signed, notarized app.
+what proves the moved cask installs a signed, notarized app and upgrades the version before it.
 """
 import json
 import os
@@ -49,12 +49,24 @@ def _capture(command):
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def previous_cask(name, cwd, capture):
+    """The newest earlier recipe with another version, or None for a cask's first version."""
+    version = PINNED_VERSION.search((cwd / name).read_text()).group(0)
+    git = ['git', '-C', str(cwd)]
+    for commit in capture([*git, 'log', '--format=%H', '--diff-filter=AM', '--', name]).split():
+        recipe = capture([*git, 'show', f'{commit}:./{name}'])
+        pinned = PINNED_VERSION.search(recipe)
+        if pinned and pinned.group(0) != version:
+            return recipe + '\n'
+    return None
+
+
 def _hosted_mac():
     return os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' and os.environ.get('RUNNER_OS') == 'macOS'
 
 
 def acceptance(config, component, cwd, runner, capture=_capture):
-    """Install every cask from this commit on a disposable hosted Mac, verify it and remove it."""
+    """Install every cask from this commit on a disposable hosted Mac, and upgrade it from its last version."""
     if not _hosted_mac():
         # Installing into /Applications would change the developer's own Mac.
         print(f'{component["id"]}: Homebrew install acceptance runs only on a GitHub-hosted Mac', file=sys.stderr)
@@ -77,20 +89,35 @@ def acceptance(config, component, cwd, runner, capture=_capture):
     for name in selected:
         token = Path(name).stem
         qualified = f'{tap}/{token}'
-        step([*BREW, 'install', '--cask', qualified])
         info = json.loads(capture([*BREW, 'info', '--cask', '--json=v2', qualified]))['casks'][0]
-        listed = capture([*BREW, 'list', '--cask', '--versions', token])
-        if listed.split() != [token, info['version']]:
-            raise RuntimeError(f'Homebrew installed {listed or "nothing"} instead of {token} {info["version"]}')
         apps = [APPLICATIONS / app for artifact in info.get('artifacts', []) if isinstance(artifact, dict)
                 for app in artifact.get('app', []) if isinstance(app, str)]
-        for app in apps:
-            step(['codesign', '--verify', '--deep', '--strict', '--verbose=2', str(app)])
-            step(['spctl', '--assess', '--type', 'execute', '--verbose', str(app)])
-            step(['xcrun', 'stapler', 'validate', str(app)])
+
+        def verify():
+            listed = capture([*BREW, 'list', '--cask', '--versions', token])
+            if listed.split() != [token, info['version']]:
+                raise RuntimeError(f'Homebrew installed {listed or "nothing"} instead of {token} {info["version"]}')
+            for app in apps:
+                step(['codesign', '--verify', '--deep', '--strict', '--verbose=2', str(app)])
+                step(['spctl', '--assess', '--type', 'execute', '--verbose', str(app)])
+                step(['xcrun', 'stapler', 'validate', str(app)])
+
+        def uninstall():
+            step([*BREW, 'uninstall', '--cask', qualified])
+            left = [str(app) for app in apps if app.exists()]
+            if left:
+                raise RuntimeError(f'Uninstalling {token} left {", ".join(left)} behind')
+
         step([*BREW, 'install', '--cask', qualified])
-        step([*BREW, 'uninstall', '--cask', qualified])
-        left = [str(app) for app in apps if app.exists()]
-        if left:
-            raise RuntimeError(f'Uninstalling {token} left {", ".join(left)} behind')
+        verify()
+        step([*BREW, 'install', '--cask', qualified])
+        uninstall()
+        previous = previous_cask(name, cwd, capture)
+        if previous:
+            (tapped / name).write_text(previous)
+            step([*BREW, 'install', '--cask', qualified])
+            shutil.copyfile(cwd / name, tapped / name)
+            step([*BREW, 'upgrade', '--cask', qualified])
+            verify()
+            uninstall()
     return commands
