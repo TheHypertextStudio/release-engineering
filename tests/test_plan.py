@@ -115,7 +115,7 @@ class PlanTests(unittest.TestCase):
         lane = plan(self.load(text), is_private=False)['lanes'][0]
         self.assertEqual(lane['runner'], toolchains.load()['xcode_runner'])
 
-    def test_only_hosted_mac_script_and_web_lanes_have_a_spare_mac(self):
+    def test_only_hosted_mac_lanes_without_an_app_project_have_a_spare_mac(self):
         text = PRODUCT.split('  - id: android')[0] + ('  - id: app\n    kind: ios\n    path: .\n'
                                                       '    project: App.xcodeproj\n    scheme: App\n'
                                                       '  - id: kit\n    kind: swiftpm\n    path: Kit\n'
@@ -124,7 +124,7 @@ class PlanTests(unittest.TestCase):
                                                       '  - id: web\n    kind: pnpm\n    path: web\nrelease: {}\n')
         spare = toolchains.load()['spare_mac']['runner']
         public = {lane['component']: lane['spare'] for lane in plan(self.load(text), is_private=False)['lanes']}
-        self.assertEqual(public, {'app': '', 'kit': '', 'tooling': spare, 'web': ''})
+        self.assertEqual(public, {'app': '', 'kit': spare, 'tooling': spare, 'web': ''})
         # A private product pays for hosted minutes, so only the lane that is hosted anyway has one.
         private = {lane['component']: lane['spare'] for lane in plan(self.load(text), is_private=True)['lanes']}
         self.assertEqual(private, {'app': '', 'kit': '', 'tooling': spare, 'web': ''})

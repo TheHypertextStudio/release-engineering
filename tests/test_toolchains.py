@@ -14,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ToolchainPinTests(unittest.TestCase):
+    def test_package_tests_run_one_at_a_time_only_on_the_spare_mac(self):
+        package = {'id': 'kit', 'kind': 'swiftpm', 'path': 'Kit'}
+        for flag, serial in (('false', []), ('true', ['--no-parallel'])):
+            with self.subTest(flag=flag), patch.dict(os.environ, {'STUDIO_SPARE_MAC': flag}), \
+                    patch('studio.lifecycle.tool_path', side_effect=lambda name: name), \
+                    tempfile.TemporaryDirectory() as root:
+                self.assertIn(['swift', 'test', '--jobs', '2', *serial], check_commands(package, root=root))
+
     def test_the_spare_mac_uses_its_own_xcode_and_only_there(self):
         pins = toolchains.load()
         versions = {'Xcode.app': pins['xcode'], 'Xcode_spare.app': pins['spare_mac']['xcode']}

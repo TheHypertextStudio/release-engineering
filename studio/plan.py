@@ -70,9 +70,8 @@ def _lanes(item, root, machines):
         else:
             lane['runner'] = machines['mac']
         # GitHub drops jobs when its Apple silicon Macs run out. Its Intel Macs are separate
-        # capacity, but carry an older Xcode, which cannot open the apps' own projects. Swift
-        # packages stay out too: Curfew's tests stalled on an Intel Mac until the job timed out.
-        if lane['runner'] == toolchains.load()['xcode_runner'] and item['kind'] not in {'macos', 'ios', 'swiftpm'}:
+        # capacity, but carry an older Xcode, which cannot open the apps' own projects.
+        if lane['runner'] == toolchains.load()['xcode_runner'] and item['kind'] not in {'macos', 'ios'}:
             lane['spare'] = toolchains.load()['spare_mac']['runner']
     if item['kind'] == 'homebrew-tap':
         # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
