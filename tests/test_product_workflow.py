@@ -402,7 +402,9 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(dropped['permissions'], {'contents': 'read', 'actions': 'write'})
         self.assertIn('studio.dropped', dropped['steps'][-1]['run'])
         ask = self.jobs['studio']['steps'][0]
-        self.assertIn("!cancelled() && contains(needs.*.result, 'cancelled')", ask['if'])
+        self.assertIn('!cancelled() && (', ask['if'])
+        for result in ('cancelled', 'abandoned'):
+            self.assertIn(f"contains(needs.*.result, '{result}')", ask['if'])
         self.assertIn('studio.yml/dispatches', ask['run'])
         # A lost request must not replace the verdict of the check itself.
         self.assertEqual(ask['continue-on-error'], 'true')

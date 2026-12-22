@@ -939,7 +939,9 @@ jobs:
       - name: Ask for a rerun of jobs GitHub dropped
         # A cancelled job in a run nobody cancelled may be one GitHub dropped. The run this
         # starts reads the reason and decides; losing the request leaves it to the schedule.
-        if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+        # GitHub's docs do not list "abandoned", but it reports that here for a dropped job
+        # whose own conclusion is "cancelled".
+        if: ${{ !cancelled() && (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'abandoned')) }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
