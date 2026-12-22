@@ -1,0 +1,80 @@
+# Widget collateral
+
+A Gradle plugin that makes marketing images and videos of an Android app's widgets. Everything it
+produces shows the app's real widgets, so a new run picks up any design change.
+
+| Task | What it makes | Needs an emulator |
+| --- | --- | --- |
+| `generateWidgetPreviews` | Each widget alone, transparent outside its corners | No |
+| `updateWidgetPickerImages` | The app's `previewImage` drawables for Android's widget picker | No |
+| `captureWidgetScreens` | Screenshots of the widgets on Android's real home screen | Yes |
+| `recordWidgetVideos` | Videos of someone adding or using a widget | Yes |
+| `generateWidgetCollateral` | The previews, screenshots and videos | Yes |
+
+Files land in `build/outputs/widget-collateral/`, one per appearance.
+
+## Set up an app
+
+The app needs Glance widgets that implement `providePreview`. Add the repository to
+`pluginManagement` in `settings.gradle.kts`:
+
+```kotlin
+maven("https://raw.githubusercontent.com/TheHypertextStudio/release-engineering/maven") {
+    content { includeGroupByRegex("studio\\.hypertext.*") }
+}
+```
+
+Then declare the widgets in the app's `build.gradle.kts`:
+
+```kotlin
+plugins {
+    id("studio.hypertext.widget-collateral") version "0.1.0"
+}
+
+widgetCollateral {
+    widgets.register("needs-you") {
+        receiver = "NeedsYouWidgetReceiver"
+        size(4, 2)
+        previewImage = "widget_preview_needs_you"
+    }
+    screens.register("home-screen") {
+        wallpaper = file("src/widgetCollateral/wallpaper-light.png")
+        darkWallpaper = file("src/widgetCollateral/wallpaper-dark.png")
+        place("needs-you", x = 0, y = 1)
+        app("com.google.android.calendar", x = 0, y = 3)
+        dock("com.android.chrome")
+    }
+    videos.register("add-needs-you") { addFromPicker("needs-you") }
+    videos.register("approve") {
+        screen = "home-screen"
+        tap("Approve")
+    }
+}
+```
+
+## Customize it
+
+- **Size:** `size(columns, rows)` sets the launcher cells. `previewSize(width, height)` sets the
+  standalone picture's size in dp. `place` takes its own `columns` and `rows`.
+- **Look:** `appearances` is `light` and `dark` unless you change it. Wallpapers are PNG or JPEG.
+- **Language and place:** `locale` applies to the standalone previews, and `timezone` to everything.
+- **Phone:** `device { api = 36; width = 1080; height = 2400; dpi = 420 }` shows the defaults.
+- **Content:** widgets show their `providePreview` content. To show the app working, for example a
+  button that does something, set `demo` to a class in `src/widgetCollateral/kotlin` with a
+  `prepare(context: Context)` function that fills the app with sample data. It runs inside the app on
+  the emulator. Never use a real person's data.
+- **Video steps:** `addFromPicker`, `tap`, `home` and `pause`, in the order a person does them.
+
+The launcher keeps the top row of its first page for the date, so start at `y = 1` there or set
+`page = 1`.
+
+## What it leaves behind
+
+Nothing outside `build/`. The capture code and its libraries join the app's test builds only while one
+of these tasks runs. The emulator has its own folder, runs without a window, is addressed by its own
+serial, and is deleted when the build ends. The Android system image stays installed in the SDK.
+
+## Release a new version
+
+Raise `version` in `build.gradle.kts`. After `main` passes CI, the release workflow publishes that
+version to this repository's `maven` branch. A published version never changes.

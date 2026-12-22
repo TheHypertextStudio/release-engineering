@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.diff.outputs.native }}
+      gradle: ${{ steps.diff.outputs.gradle }}
       xcode: ${{ steps.pins.outputs.xcode }}
       xcode_runner: ${{ steps.pins.outputs.xcode_runner }}
     steps:
@@ -31,21 +32,22 @@ jobs:
             echo "xcode=$(jq -r .xcode studio/toolchains.json)"
             echo "xcode_runner=$(jq -r .xcode_runner studio/toolchains.json)"
           } >> "$GITHUB_OUTPUT"
-      - name: Decide whether the change touches native code
+      - name: Decide whether the change touches native code or the Gradle plugins
         id: diff
         env:
           # Hosted macOS runners queue for the whole organization, so only changes that
           # the Swift package, the Sparkle tools or the Xcode pin can observe wait for one.
           NATIVE: '^(Package\.swift|Package\.resolved|Sources/|tests/DistributionTests/|studio/macos\.py|studio/tools\.py|tests/test_native_sparkle\.py|studio/toolchains\.json)'
+          GRADLE: '^(gradle/|scripts/publish-gradle-plugins\.sh|studio/toolchains\.json)'
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo native=true >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE" HEAD | grep -Eq "$NATIVE"; then
-            echo native=true >> "$GITHUB_OUTPUT"
-          else
-            echo native=false >> "$GITHUB_OUTPUT"
-          fi
+          touches() {
+            [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+              git diff --name-only "$BASE" HEAD | grep -Eq "$1"
+          }
+          for area in native:"$NATIVE" gradle:"$GRADLE"; do
+            if touches "${area#*:}"; then echo "${area%%:*}=true"; else echo "${area%%:*}=false"; fi
+          done >> "$GITHUB_OUTPUT"
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -95,3 +97,25 @@ jobs:
       - run: python -m pip install .
       - run: swift test --jobs 2
       - run: python -m unittest -v tests.test_native_sparkle
+  gradle:
+    needs: scope
+    if: needs.scope.outputs.gradle == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read the toolchain pin
+        id: pins
+        run: |
+          {
+            echo "java=$(jq -r .java.setup_java studio/toolchains.json)"
+            echo "java_distribution=$(jq -r .java.distribution studio/toolchains.json)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: ${{ steps.pins.outputs.java_distribution }}
+          java-version: ${{ steps.pins.outputs.java }}
+      - run: ./gradlew build --console plain
+        working-directory: gradle/widget-collateral

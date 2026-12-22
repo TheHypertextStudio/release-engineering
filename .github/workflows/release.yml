@@ -36,7 +36,12 @@ jobs:
           fi
       - name: Read the toolchain pin
         id: pins
-        run: echo "python=$(jq -r .python studio/toolchains.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          {
+            echo "python=$(jq -r .python studio/toolchains.json)"
+            echo "java=$(jq -r .java.setup_java studio/toolchains.json)"
+            echo "java_distribution=$(jq -r .java.distribution studio/toolchains.json)"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: ${{ steps.pins.outputs.python }}
@@ -56,3 +61,11 @@ jobs:
           gh release upload v1 dist/studio.pyz --clobber
           gh release upload v1 dist/SHA256SUMS --clobber
           gh release edit v1 --notes "The engine every product launcher runs. v1 is at $STUDIO_SHA."
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: ${{ steps.pins.outputs.java_distribution }}
+          java-version: ${{ steps.pins.outputs.java }}
+      - name: Publish the Gradle plugins
+        run: |
+          gh auth setup-git
+          scripts/publish-gradle-plugins.sh "https://github.com/$GITHUB_REPOSITORY"
