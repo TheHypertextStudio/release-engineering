@@ -762,6 +762,43 @@ jobs:
       - name: Dispatch reconciliation for Apple-pending promotions
         run: python -I -m studio.ci reconcile --root .
 
+  dropped:
+    name: Dropped jobs
+    needs: plan
+    # GitHub cancels a job that no hosted runner takes in time, and a run cannot restart itself.
+    # The summary job starts this one when it sees a cancelled job; the schedule catches the rest.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'health')
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Rerun the jobs GitHub dropped
+        run: python -I -m studio.dropped --root .
+
   diagnose:
     name: Credential prerequisites
     needs: plan
@@ -866,15 +903,28 @@ jobs:
 
   studio:
     name: studio
-    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, diagnose, tracks]
+    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, dropped, diagnose, tracks]
     if: always() && github.event.action != 'closed'
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-
       ${{ needs.plan.outputs.linux_runner && fromJSON(needs.plan.outputs.linux_runner) ||
       (github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","ARM64","studio-linux"]}')) }}
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: write
     steps:
+      - name: Ask for a rerun of jobs GitHub dropped
+        # A cancelled job in a run nobody cancelled may be one GitHub dropped. The run this
+        # starts reads the reason and decides; losing the request leaves it to the schedule.
+        if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          curl -fsS --retry 3 -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/studio.yml/dispatches" \
+            -d "{\"ref\":\"$BRANCH\",\"inputs\":{\"action\":\"health\"}}"
       - name: Require every job that ran to succeed
         env:
           RESULTS: ${{ toJSON(needs) }}
