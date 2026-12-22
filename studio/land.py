@@ -5,8 +5,13 @@ reaches a rebase-only `main`. This command is the whole path: rebase onto the
 moved `main`, check the commits, push only this branch, reuse the branch's open
 pull request, and merge it by rebase. It never squashes, never creates a second
 pull request for a branch, and never touches `main` or a release branch.
+
+A pull request exists to give developers understanding, so land never opens one
+with the commit messages as its description. The author writes that description.
 """
+import argparse
 import json
+from pathlib import Path
 import subprocess
 
 from . import commits, hooks
@@ -14,6 +19,7 @@ from . import commits, hooks
 PROTECTED = ('main', 'master')
 CHECK_SUITE_EVENT = 'com.github.pull_request.check_suite.status.changed.v1'
 CHECK_WAIT_TIMEOUT = '60m'
+TEMPLATE = 'https://github.com/TheHypertextStudio/.github/blob/main/.github/pull_request_template.md'
 
 
 def _git(root, *arguments, check=True):
@@ -61,12 +67,28 @@ def _requires_checks(github, base):
     return answer == 'true'
 
 
-def _pull_request(github, branch):
-    number = github('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number', '--jq', '.[0].number // empty')
+def _open_pull_request(github, branch):
+    return github('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number', '--jq', '.[0].number // empty')
+
+
+def _description(path):
+    if path is None:
+        return None
+    body = Path(path)
+    if not body.is_file() or not body.read_text(encoding='utf-8').strip():
+        raise ValueError(f'{path} holds no pull request description')
+    return str(body.resolve())
+
+
+def _describe(github, branch, number, body):
+    """Open the branch's pull request with `body`, or give the open one that description."""
     if number:
+        if body:
+            github('pr', 'edit', number, '--body-file', body)
         return number
-    github('pr', 'create', '--head', branch, '--fill')
-    return github('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number', '--jq', '.[0].number')
+    # The flag wins over --fill, which then supplies only the title.
+    github('pr', 'create', '--head', branch, '--fill', '--body-file', body)
+    return _open_pull_request(github, branch)
 
 
 def _checks_state(github, number):
@@ -97,18 +119,30 @@ def _wait_for_checks(github, number):
         github('event', 'listen', '--resource', url, '--event', CHECK_SUITE_EVENT, '--timeout', CHECK_WAIT_TIMEOUT)
 
 
-def land(root, github=None, check_commits=None, remote='origin', base='main'):
-    """Land the current branch; returns the pull request number."""
+def land(root, github=None, check_commits=None, remote='origin', base='main', body_file=None):
+    """Land the current branch; returns the pull request number.
+
+    `body_file` holds the pull request description. It is required when the
+    branch has no open pull request, and replaces the description of one that is.
+    """
     github = github or _gh(root)
+    body = _description(body_file)
     branch = _branch(root)
     if _git(root, 'status', '--porcelain', '--untracked-files=no'):
         raise ValueError('The tree has uncommitted changes; commit them first so nothing is lost in the rebase')
     _rebase(root, remote, base)
     if check_commits:
         check_commits(root, f'{remote}/{base}', 'HEAD')
+    number = _open_pull_request(github, branch)
+    if not number and not body:
+        raise ValueError(
+            f'{branch} has no open pull request. Write its description to a file and run '
+            './run land --body-file PATH. The description gives other developers understanding: the problem, '
+            'how the change works, where to start reading, the decisions and their costs, and what is '
+            f'unproven, in the depth the size of the change needs. Follow {TEMPLATE}')
     # Lease plus include-check refuses to overwrite commits another agent pushed to this branch.
     _git(root, 'push', '--force-with-lease', '--force-if-includes', remote, f'HEAD:refs/heads/{branch}')
-    number = _pull_request(github, branch)
+    number = _describe(github, branch, number, body)
     if _requires_checks(github, base):
         github('pr', 'merge', number, '--rebase', '--auto')
     else:
@@ -118,11 +152,14 @@ def land(root, github=None, check_commits=None, remote='origin', base='main'):
 
 
 def main(config, arguments):
-    if arguments:
-        raise ValueError('land takes no arguments; run it on the branch to land')
+    parser = argparse.ArgumentParser(prog='./run land', description='Rebase the current branch onto main and merge its pull request')
+    parser.add_argument('--body-file', metavar='PATH',
+                        help='the pull request description; required when the branch has no open pull request')
+    options = parser.parse_args(arguments)
     root = config.root
     hooks.install(root)
     policy = commits.policy(config)
-    number = land(root, check_commits=lambda path, base, head: commits.check_range(path, base, head, policy))
+    number = land(root, check_commits=lambda path, base, head: commits.check_range(path, base, head, policy),
+                  body_file=options.body_file)
     print(f'Pull request {number} is landing by rebase.')
     return 0
