@@ -62,7 +62,10 @@ widgetCollateral {
 - **Content:** widgets show their `providePreview` content. To show the app working, for example a
   button that does something, set `demo` to a class in `src/widgetCollateral/kotlin` that implements
   `CollateralDemo`. Its `prepare` fills the app with sample data and runs inside the app on the
-  emulator. Never use a real person's data.
+  emulator. It runs again before every image and video, in light and in dark, so it must undo what the
+  last recording did. Never use a real person's data.
+- **Time:** the emulator's own clock is set to 9:41 AM today before each capture, so a widget that
+  shows the time agrees with the status bar.
 - **Video steps:** `addFromPicker`, `tap`, `type`, `scrollTo`, `waitFor`, `run`, `back`, `home` and
   `pause`, in the order a person does them. Every tap shows as a dot. A video with no `screen` starts
   on an empty home screen with the first declared screen's wallpaper.
