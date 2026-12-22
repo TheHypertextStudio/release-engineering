@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Point
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.GlanceId
@@ -33,6 +34,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.Writer
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
 
 /**
  * Arranges the device's real launcher, then photographs or records it.
@@ -67,7 +71,8 @@ class WidgetStage {
     @Test
     fun perform() {
         shell("cmd alarm set-timezone ${job.getString("timezone")}")
-        prepareDemo()
+        shell("settings put global auto_time 0")
+        if (demo != null) ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(showSecureWindows)
         job.getJSONArray("appearances").strings().forEach { appearance ->
             shell("cmd uimode night ${if (appearance == "dark") "yes" else "no"}")
             job.getJSONArray("capture").strings().forEach { name ->
@@ -78,10 +83,20 @@ class WidgetStage {
         }
     }
 
-    private fun prepareDemo() {
-        val demo = demo ?: return
-        demo.prepare(context)
-        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(showSecureWindows)
+    /**
+     * Sets the emulator's own clock, so a widget that shows the time agrees with the status bar. Android lets only
+     * root change it, and the Google APIs emulator image has `su`.
+     */
+    private fun setClock() {
+        val zone = ZoneId.of(job.getString("timezone"))
+        val shown =
+            LocalDate
+                .now(zone)
+                .atTime(HOUR, MINUTE)
+                .atZone(zone)
+                .toEpochSecond()
+        val answer = shell("su 0 date @$shown")
+        check(abs(System.currentTimeMillis() / 1_000 - shown) < CLOCK_SLACK) { "The clock did not change: $answer" }
     }
 
     private inline fun <reified T> create(name: String): T =
@@ -93,7 +108,7 @@ class WidgetStage {
         shell("settings put global sysui_demo_allowed 1")
         listOf(
             "enter",
-            "clock -e hhmm 0941",
+            "clock -e hhmm %02d%02d".format(HOUR, MINUTE),
             FULL_BATTERY,
             "network -e wifi show -e level 4 -e fully true",
             "network -e mobile hide",
@@ -110,6 +125,9 @@ class WidgetStage {
         screen: JSONObject,
         appearance: String,
     ) {
+        setClock()
+        // Whatever the last capture changed is put back, so each one starts from the same sample data.
+        demo?.prepare(context)
         wallpaper(screen.optString("wallpaper-$appearance").ifEmpty { screen.optString("wallpaper-light") })
         write(layout(screen), "$FOLDER/layout.xml")
         shell("settings put secure launcher3.layout.provider studio.hypertext.widgets.layout")
@@ -142,11 +160,13 @@ class WidgetStage {
         repeat(screen.getInt("page")) {
             device.findObject(By.pkg(launcher).scrollable(true))?.scroll(Direction.RIGHT, 1f)
         }
+        // Arranging takes a while, and the widgets are about to read the time.
+        setClock()
         placed.distinct().forEach { widget ->
             ids(widget).forEach { demo?.placed(context, widget, it) }
             draw(widget)
         }
-        device.waitForIdle()
+        device.waitForIdle(QUIET)
         quietStatusBar()
         Thread.sleep(SETTLE)
     }
@@ -262,7 +282,7 @@ class WidgetStage {
             "home" -> device.pressHome()
             "pause" -> Thread.sleep((step.getDouble("seconds") * 1_000).toLong())
         }
-        device.waitForIdle()
+        device.waitForIdle(QUIET)
         Thread.sleep(BEAT)
     }
 
@@ -386,9 +406,9 @@ class WidgetStage {
         what: String,
         ready: () -> Boolean,
     ) {
-        val deadline = System.currentTimeMillis() + WAIT
+        val deadline = SystemClock.uptimeMillis() + WAIT
         while (!ready()) {
-            check(System.currentTimeMillis() < deadline) {
+            check(SystemClock.uptimeMillis() < deadline) {
                 shell("screencap -p $FOLDER/out/failure.png")
                 "Waited ${WAIT / 1_000}s for $what"
             }
@@ -435,7 +455,7 @@ class WidgetStage {
 
         override fun tap(target: BySelector) {
             finger.tap(find(target).visibleCenter)
-            device.waitForIdle()
+            device.waitForIdle(QUIET)
         }
 
         override fun pause(seconds: Double) = Thread.sleep((seconds * 1_000).toLong())
@@ -540,7 +560,13 @@ class WidgetStage {
 
     private companion object {
         const val FOLDER = "/data/local/tmp/widget-collateral"
+        const val HOUR = 9
+        const val MINUTE = 41
+        const val CLOCK_SLACK = 30L
         const val WAIT = 60_000L
+
+        /** A widget with a running timer never goes quiet, and Android's own limit is ten seconds a step. */
+        const val QUIET = 2_000L
         const val RESTART = 5_000L
         const val SETTLE = 4_000L
         const val BEAT = 1_200L
