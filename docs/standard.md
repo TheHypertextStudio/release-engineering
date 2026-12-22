@@ -224,6 +224,8 @@ Every Studio repository and deliverable uses Semantic Versioning at or above `0.
 
 Every product follows the same states: a candidate from `main`, then the beta channel, then production on promotion of a reviewed candidate. A component's `distribution` field picks the channels. The steps are identical for every product that uses a channel.
 
+Promotion runs the engine that built the candidate, so a later change to `studio/toolchains.json` does not force a rebuild. Before any credential is available, the live engine checks two things. The candidate's engine must be an ancestor of the live one, which means it reached `main`. The candidate's recorded toolchain must also match the pins in its own engine. A candidate from any other commit is refused.
+
 Each candidate carries one numeric build number, which Apple builds use as `CFBundleVersion` (and so the Sparkle feed and App Store Connect) and which orders candidates for promotion. It is one above every build number the product already used: the `build/<number>` tags earlier candidates created, the build numbers in its promotion and production records, and, for an App Store app, every build App Store Connect holds for it. The candidate claims its number by creating an annotated `build/<number>` tag recording `studio-version: <semver>` at its commit before it builds. A rerun claims the next number, and a candidate that fails after its claim leaves that number unused. A refused App Store Connect read stops the candidate. No product declares a build number or offset.
 
 | Kind | `distribution` | Beta | Production |

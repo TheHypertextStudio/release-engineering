@@ -632,9 +632,14 @@ jobs:
           ref: ${{ steps.candidate.outputs.tooling_revision }}
           path: engine
           persist-credentials: false
+          # The next step proves this revision belongs to the live engine's history.
+          fetch-depth: 0
+      # This runs in the live engine, before the candidate's own engine is installed.
       - name: Validate reviewed policy and toolchain before credentials
         working-directory: source
-        run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source . --validate-only
+        env:
+          LIVE_ENGINE: ${{ needs.plan.outputs.tooling_revision }}
+        run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source . --validate-only --live-engine "$LIVE_ENGINE"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: needs.plan.outputs.node_lanes == 'true'
         with:
