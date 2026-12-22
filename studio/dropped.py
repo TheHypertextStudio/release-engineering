@@ -10,7 +10,8 @@ from .config import load_config
 # GitHub cancels such a job and leaves this annotation. A superseded or hand-cancelled job
 # says something else, so matching the text never revives a run somebody stopped.
 REASON = 'was not acquired by Runner'
-ATTEMPTS = 3
+RESTARTS = 2
+ROBOT = 'github-actions[bot]'
 EVENTS = {'push', 'pull_request'}
 
 
@@ -24,16 +25,30 @@ def was_dropped(repository, job):
     return any(REASON in note['message'] for note in notes or [])
 
 
+def restarts(repository, run):
+    """Count the automatic restarts since a person last started this run, as far as the limit."""
+    count, attempt = 0, run
+    while attempt['triggering_actor']['login'] == ROBOT and count < RESTARTS:
+        count += 1
+        number = run['run_attempt'] - count
+        if number < 1:
+            break
+        attempt = api(f'repos/{repository}/actions/runs/{run["id"]}/attempts/{number}')
+    return count
+
+
 def rerun(repository):
-    """Rerun the newest run of each branch when GitHub dropped one of its jobs."""
+    """Rerun the last started run of each branch when GitHub dropped one of its jobs."""
     results, seen = [], set()
-    for run in api(f'repos/{repository}/actions/workflows/studio.yml/runs?per_page=100')['workflow_runs']:
+    runs = api(f'repos/{repository}/actions/workflows/studio.yml/runs?per_page=100')['workflow_runs']
+    # A person may rebuild an older commit, so the last run started is not always the newest.
+    for run in sorted(runs, key=lambda run: run['run_started_at'], reverse=True):
         branch = (run['event'], run['head_branch'])
         if run['event'] not in EVENTS or branch in seen:
             continue
-        # Only the newest run counts: rerunning an older one would displace the run waiting behind it.
+        # Only that run counts: rerunning another would displace the run waiting behind it.
         seen.add(branch)
-        if run['conclusion'] not in {'failure', 'cancelled'} or run['run_attempt'] >= ATTEMPTS:
+        if run['conclusion'] not in {'failure', 'cancelled'} or restarts(repository, run) >= RESTARTS:
             continue
         # GitHub lists only open pull requests here, so a merged or closed one stays finished.
         if run['event'] == 'pull_request' and not run['pull_requests']:

@@ -106,9 +106,10 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     # The plan names each lane's machine: a Studio pool for a private repository, a hosted
     # runner for a public one, and hosted Windows or x86_64 where no pool exists.
-    # A second attempt often follows a job GitHub never placed, so it tries the spare Mac where
-    # the lane has one. A third attempt goes back to the first choice.
-    runs-on: ${{ github.run_attempt == 2 && matrix.spare || matrix.runner }}
+    # A repeated attempt often follows a job GitHub never placed, so every even attempt tries the
+    # spare Mac where the lane has one, and every odd attempt goes back to the first choice. Two
+    # automatic restarts therefore try both, whichever attempt a person started.
+    runs-on: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && matrix.spare || matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -124,7 +125,7 @@ jobs:
         # Git Bash on Windows, so every lane runs ./run and the engine steps the same way.
         shell: bash
     env:
-      STUDIO_SPARE_MAC: ${{ github.run_attempt == 2 && matrix.spare != '' }}
+      STUDIO_SPARE_MAC: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && matrix.spare != '' }}
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
       # Gradle builds read GitHub Packages as GITHUB_ACTOR, which Actions sets, with GITHUB_TOKEN.
