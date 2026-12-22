@@ -1,7 +1,11 @@
 """The shared product pipeline and its canonical caller."""
 from pathlib import Path
 import json
+import os
 import re
+import subprocess
+import tempfile
+import time
 import unittest
 import yaml
 
@@ -210,6 +214,25 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(results['if'], 'always()')
         self.assertIn('androidTest-results', results['with']['path'])
         self.assertEqual(results['with']['retention-days'], '2')
+
+    def test_a_hung_emulator_is_killed_and_the_tests_keep_their_result(self):
+        steps = self.jobs['emulator']['steps']
+        runner = next(step for step in steps if 'android-emulator-runner@' in step.get('uses', ''))
+        line = next(line for line in runner['with']['script'].splitlines() if './run connected' in line)
+        for result in (0, 7):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                for name, body in {'run': f'exit {result}', 'sleep': 'echo "$1" > waited', 'pkill': 'echo "$*" > killed.new; mv killed.new killed'}.items():
+                    (root / name).write_text(f'#!/bin/sh\n{body}\n')
+                    (root / name).chmod(0o755)
+                environment = {**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'}
+                self.assertEqual(subprocess.run(['sh', '-c', line], cwd=root, env=environment).returncode, result)
+                for _ in range(100):
+                    if (root / 'killed').exists():
+                        break
+                    time.sleep(0.05)
+                self.assertEqual((root / 'waited').read_text(), '60\n')
+                self.assertIn('qemu-system', (root / 'killed').read_text())
 
     def test_candidate_runs_only_after_lanes_on_main_pushes(self):
         candidate = self.jobs['candidate']
