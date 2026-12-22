@@ -10,7 +10,8 @@ let package = Package(
         .library(name: "HypertextCollateral", targets: ["HypertextCollateral"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
+        // A product picks its own Sparkle, so adding a library here never changes its updater.
+        .package(url: "https://github.com/sparkle-project/Sparkle", "2.9.4"..<"3.0.0"),
     ],
     targets: [
         .target(name: "Distribution"),
