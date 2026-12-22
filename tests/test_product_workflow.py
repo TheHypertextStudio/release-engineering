@@ -99,7 +99,7 @@ class ProductPipelineTests(unittest.TestCase):
         for label in re.findall(r"'((?:ubuntu|macos|xcode)[\w.-]*)'", self.text):
             self.assertEqual(label, 'ubuntu-latest')
         # The plan names every machine from studio/toolchains.json, so the workflow names no image.
-        planned = {'lane': '${{ matrix.runner }}',
+        planned = {'lane': '${{ github.run_attempt == 2 && matrix.spare || matrix.runner }}',
                    'candidate': '${{ fromJSON(needs.plan.outputs.candidate_runner) }}',
                    'promote': '${{ fromJSON(needs.plan.outputs.promote_runner) }}',
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
@@ -155,7 +155,9 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertIn('fromJSON(needs.plan.outputs.lanes)', str(lane['strategy']['matrix']))
         # Apple lanes run on the pinned Xcode image. The plan names every other lane's hosted
         # runner, so a kind that needs another architecture never edits this workflow.
-        self.assertEqual(lane['runs-on'], '${{ matrix.runner }}')
+        self.assertEqual(lane['runs-on'], '${{ github.run_attempt == 2 && matrix.spare || matrix.runner }}')
+        # The machine and the Xcode that setup looks for must change on the same attempt.
+        self.assertEqual(lane['env']['STUDIO_SPARE_MAC'], "${{ github.run_attempt == 2 && matrix.spare != '' }}")
         from studio import plan
         self.assertEqual({plan.LINUX, plan.WINDOWS, *plan.FLATPAK_ARCHITECTURES.values()},
                          {'ubuntu-latest', 'ubuntu-24.04-arm', 'windows-latest'})

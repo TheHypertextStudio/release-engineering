@@ -14,6 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ToolchainPinTests(unittest.TestCase):
+    def test_the_spare_mac_uses_its_own_xcode_and_only_there(self):
+        pins = toolchains.load()
+        versions = {'Xcode.app': pins['xcode'], 'Xcode_spare.app': pins['spare_mac']['xcode']}
+
+        def version(command, env, **_):
+            app = Path(env['DEVELOPER_DIR']).parents[1].name
+            return subprocess.CompletedProcess(command, 0, f'Xcode {versions[app]}\nBuild version 1\n', '')
+
+        for flag, app in (('false', 'Xcode.app'), ('true', 'Xcode_spare.app')):
+            with self.subTest(flag=flag), patch.dict(os.environ, {'STUDIO_SPARE_MAC': flag}), \
+                    patch.object(toolchains.subprocess, 'run', side_effect=version), \
+                    patch.object(Path, 'glob', return_value=[Path('/Applications') / name for name in versions]):
+                self.assertEqual(toolchains._select_xcode(), Path('/Applications') / app / 'Contents/Developer')
+
     def test_one_file_pins_every_standard_tool_exactly(self):
         pins = toolchains.load()
         # LogDate's project format needs Xcode 27, and GitHub's xcode-27 image is the

@@ -60,7 +60,8 @@ def _lanes(item, root, machines):
             'flatpak': item['kind'] == 'flatpak',
             'dotnet': item['kind'] == 'dotnet',
             'services': bool(item.get('services')),
-            'runner': machines['linux']}
+            'runner': machines['linux'],
+            'spare': ''}
     if lane['apple']:
         # A Studio guest runs as an account without sudo, so a component whose tests need root
         # keeps the hosted Xcode image.
@@ -68,6 +69,11 @@ def _lanes(item, root, machines):
             lane['runner'] = toolchains.load()['xcode_runner']
         else:
             lane['runner'] = machines['mac']
+        # GitHub drops jobs when its Apple silicon Macs run out. Its Intel Macs are separate
+        # capacity, but carry an older Xcode, which cannot open the apps' own projects. Swift
+        # packages stay out too: Curfew's tests stalled on an Intel Mac until the job timed out.
+        if lane['runner'] == toolchains.load()['xcode_runner'] and item['kind'] not in {'macos', 'ios', 'swiftpm'}:
+            lane['spare'] = toolchains.load()['spare_mac']['runner']
     if item['kind'] == 'homebrew-tap':
         # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
         lane['runner'] = toolchains.load()['xcode_runner']
