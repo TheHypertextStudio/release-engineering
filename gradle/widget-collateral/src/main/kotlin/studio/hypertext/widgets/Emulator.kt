@@ -27,6 +27,9 @@ internal class Emulator(
     val serial = "emulator-$port"
     private val avds = work.resolve("avd")
     private var process: Process? = null
+
+    /** On a Mac, "auto" draws a windowless emulator in software, too slowly for smooth video. */
+    private val gpu = if (System.getProperty("os.name").startsWith("Mac")) "host" else "auto"
     private val stopOnExit = Thread { stop() }
 
     fun start() {
@@ -38,7 +41,7 @@ internal class Emulator(
         Runtime.getRuntime().addShutdownHook(stopOnExit)
         val command =
             listOf(tool("emulator/emulator"), "-avd", NAME, "-port", "$port") +
-                listOf("-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-gpu", "auto")
+                listOf("-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-gpu", gpu)
         process =
             ProcessBuilder(command)
                 .redirectErrorStream(true)
@@ -117,7 +120,7 @@ internal class Emulator(
             hw.cpu.arch=${if (abi == "arm64-v8a") "arm64" else abi}
             hw.cpu.ncore=4
             hw.gpu.enabled=yes
-            hw.gpu.mode=auto
+            hw.gpu.mode=$gpu
             hw.keyboard=yes
             hw.lcd.density=${shape.dpi}
             hw.lcd.height=${shape.height}
