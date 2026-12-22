@@ -75,15 +75,20 @@ class Checkout(unittest.TestCase):
         git(self.root, 'push', '--quiet', 'origin', 'main')
         git(self.root, 'checkout', '--quiet', 'feature')
 
-    def land(self, github, policy=lambda root, base, head: None):
-        return land.land(self.root, github=github, check_commits=policy)
+    def description(self, text='## TL;DR\n\nWhy this exists.\n'):
+        path = self.root.parent / 'description.md'
+        path.write_text(text)
+        return path
+
+    def land(self, github, policy=lambda root, base, head: None, body_file=None):
+        return land.land(self.root, github=github, check_commits=policy, body_file=body_file)
 
 
 class LandTests(Checkout):
     def test_rebases_onto_the_moved_main_and_pushes_only_the_branch(self):
         self.commit('b.txt', 'feat(ui): Add b')
         self.advance_main('c.txt')
-        github = FakeGitHub()
+        github = FakeGitHub(open_pull=7)
         self.land(github)
         self.assertEqual(git(self.root, 'rev-list', '--merges', 'origin/main..HEAD'), '')
         self.assertEqual(git(self.root, 'merge-base', 'HEAD', 'origin/main'), git(self.root, 'rev-parse', 'origin/main'))
@@ -100,8 +105,35 @@ class LandTests(Checkout):
     def test_creates_the_pull_request_once_when_none_is_open(self):
         self.commit('b.txt', 'feat(ui): Add b')
         github = FakeGitHub()
-        self.land(github)
-        self.assertEqual(github.verbs().count('pr create'), 1)
+        body = self.description()
+        self.assertEqual(str(self.land(github, body_file=body)), '9')
+        created = [call for call in github.calls if call[:2] == ('pr', 'create')]
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0][-2:], ('--body-file', str(body)))
+
+    def test_refuses_to_open_a_pull_request_nobody_described_before_pushing(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        github = FakeGitHub()
+        with self.assertRaisesRegex(ValueError, '--body-file'):
+            self.land(github)
+        self.assertNotIn('pr create', github.verbs())
+        self.assertEqual(subprocess.run(['git', '-C', str(self.remote), 'rev-parse', '--verify', 'feature'],
+                                        capture_output=True).returncode, 128)
+
+    def test_refuses_an_empty_description(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        github = FakeGitHub()
+        with self.assertRaisesRegex(ValueError, 'no pull request description'):
+            self.land(github, body_file=self.description('\n'))
+        self.assertEqual(github.calls, [])
+
+    def test_gives_an_open_pull_request_the_new_description(self):
+        self.commit('b.txt', 'feat(ui): Add b')
+        github = FakeGitHub(open_pull=7)
+        body = self.description()
+        self.land(github, body_file=body)
+        self.assertIn(('pr', 'edit', '7', '--body-file', str(body)), github.calls)
+        self.assertNotIn('pr create', github.verbs())
 
     def test_merges_with_auto_only_where_main_requires_checks(self):
         self.commit('b.txt', 'feat(ui): Add b')
