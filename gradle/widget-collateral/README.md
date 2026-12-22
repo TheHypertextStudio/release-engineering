@@ -70,6 +70,42 @@ widgetCollateral {
 The launcher keeps the top row of its first page for the date, so start at `y = 1` there or set
 `page = 1`.
 
+## Play and record flows
+
+A second plugin, `studio.hypertext.flows`, operates the app itself. It plays the flow files that
+product-standards' [app control standard](https://github.com/TheHypertextStudio/product-standards/blob/main/docs/app-control.md)
+defines, with real touches from outside the app.
+
+| Task | What it does |
+| --- | --- |
+| `playFlows` | Plays every flow as fast as the app settles, and fails when a step does |
+| `recordFlows` | Plays every flow at a person's pace and records it, with a picture at each `beat` |
+
+`--flow approve-a-request` runs one flow. Videos land in `build/outputs/flows/videos/`, one per
+appearance. A flow that fails leaves a picture of the screen it stopped on, and no video.
+
+```kotlin
+plugins {
+    id("studio.hypertext.flows") version "0.3.0"
+}
+
+flows {
+    activity = "studio.hypertext.docket.collateral.CollateralActivity"
+}
+```
+
+The app needs three things:
+
+- A build type called `capture` with an activity that opens any screen in any scenario. It reads both
+  names from the extras `hypertext_collateral_screen` and `hypertext_collateral_scenario`.
+- Control names that other programs can read: `Modifier.testTag`, with `testTagsAsResourceId` set at
+  the root of every window.
+- A line in the device log, tagged `HypertextCollateral`, each time the screen starts or stops
+  changing: `{"event":"changing"}` or `{"event":"settled"}`.
+
+The plugin installs the capture build as it is and adds no code to it. It types only plain ASCII,
+because that is all Android's `input` command accepts.
+
 ## What it leaves behind
 
 Nothing outside `build/`. The capture code and its libraries join the app's test builds only while one
