@@ -284,6 +284,16 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.load(android.replace('      api_levels: [35]\n', '').replace('      managed_devices: [phoneApi34, acceptanceGroup]\n', ''))
 
+    def test_daily_emulator_versions_are_api_levels(self):
+        android = CONFIG.replace('kind: swiftpm', 'kind: gradle').replace('    build:\n      configuration: release\n', '    emulator:\n      api_levels: [36]\n      daily_api_levels: [33, 36]\n')
+        self.assertEqual(self.load(android).components[0]['emulator']['daily_api_levels'], [33, 36])
+        for broken in ('[]', '33', "['33']", '[3]'):
+            with self.subTest(broken=broken), self.assertRaisesRegex(ConfigError, 'daily_api_levels'):
+                self.load(android.replace('[33, 36]', broken))
+        # Daily versions add to the ones each change runs; they never replace them.
+        with self.assertRaises(ConfigError):
+            self.load(android.replace('      api_levels: [36]\n', ''))
+
     def test_health_urls_must_be_https(self):
         site = CONFIG.replace('kind: swiftpm', 'kind: cloudflare-worker').replace('    build:\n      configuration: release\n', '    health_url: https://example.com/health\n')
         self.assertEqual(self.load(site).components[0]['health_url'], 'https://example.com/health')

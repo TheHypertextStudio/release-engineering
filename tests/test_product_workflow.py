@@ -110,6 +110,7 @@ class ProductPipelineTests(unittest.TestCase):
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
                    'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'reconcile': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
+                   'daily': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'dropped': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'diagnose': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'tracks': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
@@ -192,7 +193,8 @@ class ProductPipelineTests(unittest.TestCase):
         # A private repository pays for these minutes, so its pull requests skip them.
         self.assertIn("github.event_name == 'push'", emulator['if'])
         self.assertIn("github.event_name == 'pull_request' && github.event.repository.private == false", emulator['if'])
-        self.assertIn('fromJSON(needs.plan.outputs.emulators)', str(emulator['strategy']['matrix']))
+        self.assertEqual(emulator['strategy']['matrix']['include'], "${{ fromJSON(github.event_name == 'schedule' && "
+                         'needs.plan.outputs.daily_emulators || needs.plan.outputs.emulators) }}')
         self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
         cleanup = next(
             (i, step)
@@ -394,6 +396,37 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(step['env'], {'CLOUDFLARE_ACCESS_CLIENT_ID': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}',
                                        'CLOUDFLARE_ACCESS_CLIENT_SECRET': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}'})
         self.assertEqual(self.jobs['plan']['outputs']['health_access'], '${{ steps.plan.outputs.health_access }}')
+
+    def test_only_a_product_with_daily_versions_runs_devices_on_a_schedule(self):
+        def runs(job, event, *, private, emulators='[1]', daily=''):
+            condition = self.jobs[job]['if'].removeprefix('${{').removesuffix('}}')
+            for name, value in (('github.event_name', event), ('needs.plan.outputs.emulators', emulators),
+                                ('needs.plan.outputs.daily_emulators', daily)):
+                condition = condition.replace(name, repr(value))
+            condition = condition.replace('github.event.repository.private == false', repr(not private))
+            condition = condition.replace('!cancelled()', 'True').replace('&&', 'and').replace('||', 'or')
+            return eval(condition.replace('\n', ' ').strip(), {'__builtins__': {}})
+
+        for private in (False, True):
+            # Without daily versions: every push, a public pull request, and never a schedule.
+            for event, expected in (('push', True), ('pull_request', not private), ('schedule', False),
+                                    ('workflow_dispatch', False), ('repository_dispatch', False)):
+                with self.subTest(event=event, private=private):
+                    self.assertEqual(runs('emulator', event, private=private), expected)
+                    self.assertFalse(runs('emulator', event, private=private, emulators='[]'))
+                    self.assertFalse(runs('daily', event, private=private))
+            for job in ('emulator', 'daily'):
+                self.assertTrue(runs(job, 'schedule', private=private, daily='[2]'))
+
+    def test_the_daily_tests_report_to_an_issue(self):
+        report = self.jobs['daily']
+        self.assertEqual(set(needs(report)), {'plan', 'emulator'})
+        self.assertEqual(report['permissions'], {'contents': 'read', 'issues': 'write'})
+        step = report['steps'][-1]
+        self.assertIn('studio.daily', step['run'])
+        self.assertEqual(step['env']['STUDIO_RESULT'], '${{ needs.emulator.result }}')
+        self.assertEqual(self.jobs['plan']['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertIn('daily', needs(self.jobs['studio']))
 
     def test_jobs_github_drops_are_rerun(self):
         dropped = self.jobs['dropped']
