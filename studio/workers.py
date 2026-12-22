@@ -1,8 +1,8 @@
 """Build and deploy Cloudflare Worker components from their native configuration.
 
 The component kind and the configuration file it carries decide every command.
-A `cloudflare.config.ts` builds with the Cloudflare CLI into a self-contained
-Build Output Specification tree; any Wrangler configuration builds a bundle with
+A `cloudflare.config.ts`, the Studio's standard, builds with the Cloudflare CLI into a
+self-contained Build Output Specification tree; any Wrangler configuration builds a bundle with
 `wrangler deploy --dry-run`. Promotion deploys those exact files.
 """
 import json
@@ -138,6 +138,24 @@ def output_directory(root, component, environment):
     return config.parent / WRANGLER_OUTPUT / environment
 
 
+# cf hands its own configuration loader to anyone who installs it, so a function, a promise or a nested
+# configuration means here what it means to `cf build`.
+_READ_TEXT_BINDINGS = '''
+const [loader, path, mode] = process.argv.slice(1);
+const { loadAndParseConfig } = await import(loader);
+const { config } = await loadAndParseConfig(path, { mode, isPreview: false });
+const text = Object.entries(config.worker?.env ?? {}).filter(([, binding]) => binding?.type === 'text');
+process.stdout.write(JSON.stringify(Object.fromEntries(text.map(([name, { value }]) => [name, value]))));
+'''
+
+
+def _text_bindings(config, environment):
+    """The plain-text settings a `cloudflare.config.ts` gives its Worker in one environment."""
+    loader = Path(tool_path('cf')).parent.parent / '@cloudflare/config/dist/index.mjs'
+    return json.loads(execute(['node', '--input-type=module', '--eval', _READ_TEXT_BINDINGS,
+                               loader.as_uri(), str(config), environment], cwd=config.parent, capture=True))
+
+
 def build_variables(config, component, environment):
     """What every build step of one environment sees: the environment's name and its Worker's plain-text vars.
 
@@ -145,11 +163,14 @@ def build_variables(config, component, environment):
     environment with the values that environment serves, declared once beside the Worker.
     """
     from .config import RESERVED_INPUTS
-    variables = {}
-    if config is not None and flavor(config) == 'wrangler':
-        declared = _environment_settings(config, environment if component.get('distribution') else None)
-        variables = {name: value for name, value in (declared.get('vars') or {}).items()
-                     if isinstance(value, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) and not RESERVED_INPUTS.fullmatch(name)}
+    if config is None:
+        declared = {}
+    elif flavor(config) == 'cf':
+        declared = _text_bindings(config, environment)
+    else:
+        declared = _environment_settings(config, environment if component.get('distribution') else None).get('vars') or {}
+    variables = {name: value for name, value in declared.items()
+                 if isinstance(value, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) and not RESERVED_INPUTS.fullmatch(name)}
     return {**variables, 'STUDIO_ENVIRONMENT': environment}
 
 
@@ -208,6 +229,31 @@ def container_images(root, component, environment, source_sha, runner=execute):
                env={**os.environ, 'CLOUDFLARE_ACCOUNT_ID': account})
         images[container['class_name']] = f'{REGISTRY}/{account}/{tag}'
     return images
+
+
+def push_built_images(root, component, environment, source_sha, runner=execute):
+    """Push each container image `cf build` left in Docker, and name the pushed images in its output.
+
+    The output refers to those images by a local tag, which the machine that promotes the candidate does
+    not have and which the next environment's build removes. An image already in a registry stays as it is.
+    """
+    built = config_path(root, component).parent
+    for path in sorted((built / SPECIFICATION / 'containers').glob('*/container.config.json')):
+        account, worker = _output_settings(built)
+        container = json.loads(path.read_text())
+        # A Durable Object that starts its own containers names several images; any other container has one.
+        named = container.get('images') or {}
+        for holder, key, label in [*((named, name, name) for name in named), *([(container, 'image', '')] if container.get('image') else [])]:
+            local = holder[key].get('localReference')
+            if not local:
+                continue
+            name = re.sub(r'[^a-z0-9]+', '-', f'{worker["name"]}-{container["name"]}-{label}'.lower()).strip('-')
+            tag = f'{name}:{source_sha}'
+            runner(['docker', 'tag', local, tag], cwd=built)
+            runner([tool_path('cf'), 'containers', 'push', '--mode', environment, '--tag', tag], cwd=built,
+                   env={**os.environ, 'CLOUDFLARE_ACCOUNT_ID': account})
+            holder[key] = {'reference': f'{REGISTRY}/{account}/{tag}'}
+        path.write_text(json.dumps(container))
 
 
 def pin_images(reviewed, images):

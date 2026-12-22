@@ -363,6 +363,8 @@ def _worker_candidate(config, component, directory, output, source_sha):
         workers.stage_assets(config.root, component, environment)
         if kind == 'wrangler':
             images[environment] = workers.container_images(config.root, component, environment, source_sha, runner=execute)
+        else:
+            workers.push_built_images(config.root, component, environment, source_sha, runner=execute)
         target = directory / f'{environment}.zip'
         pack_tree(workers.output_directory(config.root, component, environment), target)
         entries.append(artifact(target, output, component['id'], environment, **metadata))

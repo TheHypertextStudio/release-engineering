@@ -205,7 +205,7 @@ must verify the live credentials before they count as ready.
 
 ## Open acceptance
 
-Company websites use their native framework, pnpm and Wrangler commands.
+Company websites use their native framework, pnpm and `cf` commands.
 Website deployment is outside this lifecycle engine. Mintlify remains the
 product documentation publisher. No company website cutover or legacy hosting
 retirement has been accepted by this cleanup.
