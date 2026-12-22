@@ -37,7 +37,10 @@ internal fun WidgetCollateralExtension.previewJob(
 
 /** What WidgetStage.kt does on the emulator: photograph every screen, or record every video. */
 internal fun WidgetCollateralExtension.stageJob(videos: Boolean): String {
-    val blank = mapOf("name" to BLANK, "page" to 0, "items" to emptyList<Any>(), "dock" to emptyList<Any>())
+    // A video that starts on the plain home screen gets the first declared screen's wallpaper.
+    val blank =
+        screens.firstOrNull()?.job(this).orEmpty() +
+            mapOf("name" to BLANK, "page" to 0, "items" to emptyList<Any>(), "dock" to emptyList<Any>())
     val job =
         mapOf(
             "demo" to demo.getOrElse(""),
