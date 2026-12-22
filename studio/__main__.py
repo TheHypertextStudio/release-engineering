@@ -21,6 +21,8 @@ def parser():
         if name == 'connected':
             command.add_argument('--variant', help='A variant the component declares under emulator.variants')
             command.add_argument('--device', help='A Gradle Managed Device or group under emulator.managed_devices')
+    record = commands.add_parser('baseline-profile', help="Record each Play app's Baseline Profile on the standard device")
+    record.add_argument('--component')
     conform = commands.add_parser('conform', help='Run the conformance gate alone')
     conform.add_argument('--fix', action='store_true', help='First rewrite run and studio.yml from the standard templates')
     # These pass their own arguments through; each module documents its usage.

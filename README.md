@@ -16,6 +16,7 @@ Native products using this lifecycle expose the following commands:
 ./run check
 ./run build
 ./run connected
+./run baseline-profile
 ./run health
 ./run provision plan --env staging
 ./run provision apply --env staging

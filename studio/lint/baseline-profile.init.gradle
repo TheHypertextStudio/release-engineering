@@ -1,0 +1,20 @@
+// Every app records its Baseline Profile on this device and with these settings. The app's benchmark
+// module holds only its journeys, so no product can record on another device or save it elsewhere.
+gradle.lifecycle.beforeProject { proj ->
+    proj.pluginManager.withPlugin('androidx.baselineprofile') {
+        proj.pluginManager.withPlugin('com.android.test') {
+            proj.android.testOptions.managedDevices.localDevices.create('flagshipPhoneApi36') {
+                it.device = 'Pixel 9 Pro'
+                it.apiLevel = 36
+                it.systemImageSource = 'google'
+            }
+            proj.baselineProfile.managedDevices.add('flagshipPhoneApi36')
+            proj.baselineProfile.useConnectedDevices = false
+        }
+        proj.pluginManager.withPlugin('com.android.application') {
+            // The app's own build sets mergeIntoMain, because a release reads the profile without this script.
+            proj.baselineProfile.saveInSrc = true
+            proj.baselineProfile.automaticGenerationDuringBuild = false
+        }
+    }
+}

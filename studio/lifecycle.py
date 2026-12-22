@@ -9,7 +9,7 @@ import sys
 
 import yaml
 
-from . import toolchains, workers
+from . import baseline_profiles, toolchains, workers
 from .config import IMAGE_PINS, XCODE, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
@@ -165,6 +165,14 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
             return _pnpm_install(component)
         if kind == 'gradle':
             return _gradle('dependencies', wrapper=wrapper)
+    if action == 'baseline-profile':
+        if not baseline_profiles.required(component):
+            raise ConfigError(f'{component.get("id", kind)} does not ship through Play, so it has no Baseline Profile')
+        # Managed emulators render in software, so a Mac and a runner without a GPU record the same way.
+        return _gradle('generateBaselineProfile', '--init-script', lint_config('baseline-profile.init.gradle'),
+                       '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect',
+                       # An app with several flavors would otherwise start an emulator for each at once.
+                       '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1', wrapper=wrapper)
     if action == 'connected':
         return _connected(component, wrapper, target or {})
     if action == 'build':
@@ -475,6 +483,12 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         if development is not None:
             selected_component = development['component']
     selected = [item for item in config.components if selected_component is None or item['id'] == selected_component]
+    if action == 'baseline-profile' and selected_component is None:
+        selected = [item for item in selected if baseline_profiles.required(item)]
+        if not selected:
+            raise ConfigError('No component ships through Play, so none has a Baseline Profile')
+    if action == 'baseline-profile' and runner is execute:
+        runner = baseline_profiles.record
     if not selected:
         raise ConfigError(f'Unknown component: {selected_component}')
     results = []
