@@ -28,7 +28,7 @@ Then declare the widgets in the app's `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("studio.hypertext.widget-collateral") version "0.1.0"
+    id("studio.hypertext.widget-collateral") version "0.4.0"
 }
 
 widgetCollateral {
@@ -60,12 +60,52 @@ widgetCollateral {
 - **Language and place:** `locale` applies to the standalone previews, and `timezone` to everything.
 - **Phone:** `device { api = 36; width = 1080; height = 2400; dpi = 420 }` shows the defaults.
 - **Content:** widgets show their `providePreview` content. To show the app working, for example a
-  button that does something, set `demo` to a class in `src/widgetCollateral/kotlin` with a
-  `prepare(context: Context)` function that fills the app with sample data. It runs inside the app on
-  the emulator. Never use a real person's data.
-- **Video steps:** `addFromPicker`, `tap`, `home` and `pause`, in the order a person does them.
-  Every touch shows as a dot. A video with no `screen` starts on an empty home screen with the first
-  declared screen's wallpaper.
+  button that does something, set `demo` to a class in `src/widgetCollateral/kotlin` that implements
+  `CollateralDemo`. Its `prepare` fills the app with sample data and runs inside the app on the
+  emulator. Never use a real person's data.
+- **Video steps:** `addFromPicker`, `tap`, `type`, `scrollTo`, `waitFor`, `run`, `back`, `home` and
+  `pause`, in the order a person does them. Every tap shows as a dot. A video with no `screen` starts
+  on an empty home screen with the first declared screen's wallpaper.
+
+### Find controls by name
+
+`tap("Done")` finds a control by its words. `tap(name = "widget-setup.done")` finds it by its
+`Modifier.testTag`, which keeps working when the words change or the app is in another language. Android
+shows tags to other tools only below a root with `Modifier.semantics { testTagsAsResourceId = true }`.
+Dialogs and sheets have their own root.
+
+### Widgets with a setup screen
+
+Say what a person does on the setup screen. The last step must finish it:
+
+```kotlin
+videos.register("add-memories") {
+    addFromPicker("memories") {
+        tap(name = "widget-setup.photos")
+        run("app.example.PickFavorites")
+        tap(name = "widget-setup.done")
+    }
+}
+```
+
+`run` calls the app's own code, for anything the steps above can't do. The class goes in
+`src/widgetCollateral/kotlin` and can use UI Automator:
+
+```kotlin
+class PickFavorites : CollateralStep {
+    override fun perform(stage: CollateralStage) {
+        stage.device.wait(Until.hasObject(By.text("Favorites")), 5_000)
+        stage.tap(By.text("Favorites"))
+    }
+}
+```
+
+Home screen captures place widgets without opening setup. If a widget needs its settings first, save
+them in `placed(context, widget, appWidgetId)` of the app's `CollateralDemo`.
+
+Android records a window with `FLAG_SECURE` as black. With a `demo` set, the capture clears that flag
+in its own test process, so private setup screens can be recorded with sample data. The app you ship
+does not change.
 
 The launcher keeps the top row of its first page for the date, so start at `y = 1` there or set
 `page = 1`.
@@ -86,7 +126,7 @@ appearance. A flow that fails leaves a picture of the screen it stopped on, and 
 
 ```kotlin
 plugins {
-    id("studio.hypertext.flows") version "0.3.0"
+    id("studio.hypertext.flows") version "0.4.0"
 }
 
 flows {

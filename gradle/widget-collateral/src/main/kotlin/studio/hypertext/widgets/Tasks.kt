@@ -37,7 +37,7 @@ abstract class CollateralSources : DefaultTask() {
     /** Reruns the copy when a new plugin version carries different sources. */
     @get:Input
     val bundled: Map<String, String> =
-        listOf(RENDERER, STAGE, PROVIDER, MANIFEST).associateWith { path ->
+        listOf(RENDERER, STAGE, CONTRACT, PROVIDER, MANIFEST).associateWith { path ->
             checkNotNull(CollateralSources::class.java.getResource(path)) { "The plugin is missing $path" }.readText()
         }
 
@@ -45,6 +45,7 @@ abstract class CollateralSources : DefaultTask() {
     fun unpack() {
         unit.write(RENDERER)
         deviceKotlin.write(STAGE)
+        deviceKotlin.write(CONTRACT)
         deviceJava.write(PROVIDER)
         manifest.get().asFile.writeText(bundled.getValue(MANIFEST))
     }
@@ -59,6 +60,7 @@ abstract class CollateralSources : DefaultTask() {
         const val PACKAGE = "studio/hypertext/widgets"
         const val RENDERER = "unit/WidgetRenderer.kt"
         const val STAGE = "device/WidgetStage.kt"
+        const val CONTRACT = "device/Collateral.kt"
         const val PROVIDER = "device/LauncherLayoutProvider.java"
         const val MANIFEST = "device/AndroidManifest.xml"
     }

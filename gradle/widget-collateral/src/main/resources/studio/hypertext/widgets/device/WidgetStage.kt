@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Point
 import android.os.ParcelFileDescriptor
+import android.view.WindowManager
 import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidget
@@ -17,6 +18,8 @@ import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.updateAll
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
@@ -44,6 +47,14 @@ class WidgetStage {
     private val context: Context = instrumentation.targetContext
     private val job = JSONObject(shell("cat $FOLDER/job.json"))
     private val widgets = job.getJSONObject("widgets")
+    private val demo = job.optString("demo").ifEmpty { null }?.let { create<CollateralDemo>(it) }
+
+    /**
+     * Android records a window marked secure as black. This process holds only sample data once there is a
+     * demo, so its windows may be recorded. The monitor keeps a weak reference, so this field keeps it alive.
+     */
+    private val showSecureWindows =
+        ActivityLifecycleCallback { activity, _ -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
 
     /** Asked through the shell, because Android hides the launcher from an app that does not declare it. */
     private val launcher =
@@ -68,10 +79,14 @@ class WidgetStage {
     }
 
     private fun prepareDemo() {
-        val name = job.optString("demo").ifEmpty { return }
-        val demo = Class.forName(name).getDeclaredConstructor().newInstance()
-        demo.javaClass.getMethod("prepare", Context::class.java).invoke(demo, context)
+        val demo = demo ?: return
+        demo.prepare(context)
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(showSecureWindows)
     }
+
+    private inline fun <reified T> create(name: String): T =
+        Class.forName(name).getDeclaredConstructor().newInstance() as? T
+            ?: error("$name does not implement ${T::class.java.name}")
 
     /** Runs after the wallpaper and appearance are set, because both make the status bar start over. */
     private fun quietStatusBar() {
@@ -127,7 +142,10 @@ class WidgetStage {
         repeat(screen.getInt("page")) {
             device.findObject(By.pkg(launcher).scrollable(true))?.scroll(Direction.RIGHT, 1f)
         }
-        placed.distinct().forEach(::draw)
+        placed.distinct().forEach { widget ->
+            ids(widget).forEach { demo?.placed(context, widget, it) }
+            draw(widget)
+        }
         device.waitForIdle()
         quietStatusBar()
         Thread.sleep(SETTLE)
@@ -189,7 +207,7 @@ class WidgetStage {
     private fun draw(name: String) =
         runBlocking {
             val widget = glance(name)
-            if (job.optString("demo").isNotEmpty()) {
+            if (demo != null) {
                 widget.updateAll(context)
                 return@runBlocking
             }
@@ -234,8 +252,13 @@ class WidgetStage {
         finger: Finger,
     ) {
         when (step.getString("do")) {
-            "add" -> addFromPicker(step.getString("widget"), finger)
-            "tap" -> finger.tap(find(step.getString("text")).visibleCenter)
+            "add" -> addFromPicker(step.getString("widget"), step.getJSONArray("setup").objects(), finger)
+            "tap" -> finger.tap(find(step).visibleCenter)
+            "type" -> find(step).text = step.getString("input")
+            "scroll" -> scrollTo(selector(step), finger)
+            "wait" -> find(step)
+            "run" -> create<CollateralStep>(step.getString("class")).perform(Stage(finger))
+            "back" -> device.pressBack()
             "home" -> device.pressHome()
             "pause" -> Thread.sleep((step.getDouble("seconds") * 1_000).toLong())
         }
@@ -243,12 +266,23 @@ class WidgetStage {
         Thread.sleep(BEAT)
     }
 
-    /** Long-presses the home screen, opens Widgets, opens this app's section, taps Add and leaves resizing. */
+    /**
+     * Long-presses the home screen, opens Widgets, opens this app's section, taps Add, completes the widget's
+     * setup screen if it has one, and leaves resizing.
+     */
     private fun addFromPicker(
         name: String,
+        setup: List<JSONObject>,
         finger: Finger,
     ) {
-        val before = ids(name).size
+        check(setup.isNotEmpty() == opensSetup(info(name))) {
+            if (setup.isEmpty()) {
+                "$name opens a setup screen. Say how to complete it: addFromPicker(\"$name\") { tap(\"Done\") }"
+            } else {
+                "addFromPicker(\"$name\") has setup steps, but adding $name opens no setup screen"
+            }
+        }
+        val before = ids(name)
         finger.tap(Point(device.displayWidth / 2, device.displayHeight * 2 / 5), LONG_PRESS)
         Thread.sleep(BEAT)
         finger.tap(find("Widgets").visibleCenter)
@@ -261,10 +295,39 @@ class WidgetStage {
         finger.tap(scrollTo(By.textStartsWith(title), finger).visibleCenter)
         Thread.sleep(BEAT)
         finger.tap(find("Add").visibleCenter)
-        until("the launcher to add $name") { ids(name).size > before }
+        until("the launcher to add $name") { ids(name).size > before.size }
+        if (setup.isEmpty()) {
+            ids(name).filterNot(before::contains).forEach { demo?.placed(context, name, it) }
+        } else {
+            completeSetup(name, setup, finger)
+            // The launcher takes back a widget whose setup was left unfinished.
+            check(ids(name).size > before.size) { "The setup steps for $name ended without adding it" }
+        }
         draw(name)
         Thread.sleep(BEAT)
         device.pressHome()
+    }
+
+    private fun completeSetup(
+        name: String,
+        steps: List<JSONObject>,
+        finger: Finger,
+    ) {
+        until("the setup screen of $name") { device.hasObject(By.pkg(context.packageName).depth(0)) }
+        Thread.sleep(BEAT)
+        steps.forEach { act(it, finger) }
+        until("the setup steps for $name to return to the home screen") {
+            device.hasObject(By.pkg(launcher).depth(0))
+        }
+        Thread.sleep(BEAT)
+    }
+
+    /** Launcher3 skips setup only for a widget that marks it optional and can be set up again later. */
+    private fun opensSetup(info: AppWidgetProviderInfo): Boolean {
+        val skips =
+            AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL or
+                AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
+        return info.configure != null && info.widgetFeatures and skips != skips
     }
 
     private fun scrollTo(
@@ -273,18 +336,29 @@ class WidgetStage {
     ): UiObject2 {
         repeat(MAX_SCROLLS) {
             device.wait(Until.findObject(target), 1_000)?.let { return it }
-            device.findObject(By.pkg(launcher).scrollable(true))?.visibleBounds?.let { list ->
+            device.findObject(By.scrollable(true))?.visibleBounds?.let { list ->
                 val low = Point(list.centerX(), list.bottom - list.height() / 5)
                 finger.drag(low, Point(low.x, low.y - list.height() / 2))
             }
         }
-        error("The widget picker does not show $target. On screen: ${onScreen()}")
+        error("Scrolling did not reach $target. On screen: ${onScreen()}")
     }
 
     private fun find(text: String): UiObject2 =
         device.wait(Until.findObject(By.text(text)), WAIT)
             ?: device.findObject(By.desc(text))
             ?: error("Nothing on screen says \"$text\". On screen: ${onScreen()}")
+
+    /** By the name the app gives a control, or else by the words on it. */
+    private fun find(step: JSONObject): UiObject2 =
+        if (step.has("name")) find(selector(step)) else find(step.getString("text"))
+
+    private fun find(target: BySelector): UiObject2 =
+        device.wait(Until.findObject(target), WAIT) ?: error("Nothing matches $target. On screen: ${onScreen()}")
+
+    /** Compose gives a test tag to UI Automator as a resource name, with no package in front. */
+    private fun selector(step: JSONObject): BySelector =
+        if (step.has("name")) By.res(step.getString("name")) else By.text(step.getString("text"))
 
     private fun onScreen() = device.findObjects(By.text(".+".toPattern())).mapNotNull { it.text }.joinToString(" | ")
 
@@ -352,6 +426,20 @@ class WidgetStage {
     private fun JSONArray.strings() = (0 until length()).map(::getString)
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+
+    private inner class Stage(
+        private val finger: Finger,
+    ) : CollateralStage {
+        override val context = this@WidgetStage.context
+        override val device = this@WidgetStage.device
+
+        override fun tap(target: BySelector) {
+            finger.tap(find(target).visibleCenter)
+            device.waitForIdle()
+        }
+
+        override fun pause(seconds: Double) = Thread.sleep((seconds * 1_000).toLong())
+    }
 
     /**
      * A touchscreen of its own, made with Android's `uinput` command. Android draws its touch dots only
