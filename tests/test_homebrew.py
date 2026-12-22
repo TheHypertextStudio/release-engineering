@@ -90,15 +90,19 @@ class TapCheckTests(TapProduct):
 
 
 class TapAcceptanceTests(TapProduct):
-    def fake(self, installed):
+    def fake(self, installed, history=()):
         calls = []
         info = {'casks': [{'token': 'curfew', 'version': '0.0.25', 'artifacts': [{'app': ['Curfew.app']}, {'uninstall': [{}]}]}]}
         tapped = self.root / 'tapped'
+        state = {}
 
         def runner(command, cwd):
             calls.append(command)
             if command[-3:-1] == ['install', '--cask']:
                 installed.mkdir(parents=True, exist_ok=True)
+                state['version'] = homebrew.PINNED_VERSION.search((tapped / 'Casks/curfew.rb').read_text()).group(0).split('"')[1]
+            if command[-3:-1] == ['upgrade', '--cask']:
+                state['version'] = '0.0.25'
             if command[-3:-1] == ['uninstall', '--cask']:
                 installed.rmdir()
             return 0
@@ -107,10 +111,14 @@ class TapAcceptanceTests(TapProduct):
             calls.append(command)
             if command[-2:] == ['--repository', 'thehypertextstudio/tap']:
                 return str(tapped)
+            if 'log' in command:
+                return '\n'.join(commit for commit, _ in history)
+            if 'show' in command:
+                return next(text for commit, text in history if command[-1] == f'{commit}:./Casks/curfew.rb')
             if 'info' in command:
                 return json.dumps(info)
             if 'list' in command:
-                return 'curfew 0.0.25'
+                return f'curfew {state["version"]}'
             raise AssertionError(command)
 
         return calls, runner, capture, tapped
@@ -129,6 +137,28 @@ class TapAcceptanceTests(TapProduct):
             f'spctl --assess --type execute --verbose {app}', f'stapler validate {app}', 'uninstall --cask thehypertextstudio/tap/curfew')]
         self.assertEqual(order, sorted(order))
         self.assertEqual(sum('install --cask thehypertextstudio/tap/curfew' in line and 'uninstall' not in line for line in lines), 2)
+
+    def test_a_cask_upgrades_from_the_version_people_have_now(self):
+        applications = self.root / 'Applications'
+        calls, runner, capture, tapped = self.fake(applications / 'Curfew.app', [
+            ('c3', CASK), ('c2', CASK + '# reworded\n'), ('c1', CASK.replace('0.0.25', '0.0.24')), ('c0', CASK.replace('0.0.25', '0.0.23'))])
+        with patch.dict(os.environ, HOSTED), patch('studio.homebrew.APPLICATIONS', applications):
+            homebrew.acceptance(self.config(), self.config().components[0], self.root, runner, capture)
+        brewed = [command[len(homebrew.BREW)] for command in calls if command[-1] == 'thehypertextstudio/tap/curfew']
+        self.assertEqual([verb for verb in brewed if verb != 'info'], [
+            'install', 'install', 'uninstall', 'install', 'upgrade', 'uninstall'])
+        self.assertEqual((tapped / 'Casks/curfew.rb').read_text(), CASK)
+
+    def test_an_upgrade_that_keeps_the_old_version_fails(self):
+        applications = self.root / 'Applications'
+        calls, runner, capture, tapped = self.fake(applications / 'Curfew.app', [('c1', CASK.replace('0.0.25', '0.0.24'))])
+
+        def stuck(command, cwd):
+            return 0 if 'upgrade' in command else runner(command, cwd)
+
+        with patch.dict(os.environ, HOSTED), patch('studio.homebrew.APPLICATIONS', applications):
+            with self.assertRaisesRegex(RuntimeError, '0.0.24 instead of curfew 0.0.25'):
+                homebrew.acceptance(self.config(), self.config().components[0], self.root, stuck, capture)
 
     def test_a_cask_that_installs_another_version_fails(self):
         applications = self.root / 'Applications'
