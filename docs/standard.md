@@ -60,7 +60,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 GitHub charges for every hosted minute a private repository uses and charges nothing for a public one. So a private product runs on the Studio's self-hosted pools, and a public product runs on hosted runners. The conformance job reads `repository.private` from the event and the plan names every later job's machine from it. Only an event that says the repository is public counts as public. A schedule carries no repository, so it runs on the pool.
 
-`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Android lanes and candidates take the Linux pool, because the pinned Android Gradle Plugin (9.5 or later) fetches Google's own Linux ARM64 `aapt2`.
+`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The Linux pool spans ARM64 Macs and an X64 PC, and a job runs on whichever is free. A job names a processor only when its output depends on it, as the `aarch64` Flatpak does through `linux_arm64`. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Android lanes and candidates take the Linux pool, because the pinned Android Gradle Plugin (9.5 or later) fetches Google's own Linux `aapt2` for either processor.
 
 Some jobs stay hosted for every product, because no pool can run them:
 
@@ -68,7 +68,7 @@ Some jobs stay hosted for every product, because no pool can run them:
 | --- | --- |
 | Android emulators | They need x86 KVM. A private product runs them once per push to `main`, before the candidate, and skips them on pull requests. A public product runs them on both. |
 | Signed installer and Homebrew tap acceptance | They write `/Applications`, which a pool's job account cannot do. |
-| .NET lanes and `x86_64` Flatpak lanes | The Studio has no Windows or x86_64 pool. |
+| .NET lanes and `x86_64` Flatpak lanes | No Windows pool exists, and a hosted runner already builds the `x86_64` Flatpak. |
 | CodeQL | It runs only for public products. |
 
 The pools run each job in a fresh VM as an account without `sudo`, so a lane step that installs packages runs only when `runner.environment` is `github-hosted`. The pool image carries what those steps would install.

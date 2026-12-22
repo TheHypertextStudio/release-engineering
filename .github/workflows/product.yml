@@ -20,7 +20,7 @@ jobs:
     # (studio/toolchains.json names the pools; this literal must match it). Only an event that
     # says the repository is public uses free hosted minutes; a schedule says nothing, so it
     # stays on the pool.
-    runs-on: ${{ github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","ARM64","studio-linux"]}') }}
+    runs-on: ${{ github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","studio-linux"]}') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -911,7 +911,7 @@ jobs:
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-
       ${{ needs.plan.outputs.linux_runner && fromJSON(needs.plan.outputs.linux_runner) ||
-      (github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","ARM64","studio-linux"]}')) }}
+      (github.event.repository.private == false && 'ubuntu-latest' || fromJSON('{"group":"studio-linux","labels":["self-hosted","Linux","studio-linux"]}')) }}
     timeout-minutes: 5
     permissions:
       actions: write

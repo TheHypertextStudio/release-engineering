@@ -84,10 +84,10 @@ class FlatpakPlanTests(FlatpakProduct):
         self.assertTrue(all(lane['flatpak'] and not lane['node'] for lane in lanes))
 
     def test_a_private_repository_builds_arm64_on_the_linux_pool(self):
-        # The Studio has no x86_64 pool, so only that architecture stays hosted.
+        # The build must match the processor, so this lane never lands on the X64 machine.
         lanes = plan(self.config(), is_private=True)['lanes']
         self.assertEqual([(lane['arch'], lane['runner']) for lane in lanes],
-                         [('x86_64', 'ubuntu-latest'), ('aarch64', toolchains.load()['runners']['linux'])])
+                         [('x86_64', 'ubuntu-latest'), ('aarch64', toolchains.load()['runners']['linux_arm64'])])
 
 
 @patch('studio.flatpak.tool_path', lambda name: f'/tools/{name}')

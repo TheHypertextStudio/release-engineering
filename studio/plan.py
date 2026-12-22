@@ -38,16 +38,18 @@ def runners(is_private):
 
     One rule decides: a public repository runs on GitHub-hosted runners, which cost it
     nothing, and a private repository runs on the Studio's self-hosted pools, which
-    studio/toolchains.json names once. Android builds take the Linux pool: the pinned Android
-    Gradle Plugin fetches Google's own Linux ARM64 aapt2. A fork's pull request to a public
+    studio/toolchains.json names once. The Linux pool has ARM64 and
+    X64 machines and a job runs on whichever is free, so only a job whose output depends on the
+    processor names one. Android builds take that pool too: the pinned Android Gradle Plugin
+    fetches Google's own aapt2 for either processor. A fork's pull request to a public
     repository therefore never reaches a Studio machine either. Release jobs keep their hosted
     machines.
     """
     pins = toolchains.load()
     if is_private:
         pools = pins['runners']
-        return {'linux': pools['linux'], 'mac': pools['macos']}
-    return {'linux': LINUX, 'mac': pins['xcode_runner']}
+        return {'linux': pools['linux'], 'linux_arm64': pools['linux_arm64'], 'mac': pools['macos']}
+    return {'linux': LINUX, 'linux_arm64': FLATPAK_ARCHITECTURES['aarch64'], 'mac': pins['xcode_runner']}
 
 
 def _lanes(item, root, machines):
@@ -72,9 +74,8 @@ def _lanes(item, root, machines):
     if item['kind'] == 'dotnet':
         lane['runner'] = WINDOWS
     if item['kind'] == 'flatpak':
-        arm = machines['linux'] if isinstance(machines['linux'], dict) else FLATPAK_ARCHITECTURES['aarch64']
         return [{**lane, 'arch': 'x86_64', 'runner': FLATPAK_ARCHITECTURES['x86_64']},
-                {**lane, 'arch': 'aarch64', 'runner': arm}]
+                {**lane, 'arch': 'aarch64', 'runner': machines['linux_arm64']}]
     return [lane]
 
 
