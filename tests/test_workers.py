@@ -48,6 +48,11 @@ class WorkerTests(unittest.TestCase):
         (self.root / 'studio.yaml').write_text(PRODUCT)
         self.config = load_config(self.root / 'studio.yaml')
         self.license, self.website = self.config.components
+        # The real reader needs the installed Cloudflare CLI; its own test covers it.
+        self.settings = {}
+        reader = patch('studio.workers._text_bindings', lambda config, environment: self.settings.get(environment, {}))
+        reader.start()
+        self.addCleanup(reader.stop)
 
     def test_the_worker_configuration_is_found_by_its_native_name(self):
         self.assertEqual(workers.config_path(self.root, self.license), self.root / 'web/worker/cloudflare.config.ts')
@@ -156,6 +161,65 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(bundle[:3], ['env', 'APP_URL=https://staging.example', 'STUDIO_ENVIRONMENT=staging'])
         (build, _), _ = workers.build_steps(self.root, self.license, 'production')
         self.assertEqual(build[:3], ['env', 'APP_URL=https://example.app', 'STUDIO_ENVIRONMENT=production'])
+
+    def test_a_cf_build_sees_its_workers_plain_text_settings(self):
+        self.settings = {'staging': {'APP_URL': 'https://staging.example', 'NODE_OPTIONS': '--inspect'},
+                         'production': {'APP_URL': 'https://example.app'}}
+        (build, _), (output, _) = workers.build_steps(self.root, self.website, 'staging')
+        self.assertEqual(build, ['env', 'APP_URL=https://staging.example', 'STUDIO_ENVIRONMENT=staging', 'pnpm', 'run', 'build'])
+        self.assertEqual(output[:3], ['env', 'APP_URL=https://staging.example', 'STUDIO_ENVIRONMENT=staging'])
+        (build, _), _ = workers.build_steps(self.root, self.website, 'production')
+        self.assertEqual(build[:3], ['env', 'APP_URL=https://example.app', 'STUDIO_ENVIRONMENT=production'])
+
+    def _write_containers(self, environment, *containers):
+        output = self.root / 'web/worker/.cloudflare/output/v1'
+        (output / 'workers/default').mkdir(parents=True, exist_ok=True)
+        (output / 'config.json').write_text(json.dumps({'settings': {'accountId': 'account-1'}}))
+        (output / 'workers/default/worker.config.json').write_text(json.dumps({'name': f'api-{environment}'}))
+        paths = []
+        for container in containers:
+            paths.append(output / 'containers' / container['name'] / 'container.config.json')
+            paths[-1].parent.mkdir(parents=True, exist_ok=True)
+            paths[-1].write_text(json.dumps(container))
+        return paths
+
+    def test_the_candidate_pushes_the_images_cf_built_and_names_them_in_its_output(self):
+        single, several = self._write_containers(
+            'staging', {'name': 'server', 'maxInstances': 2, 'image': {'localReference': 'cloudflare-build/1/server:2'}},
+            {'name': 'tasks', 'schedulingPolicy': 'durable-object',
+             'images': {'small': {'localReference': 'cloudflare-build/1/tasks-small:2'}, 'large': {'reference': 'registry.example/large:1'}}})
+        calls = []
+        workers.push_built_images(self.root, self.license, 'staging', 'a' * 40, runner=lambda command, **kwargs: calls.append(
+            (command, kwargs.get('env', {}).get('CLOUDFLARE_ACCOUNT_ID'))))
+        server, small = 'api-staging-server:' + 'a' * 40, 'api-staging-tasks-small:' + 'a' * 40
+        self.assertEqual(calls, [
+            (['docker', 'tag', 'cloudflare-build/1/server:2', server], None),
+            (['/tools/cf', 'containers', 'push', '--mode', 'staging', '--tag', server], 'account-1'),
+            (['docker', 'tag', 'cloudflare-build/1/tasks-small:2', small], None),
+            (['/tools/cf', 'containers', 'push', '--mode', 'staging', '--tag', small], 'account-1')])
+        self.assertEqual(json.loads(single.read_text()), {
+            'name': 'server', 'maxInstances': 2, 'image': {'reference': 'registry.cloudflare.com/account-1/' + server}})
+        self.assertEqual(json.loads(several.read_text())['images'], {
+            'small': {'reference': 'registry.cloudflare.com/account-1/' + small}, 'large': {'reference': 'registry.example/large:1'}})
+        # Every image now sits in a registry, so nothing is left to push.
+        workers.push_built_images(self.root, self.license, 'staging', 'b' * 40, runner=None)
+
+    def test_a_cf_candidate_packs_the_pushed_images_not_the_local_ones(self):
+        import zipfile
+        from studio import ci
+        output = self.root / 'candidate'
+        (output / 'license').mkdir(parents=True)
+        def execute(command, cwd=None, **keywords):
+            if 'build' in command:
+                environment = command[command.index('--mode') + 1]
+                self._write_containers(environment, {'name': 'server', 'image': {'localReference': f'local:{environment}'}})
+        with patch('studio.ci.execute', execute):
+            entries = ci._worker_candidate(self.config, self.license, output / 'license', output, 'a' * 40)
+        for entry, environment in zip(entries, workers.ENVIRONMENTS):
+            with zipfile.ZipFile(output / entry['path']) as archive:
+                name, = (name for name in archive.namelist() if name.endswith('container.config.json'))
+                self.assertEqual(json.loads(archive.read(name))['image'],
+                                 {'reference': f'registry.cloudflare.com/account-1/api-{environment}-server:' + 'a' * 40})
 
     def test_the_candidate_pushes_each_environments_container_image_and_pins_it(self):
         (self.root / 'web/worker/cloudflare.config.ts').unlink()
@@ -368,7 +432,7 @@ class WorkerReleaseTests(unittest.TestCase):
             target = Path(cwd) / '.cloudflare/output/v1'
             target.mkdir(parents=True, exist_ok=True)
             (target / 'config.json').write_text('{}')
-        with patch('studio.ci.execute', build):
+        with patch('studio.ci.execute', build), patch('studio.workers._text_bindings', return_value={}):
             entries = ci._worker_candidate(Config(root, {}), self.component, output / 'coordinator', output, 'a' * 40)
         migrations, = [entry for entry in entries if entry['channel'] == 'migrations']
         with zipfile.ZipFile(output / migrations['path']) as archive:

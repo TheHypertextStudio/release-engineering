@@ -32,7 +32,7 @@ Products must not reimplement those operations.
 
 [The release sequence](docs/release-sequence.md) explains how a push becomes a
 candidate and how approved dependencies precede client publication.
-Company websites use pinned native pnpm, framework adapters and Wrangler commands
+Company websites use pinned native pnpm, framework adapters and `cf` commands
 in their own repositories, with conventional GitHub Actions and environment
 approvals. They do not use this engine for frontend candidate, cache, recovery
 or Mintlify inspection operations. Mintlify keeps its Git publisher and renderer.

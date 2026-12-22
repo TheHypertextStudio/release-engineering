@@ -81,7 +81,7 @@ The pools run each job in a fresh VM as an account without `sudo`, so a lane ste
 | --- | --- |
 | Apple | Xcode 27 on GitHub's `xcode-27` image, the Swift that ships with it, the iOS simulator device that tests run on, SwiftFormat 0.64.8, SwiftLint |
 | Android and Kotlin | Temurin JDK 21, the Gradle wrapper version, Android Gradle Plugin, Kotlin, ktlint, detekt, the accepted Android SDK licenses |
-| Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Wrangler, ESLint, Prettier |
+| Web and services | Node 24.20.0, pnpm 12.11.2, Turbo, Cloudflare's `cf` CLI with the Wrangler it builds through, ESLint, Prettier |
 | .NET | .NET SDK 10, installed by `actions/setup-dotnet` at the pinned version |
 | Linux desktop | GNOME runtime 51 on Freedesktop SDK 26.08, Rust 1.99.1 through rustup, ShellCheck |
 | Tooling | Python 3.14, Ruff |
@@ -269,16 +269,25 @@ Promotion of a `direct` app runs two steps in order, and the journal records eac
 
 ### Workers components
 
+Every Cloudflare project in the Studio uses `cf`, Cloudflare's CLI, and describes its Worker in `cloudflare.config.ts`. New projects start that way. Wrangler stays installed beside `cf`, which bundles through it, but no script, workflow or document tells anyone to run it when `cf` has the command. The Wrangler rows below keep an older project shipping until it moves, and nothing new may start on them. `cf migrate` drafts the move.
+
+Three habits keep a `cf` project simple:
+
+- A site or app whose framework `cf` would try to build itself keeps `cloudflare.config.ts`, `wrangler.config.ts` and a `package.json` with the two pins in its own `hosting` directory, which `deploy.config` names.
+- One configuration serves every environment through `mode`. An unknown mode fails, and no mode means local development, so forgetting it never reaches a hosted Worker.
+- `Env` comes from the configuration with `InferEnv`, so nothing generated needs to be committed or refreshed.
+
 A `cloudflare-worker` or `static-site` component needs no build facts. The engine finds its configuration by name in the component directory, in this order: `cloudflare.config.ts`, `wrangler.jsonc`, `wrangler.json`, `wrangler.toml`, `wrangler.config.ts`. `deploy.config` names a configuration in another directory, such as `hosting/cloudflare.config.ts`. A `build` script in the component's `package.json` runs first when it exists, so a site builds its pages before the Worker output.
 
 | Configuration | Build, once per environment | Promotion |
 | --- | --- | --- |
 | `cloudflare.config.ts` | `cf build --mode <environment>`, which writes a self-contained `.cloudflare/output/v1` with the static assets | `cf deploy --prebuilt --mode <environment> --provision=false` |
+| `cloudflare.config.ts` with a container that has a Dockerfile | The same build, in which `cf` also builds each image, then `cf containers push` to the account's Cloudflare registry, tagged with the source revision. The output names the pushed images instead of the local ones | The same deployment |
 | Any Wrangler configuration | `wrangler deploy --dry-run --env <environment> --outdir .studio/worker/<environment>` | `wrangler deploy --no-bundle --env <environment>` with the reviewed configuration |
 | A JSON, JSONC or TOML Wrangler configuration with `assets.directory` | The same dry run, then a copy of the assets directory into the output's `assets` | The same deployment with `--assets assets` |
 | A JSON, JSONC or TOML Wrangler configuration whose environment declares `containers` built from a Dockerfile | The same dry run, then `docker build --platform linux/amd64` of each image and `wrangler containers push` to the account's Cloudflare registry, tagged with the source revision | The same deployment, with the reviewed configuration naming the pushed images instead of the Dockerfiles |
 
-Each build step of an environment receives `STUDIO_ENVIRONMENT` set to `staging` or `production`. A Wrangler Worker's build steps also receive that environment's plain-text `vars`, except names the runner owns, so a framework that inlines public settings at build time, such as Next.js or Vite, builds each environment with the values that environment serves. The values are declared once, beside the Worker that serves them. A Worker script with an assets directory, such as a Next.js app built by OpenNext, carries its assets in the candidate as an assets-only Worker does. A container image is built once per environment by the candidate and never at promotion.
+Each build step of an environment receives `STUDIO_ENVIRONMENT` set to `staging` or `production`. They also receive the plain-text settings that environment's Worker declares, as `bindings.text` in `cloudflare.config.ts` or `vars` in a Wrangler configuration, except names the runner owns, so a framework that inlines public settings at build time, such as Next.js or Vite, builds each environment with the values that environment serves. The values are declared once, beside the Worker that serves them. Because the engine reads `cloudflare.config.ts` before the first build step, that file must not import anything the build creates. A Worker script with an assets directory, such as a Next.js app built by OpenNext, carries its assets in the candidate as an assets-only Worker does. A container image is built once per environment by the candidate and never at promotion.
 
 An assets-only Worker has no script, so it carries no `STUDIO_SOURCE_SHA` variable, and its `health_url` probe checks only that production answers. A repository with several Workers declares one component per Worker, each naming its configuration in `deploy.config`, and the components may share a directory. The environments are always `staging` and `production`. A component that declares no `distribution` ships nowhere, so its lane bundles a Wrangler configuration as written, without `--env`, and the configuration needs neither environment. The candidate builds both outputs, deploys `staging` at once, and keeps `production` for promotion, which deploys it without rebuilding and then probes the component's `health_url`. An update host must use `cloudflare.config.ts`, because only the Build Output Specification carries its static assets with the Worker.
 
