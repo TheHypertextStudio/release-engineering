@@ -3,6 +3,7 @@
   "xcode": "27.2",
   "xcode_build": "27B52",
   "xcode_runner": "xcode-27",
+  "spare_mac": {"runner": "macos-26-intel", "xcode": "26.6"},
   "runners": {
     "linux": {"group": "studio-linux", "labels": ["self-hosted", "Linux", "studio-linux"]},
     "linux_arm64": {"group": "studio-linux", "labels": ["self-hosted", "Linux", "ARM64", "studio-linux"]},

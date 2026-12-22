@@ -351,6 +351,8 @@ A component whose production host sits behind Cloudflare Access declares `health
 
 GitHub cancels a job when no hosted runner takes it in time, which happens when the organization's shared hosted capacity is full. The `studio` job starts a `health` run when it sees a cancelled job, and the `dropped` job in that run restarts the ones GitHub dropped. The schedule runs the same job, so a request that is lost is caught within six hours. It reads GitHub's stated reason, so a run that somebody stopped or a newer push replaced stays stopped. It restarts only the newest run of a branch, only while its pull request is open, and at most twice.
 
+GitHub's Apple silicon Macs run short most often. Its Intel Macs are separate capacity, so the second attempt of a hosted Mac lane runs on `spare_mac` from `studio/toolchains.json`, and the third goes back to `xcode_runner`. The spare image carries an older Xcode, 26.6. Only script and web components with `platform: macos` have a spare. `macos` and `ios` components, candidates and installers never leave the pinned Xcode, and neither do Swift packages, because Curfew's package tests stalled on an Intel Mac. Attempts count for the whole run, so a second attempt that somebody starts by hand uses the spare Mac too.
+
 ## Enforcement
 
 The conformance gate runs first in every `product.yml` run, so a non-conforming change cannot pass CI. On the public product repositories, a repository ruleset requires the `studio` check, rebase-only merges and no direct pushes to `main`. GitHub enforces that ruleset, so nobody can bypass it.
