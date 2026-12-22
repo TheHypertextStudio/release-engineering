@@ -112,6 +112,7 @@ def plan(config, is_private=None):
                       for level in emulator.get('api_levels', []) for variant in variants or ['']]
         emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device, 'profile': ''}
                       for device in emulator.get('managed_devices', []) for variant in variants or ['debug']]
+    app_store = any(packaged(item) and item['distribution'] == 'app-store' for item in components)
     return {
         'lanes': lanes,
         'emulators': emulators,
@@ -119,7 +120,7 @@ def plan(config, is_private=None):
         'apple': any(lane['apple'] for lane in lanes),
         'node_lanes': any(lane['node'] for lane in lanes),
         'java_lanes': any(lane['java'] for lane in lanes),
-        'app_store': any(packaged(item) and item['distribution'] == 'app-store' for item in components),
+        'app_store': app_store,
         'direct': any(item.get('distribution') == 'direct' for item in components),
         'google_cloud': uses_google_cloud(config),
         'health': any(item.get('health_url') or judged_by_vitals(item) for item in components),
@@ -130,7 +131,9 @@ def plan(config, is_private=None):
         'mac_runner': machines['mac'],
         # The candidate builds every packaged component on one machine, which is a Mac when any is Apple.
         'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
-        'promote_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
+        # Promotion moves reviewed bytes. Only the App Store upload needs Apple's tools, so a direct
+        # download never waits for a Mac.
+        'promote_runner': machines['mac'] if app_store else machines['linux'],
         # The signed installer copies the app into /Applications, which a pool's job account
         # cannot write, so it stays on the hosted Xcode image.
         'installer_runner': toolchains.load()['xcode_runner'],

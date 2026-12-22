@@ -647,9 +647,20 @@ jobs:
       - name: Install the exact candidate runtime
         working-directory: .
         run: python -I -m pip install --disable-pip-version-check --force-reinstall ./engine
+      # The candidate's own engine runs here, and an older one asks for Xcode whenever a product has
+      # an Apple component. This step leaves Apple's tools out on Linux, where nothing uses them.
       - name: Prepare the reviewed toolchain
         working-directory: source
-        run: python -I -m studio.ci_setup --candidate "$RUNNER_TEMP/studio/candidate" --source .
+        run: |
+          python -I - <<'PYTHON'
+          import sys
+          from pathlib import Path
+          from studio import ci_setup, toolchains
+          from studio.config import load_config
+          kinds = {item['kind'] for item in load_config(Path('studio.yaml').resolve()).components}
+          ci_setup.sign_in_to_packages()
+          toolchains.ensure(kinds if sys.platform == 'darwin' else kinds - toolchains.APPLE)
+          PYTHON
       - name: Authenticate the product workload identity
         if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_PRODUCTION_WIF_PROVIDER != '' && vars.STUDIO_PRODUCTION_SERVICE_ACCOUNT != ''
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed

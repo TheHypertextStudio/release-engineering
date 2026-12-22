@@ -72,6 +72,17 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result['candidate_runner'], pools['linux'])
         self.assertEqual(result['promote_runner'], pools['linux'])
 
+    def test_only_an_app_store_upload_needs_a_mac_to_promote(self):
+        config = self.load()
+        app = {'id': 'app', 'kind': 'macos', 'path': '.', 'project': 'App.xcodeproj', 'scheme': 'App',
+               'app_store_id': '1'}
+        for is_private in (True, False):
+            for distribution, machine in (('direct', 'linux_runner'), ('app-store', 'mac_runner')):
+                with patch.object(type(config), 'components', [{**app, 'distribution': distribution}]):
+                    result = plan(config, is_private=is_private)
+                self.assertEqual(result['promote_runner'], result[machine], distribution)
+                self.assertEqual(result['candidate_runner'], result['mac_runner'])
+
     def test_only_a_job_whose_output_depends_on_the_processor_names_one(self):
         # An idle X64 machine takes any job that leaves the processor out.
         pools = toolchains.load()['runners']
