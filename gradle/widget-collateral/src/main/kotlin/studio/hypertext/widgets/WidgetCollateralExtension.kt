@@ -50,9 +50,9 @@ abstract class WidgetCollateralExtension
         abstract val appearances: ListProperty<String>
 
         /**
-         * A class in `src/widgetCollateral` that fills the app with sample data. It needs a public
-         * `prepare(context: android.content.Context)` and no constructor arguments, and it runs inside the
-         * app before anything is captured. Without one, widgets show their `providePreview` content.
+         * A class in `src/widgetCollateral` that implements `CollateralDemo` and fills the app with sample
+         * data. It needs a constructor with no arguments. Without one, widgets show their `providePreview`
+         * content.
          */
         abstract val demo: Property<String>
 
@@ -158,35 +158,93 @@ internal data class Placed(
     val rows: Int?,
 )
 
-/** A recording: what a person does, one step after another. */
+/**
+ * What a person does, one step after another.
+ *
+ * A control is found by its `text`, or by its `name`: the `Modifier.testTag` the app gives it. Names
+ * work in every language, and only in windows whose root turns on `testTagsAsResourceId`.
+ */
+abstract class StepsSpec {
+    internal val steps = mutableListOf<Map<String, Any>>()
+
+    /** Taps a control, found by its visible text or content description, or by its name. */
+    fun tap(
+        text: String? = null,
+        name: String? = null,
+    ) = on("tap", text, name)
+
+    /** Puts [input] in the text field called [name]. */
+    fun type(
+        input: String,
+        name: String,
+    ) = on("type", null, name, "input" to input)
+
+    /** Scrolls the list on screen down until it shows a control. */
+    fun scrollTo(
+        text: String? = null,
+        name: String? = null,
+    ) = on("scroll", text, name)
+
+    /** Waits until a control is on screen. */
+    fun waitFor(
+        text: String? = null,
+        name: String? = null,
+    ) = on("wait", text, name)
+
+    /** Runs the app's own code: a class in `src/widgetCollateral` that implements `CollateralStep`. */
+    fun run(className: String) {
+        steps += mapOf("do" to "run", "class" to className)
+    }
+
+    fun back() {
+        steps += mapOf("do" to "back")
+    }
+
+    /** Returns to the home screen. */
+    fun home() {
+        steps += mapOf("do" to "home")
+    }
+
+    fun pause(seconds: Double) {
+        steps += mapOf("do" to "pause", "seconds" to seconds)
+    }
+
+    private fun on(
+        action: String,
+        text: String?,
+        name: String?,
+        vararg more: Pair<String, Any>,
+    ) {
+        require((text == null) != (name == null)) { "A $action step needs either a text or a name" }
+        steps += mapOf("do" to action, if (name != null) "name" to name else "text" to text!!, *more)
+    }
+}
+
+/** What a person does on a widget's setup screen. */
+class SetupSpec internal constructor() : StepsSpec()
+
+/** A recording. */
 abstract class VideoSpec
     @Inject
     constructor(
         private val name: String,
-    ) : Named {
+    ) : StepsSpec(),
+        Named {
         override fun getName() = name
 
         /** The declared screen the recording starts on; an empty page when unset. */
         abstract val screen: Property<String>
-        internal val steps = mutableListOf<Map<String, Any>>()
 
-        /** Opens the launcher's widget picker, finds the widget and adds it. */
-        fun addFromPicker(widget: String) {
-            steps += mapOf("do" to "add", "widget" to widget)
-        }
-
-        /** Taps the visible text or content description. */
-        fun tap(text: String) {
-            steps += mapOf("do" to "tap", "text" to text)
-        }
-
-        /** Returns to the home screen. */
-        fun home() {
-            steps += mapOf("do" to "home")
-        }
-
-        fun pause(seconds: Double) {
-            steps += mapOf("do" to "pause", "seconds" to seconds)
+        /**
+         * Opens the launcher's widget picker, finds the widget and adds it. A widget that opens a setup
+         * screen needs [setup], whose last step finishes that screen.
+         */
+        fun addFromPicker(
+            widget: String,
+            setup: Action<SetupSpec>? = null,
+        ) {
+            val steps = SetupSpec().also { setup?.execute(it) }.steps
+            this.steps += mapOf("do" to "add", "widget" to widget, "setup" to steps)
         }
     }
 

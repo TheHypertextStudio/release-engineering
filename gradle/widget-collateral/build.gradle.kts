@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "studio.hypertext"
-version = "0.3.0"
+version = "0.4.0"
 
 dependencies {
     // The product's own Android Gradle Plugin is on the classpath when this plugin runs.

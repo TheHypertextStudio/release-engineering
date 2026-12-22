@@ -62,7 +62,7 @@ class JobsTest {
         assertEquals(listOf("home"), stage(videos = false)["capture"])
         assertEquals(emptyList<Any>(), stage(videos = true)["capture"])
         assertEquals(
-            listOf(mapOf("do" to "add", "widget" to "clock")),
+            listOf(mapOf("do" to "add", "widget" to "clock", "setup" to emptyList<Any>())),
             stage(videos = true).list("videos").single()["steps"],
         )
     }
@@ -86,6 +86,37 @@ class JobsTest {
         collateral.videos.named("add") { screen.set("hoem") }
         val wrongScreen = assertThrows(IllegalArgumentException::class.java) { collateral.stageJob(videos = true) }
         assertTrue(wrongScreen.message!!, "\"hoem\"" in wrongScreen.message!!)
+    }
+
+    @Test
+    fun `setup steps travel with the widget they set up`() {
+        collateral.videos.register("add") {
+            addFromPicker("clock") {
+                tap(name = "clock-setup.24-hour")
+                type("Lisbon", name = "clock-setup.city")
+                run("app.PickCity")
+                tap("Done")
+            }
+            home()
+        }
+        val (add, home) = stage(videos = true).list("videos").single().list("steps")
+        assertEquals(
+            listOf(
+                mapOf("do" to "tap", "name" to "clock-setup.24-hour"),
+                mapOf("do" to "type", "name" to "clock-setup.city", "input" to "Lisbon"),
+                mapOf("do" to "run", "class" to "app.PickCity"),
+                mapOf("do" to "tap", "text" to "Done"),
+            ),
+            add["setup"],
+        )
+        assertEquals("home", home["do"])
+    }
+
+    @Test
+    fun `a step names one control, one way`() {
+        val video = collateral.videos.create("add")
+        assertThrows(IllegalArgumentException::class.java) { video.tap() }
+        assertThrows(IllegalArgumentException::class.java) { video.tap(text = "Done", name = "clock-setup.done") }
     }
 
     private fun previews(): List<Map<String, Any?>> =
