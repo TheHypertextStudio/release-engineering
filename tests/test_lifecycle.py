@@ -563,6 +563,25 @@ class LifecycleTests(unittest.TestCase):
                 run(config, 'setup', runner=lambda argv, cwd: 0)
             ensure.assert_called_once_with({'cloud-run'})
 
+    def test_setup_tries_a_failed_component_once_more_and_a_build_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'studio.yaml').write_text(CONFIG)
+            config = load_config(root / 'studio.yaml')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'), \
+                    patch('studio.lifecycle.time.sleep') as sleep:
+                results = iter([1, 0])
+                run(config, 'setup', runner=lambda argv, cwd: next(results))
+                self.assertEqual((list(results), sleep.call_count), ([], 1))
+                calls = []
+                with self.assertRaisesRegex(RuntimeError, 'setup failed'):
+                    run(config, 'setup', runner=lambda argv, cwd: calls.append(argv) or 1)
+                self.assertEqual(len(calls), 2)
+                calls.clear()
+                with self.assertRaisesRegex(RuntimeError, 'build failed'):
+                    run(config, 'build', gate=False, runner=lambda argv, cwd: calls.append(argv) or 1)
+                self.assertEqual(len(calls), 1)
+
     def test_provision_requires_environment(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'studio.yaml'
