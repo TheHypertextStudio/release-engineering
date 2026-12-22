@@ -75,7 +75,7 @@ The pools run each job in a fresh VM as an account without `sudo`, so a lane ste
 
 ## Toolchains
 
-`studio/toolchains.json` is the only toolchain pin for every product. `./run setup` installs exactly these versions, and `./run doctor` fails on any other.
+`studio/toolchains.json` is the only toolchain pin for every product. `./run setup` installs exactly these versions, and `./run doctor` fails on any other. When a component's setup fails, `./run setup` waits 15 seconds and tries it once more, because a package registry sometimes refuses a single download.
 
 | Platform | Pinned tools |
 | --- | --- |

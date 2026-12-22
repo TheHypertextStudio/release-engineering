@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 import yaml
 
@@ -14,6 +15,7 @@ from .config import IMAGE_PINS, XCODE, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
 WEB = toolchains.WEB
+SETUP_RETRY_SECONDS = 15
 DOTNET = ['--configuration', 'Release', '-warnaserror', '-maxcpucount:2']
 
 
@@ -436,7 +438,14 @@ def _component_commands(config, item, action, cwd, runner, target=None):
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
     for command, directory in steps:
-        if runner(command, directory):
+        failed = runner(command, directory)
+        if failed and action == 'setup':
+            # Setup only downloads, and a registry that refuses one request usually answers the next.
+            print(f'studio: setup failed for component {item["id"]}; trying once more in {SETUP_RETRY_SECONDS} seconds',
+                  file=sys.stderr, flush=True)
+            time.sleep(SETUP_RETRY_SECONDS)
+            failed = runner(command, directory)
+        if failed:
             raise RuntimeError(f'{action} failed for component {item["id"]}')
         results.append(command)
     return results
