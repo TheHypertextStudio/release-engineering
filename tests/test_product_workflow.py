@@ -255,6 +255,18 @@ class ProductPipelineTests(unittest.TestCase):
             self.assertNotIn(forbidden, runs)
         self.assertIn('steps.candidate.outputs.tooling_revision', str(promote['steps']))
 
+    def test_the_live_engine_checks_a_candidate_before_its_own_engine_or_any_credential(self):
+        steps = self.jobs['promote']['steps']
+        order = {step.get('name'): position for position, step in enumerate(steps)}
+        check = steps[order['Validate reviewed policy and toolchain before credentials']]
+        self.assertEqual(check['env']['LIVE_ENGINE'], '${{ needs.plan.outputs.tooling_revision }}')
+        self.assertIn('--validate-only --live-engine "$LIVE_ENGINE"', check['run'])
+        self.assertEqual(steps[order['Restore the candidate implementation']]['with']['fetch-depth'], '0')
+        position = order['Validate reviewed policy and toolchain before credentials']
+        self.assertLess(order['Install the engine'], position)
+        self.assertLess(position, order['Install the exact candidate runtime'])
+        self.assertNotIn('secrets.', str(steps[:position + 1]))
+
     def test_package_write_belongs_to_production_promotion_only(self):
         for name, job in self.jobs.items():
             permissions = job.get('permissions', {})
