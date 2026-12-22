@@ -101,6 +101,7 @@ class ProductPipelineTests(unittest.TestCase):
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
                    'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'reconcile': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
+                   'dropped': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'diagnose': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
                    'tracks': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
         for name, runs_on in planned.items():
@@ -337,6 +338,18 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(step['env'], {'CLOUDFLARE_ACCESS_CLIENT_ID': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}',
                                        'CLOUDFLARE_ACCESS_CLIENT_SECRET': '${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}'})
         self.assertEqual(self.jobs['plan']['outputs']['health_access'], '${{ steps.plan.outputs.health_access }}')
+
+    def test_jobs_github_drops_are_rerun(self):
+        dropped = self.jobs['dropped']
+        self.assertIn("github.event_name == 'schedule'", dropped['if'])
+        self.assertIn("github.event.inputs.action == 'health'", dropped['if'])
+        self.assertEqual(dropped['permissions'], {'contents': 'read', 'actions': 'write'})
+        self.assertIn('studio.dropped', dropped['steps'][-1]['run'])
+        ask = self.jobs['studio']['steps'][0]
+        self.assertIn("!cancelled() && contains(needs.*.result, 'cancelled')", ask['if'])
+        self.assertIn('studio.yml/dispatches', ask['run'])
+        # A lost request must not replace the verdict of the check itself.
+        self.assertEqual(ask['continue-on-error'], 'true')
 
     def test_aggregate_check_fails_when_any_job_failed(self):
         studio = self.jobs['studio']
