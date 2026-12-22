@@ -17,3 +17,9 @@ Do not rebuild during promotion. Preserve failed, partial, and Apple-pending
 states. Never weaken acceptance requirements to make a product releasable.
 
 Record implementation and external acceptance separately in docs/rollout.md.
+
+## Pull requests
+
+A pull request exists to give other developers understanding. Write every description from
+[the Studio's template](https://github.com/TheHypertextStudio/.github/blob/main/.github/pull_request_template.md),
+which never appears in a clone, and match its depth to the size of the change.
