@@ -301,6 +301,8 @@ provider permissions or new release workflow. Local checks establish implementat
 consumer integration and credentialed cache acceptance remain separate external observations.
 
 - The `homebrew-tap` kind styles and tests a tap's casks and installs each one
-  from the commit on a clean hosted Mac. The `dotnet` kind checks and tests a
+  from the commit on a clean hosted Mac. It then installs each app's previous
+  version, upgrades it, and checks the new version's signature and notarization.
+  The `dotnet` kind checks and tests a
   .NET project on hosted Windows. The launcher now also finds `python`, so
   every product copies the new `run` once.
