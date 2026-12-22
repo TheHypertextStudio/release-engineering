@@ -113,7 +113,7 @@ def _pnpm_install(component):
     return ['pnpm', 'install', '--no-frozen-lockfile' if component.get('_refresh_lockfile') else '--frozen-lockfile']
 
 
-def _connected(component, wrapper, target):
+def _connected(component, wrapper, target, root=None):
     """Instrumented tests on a declared emulator variant or Gradle Managed Device, never an undeclared one."""
     emulator = component.get('emulator') if component['kind'] == 'gradle' else None
     if not emulator:
@@ -129,7 +129,11 @@ def _connected(component, wrapper, target):
                        '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', wrapper=wrapper)
     if variant:
         return _gradle(f'connected{variant[:1].upper()}{variant[1:]}AndroidTest', wrapper=wrapper)
-    return _gradle('connectedCheck', wrapper=wrapper)
+    # Benchmark modules time and record a release build, and the benchmark library fails any timing on an
+    # emulator. `./run baseline-profile` records them on its own device instead.
+    modules = sorted({path.parent.name for path in Path(root).glob('benchmark/*/build.gradle*')}) if root else []
+    return _gradle('connectedCheck', *(item for name in modules
+                                       for item in ('--exclude-task', f'benchmark:{name}:connectedCheck')), wrapper=wrapper)
 
 
 def native_command(component, action, wrapper='./gradlew', root=None, target=None):
@@ -178,7 +182,7 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
                        '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1',
                        '-Pandroid.experimental.testOptions.managedDevices.deviceLockTimeoutMinutes=120', wrapper=wrapper)
     if action == 'connected':
-        return _connected(component, wrapper, target or {})
+        return _connected(component, wrapper, target or {}, root)
     if action == 'build':
         profile = build.get('profile')
         if profile == 'cloudflare-worker':
