@@ -54,8 +54,10 @@ def committed(root, component):
 
 def check_committed(root, component):
     """The app's own code is in both committed profiles; libraries alone would leave its screens uncompiled."""
-    # An app without any profile passes until each of the Studio's Play apps has recorded its first one.
-    for path in committed(root, component):
+    paths = committed(root, component)
+    if not paths:
+        raise ConfigError(f'{component["id"]} has no Baseline Profile; {REMEDY}')
+    for path in paths:
         module = path.parents[4]
         # Without this in the app's own build, only the recording reads src/main and a release silently omits the profile.
         if not re.search(r'(?m)^\s*mergeIntoMain\s*=\s*true\b', _build_file(module)):

@@ -431,8 +431,7 @@ def _gradle_candidate(config, component, directory, output, version, code):
                     expected_version_code=code,
                     expected_version_name=version,
                 )
-            if baseline_profiles.committed(config.root, component):
-                baseline_profiles.verify_bundle(bundles[0])
+            baseline_profiles.verify_bundle(bundles[0])
         except ValueError as error:
             raise CandidateError(str(error)) from error
         target = directory / 'app-release.aab'
