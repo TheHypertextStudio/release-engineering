@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -266,6 +267,20 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertLess(order['Install the engine'], position)
         self.assertLess(position, order['Install the exact candidate runtime'])
         self.assertNotIn('secrets.', str(steps[:position + 1]))
+
+    def test_promotion_prepares_apple_tools_only_on_a_mac(self):
+        from studio import toolchains
+        steps = self.jobs['promote']['steps']
+        script = next(step['run'] for step in steps if step.get('name') == 'Prepare the reviewed toolchain')
+        program = script.split("<<'PYTHON'\n", 1)[1].rsplit('PYTHON', 1)[0]
+        components = [{'kind': 'macos'}, {'kind': 'swiftpm'}, {'kind': 'static-site'}]
+        for platform, kinds in (('linux', {'static-site'}), ('darwin', {'macos', 'swiftpm', 'static-site'})):
+            with patch('sys.platform', platform), patch('studio.config.load_config') as load, \
+                 patch('studio.ci_setup.sign_in_to_packages') as sign_in, patch.object(toolchains, 'ensure') as ensure:
+                load.return_value.components = components
+                exec(compile(program, 'prepare', 'exec'), {})
+            ensure.assert_called_once_with(kinds)
+            sign_in.assert_called_once_with()
 
     def test_package_write_belongs_to_production_promotion_only(self):
         for name, job in self.jobs.items():
