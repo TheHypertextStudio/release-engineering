@@ -20,3 +20,15 @@ gradlePlugin {
         description = "Widget previews, home screen screenshots and videos from an app's real widgets."
     }
 }
+
+publishing {
+    repositories {
+        // scripts/publish-gradle-plugins.sh passes the checkout of the `maven` branch.
+        providers.gradleProperty("studio.maven").orNull?.let { folder ->
+            maven {
+                name = "studio"
+                url = uri(folder)
+            }
+        }
+    }
+}

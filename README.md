@@ -45,6 +45,9 @@ and `HypertextCollateral` for deterministic collateral demo-mode isolation and
 story beat IPC (`HYPERTEXT_COLLATERAL_*`). Store targets link only `Distribution`
 (and optionally `HypertextCollateral`). Curfew remains direct-only.
 
+[The widget collateral plugin](gradle/widget-collateral/README.md) makes marketing
+images and videos of an Android app's widgets, on Android's real home screen.
+
 A product holds no pin to this repository. Its `run` launcher and its
 `.github/workflows/studio.yml` are byte-for-byte copies of `templates/run` and
 `templates/studio.yml`, and both follow the `v1` tag. After this repository's CI
