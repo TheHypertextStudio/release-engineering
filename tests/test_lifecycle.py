@@ -338,6 +338,14 @@ class LifecycleTests(unittest.TestCase):
     def test_connected_tests_run_on_declared_emulators_only(self):
         self.assertEqual(native_command({'kind': 'gradle', 'emulator': {'api_levels': [34]}}, 'connected'), ['./gradlew', 'connectedCheck', '--max-workers=2', '--no-daemon'])
 
+    def test_connected_tests_leave_benchmark_modules_to_the_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory) / 'benchmark/app'
+            module.mkdir(parents=True)
+            (module / 'build.gradle.kts').write_text('')
+            command = native_command({'kind': 'gradle', 'emulator': {'api_levels': [33]}}, 'connected', root=Path(directory))
+        self.assertEqual(command[:4], ['./gradlew', 'connectedCheck', '--exclude-task', 'benchmark:app:connectedCheck'])
+
     def test_gradle_dev_installs_an_app_or_runs_a_service(self):
         self.assertEqual(native_command({'kind': 'gradle', 'application_id': 'app.logdate'}, 'dev'),
                          ['./gradlew', 'installDebug', '--max-workers=2', '--no-daemon'])
