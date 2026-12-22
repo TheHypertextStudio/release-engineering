@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -302,6 +303,25 @@ class SummaryRenderingTests(unittest.TestCase):
             text = (Path(tmp) / 'review.md').read_text(encoding='utf-8')
         self.assertIn('### Install and test', text)
         self.assertIn('[Download build](https://play.google.com/store/apps/details?id=studio.hypertext.apps.docket&ah=9)', text)
+
+    def test_the_production_record_stays_off_the_public_releases_page_and_still_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = SimpleNamespace(digest='b' * 64, path=Path(tmp) / 'candidate.json', data={
+                'id': '99-1', 'version': '0.2.0', 'build_number': 7, 'source_sha': 'c' * 40,
+                'repository': 'TheHypertextStudio/demo', 'artifacts': []})
+            config = mock.MagicMock(product='demo')
+            config.__getitem__.side_effect = {'repository': 'TheHypertextStudio/demo', 'release': {}}.__getitem__
+            journal = SimpleNamespace(path=Path(tmp) / 'journal.json',
+                                      data={'operations': {'app:direct': {'state': 'completed'}}})
+            with mock.patch.object(ci, 'api', return_value=[]), mock.patch.object(ci, 'execute') as execute:
+                record = ci._publish_record(config, candidate, journal)
+            self.assertIn('--draft', execute.call_args_list[0].args[0])
+            release = {'tag_name': 'production-99-1', 'draft': True, 'published_at': None, 'body': json.dumps(record),
+                       'created_at': '2026-12-22T00:00:00Z', 'target_commitish': 'c' * 40}
+            following = SimpleNamespace(digest='d' * 64, path=None, data={**candidate.data, 'id': '100-1', 'source_sha': 'e' * 40})
+            with mock.patch.object(ci, 'api', return_value=[release]):
+                ci.write_review(following, tmp)
+            self.assertIn(f"compare/{'c' * 40}...{'e' * 40}", (Path(tmp) / 'review.md').read_text())
 
 
 if __name__ == '__main__':

@@ -260,9 +260,9 @@ A Mac app that cannot live in the App Sandbox, such as Curfew with its privilege
 
 ### Direct Mac releases
 
-Promotion of a `direct` app runs two steps in order, and the journal records each one so a retry resumes where the last run stopped.
+Promotion of a `direct` app runs two steps in order, and the journal records each one so a retry resumes where the last run stopped. The promotion journal and the `production-<candidate>` record are draft releases, because a public repository's releases page is its changelog.
 
-1. It creates the GitHub Release `v<version>` at the candidate's commit. The notes are `release-notes/<version>.md` at the product root, the one release notes convention for every product. The candidate copies that file when it exists, and promotion fails before any production step when it does not. The release carries the DMG as `<App>-v<version>.dmg` and the Sparkle ZIP, and promotion downloads both over HTTPS and compares their SHA-256 to the reviewed bytes. A retry that finds the release must find the same bytes.
+1. It creates the GitHub Release `v<version>` at the candidate's commit. The notes are `release-notes/<version>.md` at the product root, the one release notes convention for every product. Customers read them on the website and on GitHub, so they say what changed for the person using the product. The conformance gate refuses notes that name a database, server plumbing, an internal design, the release process, a commit or a pull request. The candidate copies that file when it exists, and promotion fails before any production step when it does not. The release carries the DMG as `<App>-v<version>.dmg` and the Sparkle ZIP, and promotion downloads both over HTTPS and compares their SHA-256 to the reviewed bytes. A retry that finds the release must find the same bytes.
 2. It deploys the update host. `release.macos.sparkle.host` names the `distribution: workers` component that serves the feed, and the engine adds the candidate's `appcast.xml` to that Worker's production assets at the path of `feed_url`. The host deploys after the release exists, so the feed never names a missing download.
 
 `TheHypertextStudio/homebrew-tap` pulls published GitHub Releases automatically on a schedule using its own built-in `GITHUB_TOKEN`, so no product repository holds cross-repository write credentials to the tap.

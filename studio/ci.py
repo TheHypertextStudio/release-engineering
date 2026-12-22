@@ -523,12 +523,12 @@ def write_review(candidate, output, config=None, discovered_links=None):
     previous = api(f'repos/{data["repository"]}/releases?per_page=100')
     completed=[]
     for item in previous:
-        if item['tag_name'].startswith('production-') and not item['draft']:
+        if item['tag_name'].startswith('production-'):
             try: delivered=json.loads(item['body'])
             except (ValueError,TypeError): continue
             if delivered.get('state')=='completed' or any(operation.get('state')=='completed' and (name.endswith(':direct') or name.endswith(':store-release')) for name,operation in delivered.get('operations',{}).items()):
                 completed.append(item)
-    prior = max(completed, key=lambda item:item['published_at'])['target_commitish'] if completed else None
+    prior = max(completed, key=lambda item:item['created_at'])['target_commitish'] if completed else None
     comparison = f'https://github.com/{data["repository"]}/compare/{prior}...{data["source_sha"]}' if prior else f'https://github.com/{data["repository"]}/commit/{data["source_sha"]}'
     body = f'# Review candidate {data["id"]}\n\nThe reviewer must install the shipping artifact and attach the declared acceptance evidence before invoking Promote.\n\nManifest SHA-256: `{candidate.digest}`.\n\n[Changes since production]({comparison}).\n\nThe candidate contains version {data["version"]} and numeric build {data["build_number"]}. Each artifact digest appears in candidate.json. Staging does not replace installation and upgrade evidence for these bytes.\n'
     if config is not None:
@@ -749,7 +749,8 @@ def _publish_record(config,candidate,journal,*,publish_hosting=True,state_overri
     releases=api(f'repos/{repository}/releases?per_page=100')
     existing=next((release for release in releases if release['tag_name']==tag),None)
     if existing is None:
-        execute(['gh','release','create',tag,'--repo',repository,'--target',candidate.data['source_sha'],
+        # Customers read a public repository's releases as its changelog, so this pipeline record stays a draft.
+        execute(['gh','release','create',tag,'--repo',repository,'--target',candidate.data['source_sha'],'--draft',
                  '--title',f'{config.product} {candidate.data["version"]} ({candidate.data["build_number"]})',
                  '--notes',json.dumps(metadata,sort_keys=True),'--latest=false'])
     else:
