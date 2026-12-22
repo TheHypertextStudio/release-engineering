@@ -171,8 +171,10 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
         # Managed emulators render in software, so a Mac and a runner without a GPU record the same way.
         return _gradle('generateBaselineProfile', '--init-script', lint_config('baseline-profile.init.gradle'),
                        '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect',
-                       # An app with several flavors would otherwise start an emulator for each at once.
-                       '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1', wrapper=wrapper)
+                       # An app with several flavors would otherwise start an emulator for each at once. Gradle
+                       # still starts their recordings together, and fails one that waits 10 minutes for its turn.
+                       '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1',
+                       '-Pandroid.experimental.testOptions.managedDevices.deviceLockTimeoutMinutes=120', wrapper=wrapper)
     if action == 'connected':
         return _connected(component, wrapper, target or {})
     if action == 'build':

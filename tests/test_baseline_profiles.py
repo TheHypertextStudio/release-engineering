@@ -150,6 +150,7 @@ class RecordingTests(unittest.TestCase):
         self.assertIn("create('flagshipPhoneApi36')", script)
         self.assertIn('useConnectedDevices = false', script)
         self.assertIn('-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1', command)
+        self.assertIn('-Pandroid.experimental.testOptions.managedDevices.deviceLockTimeoutMinutes=120', command)
 
     def test_a_component_that_ships_elsewhere_has_nothing_to_record(self):
         with self.assertRaisesRegex(ConfigError, 'does not ship through Play'):
