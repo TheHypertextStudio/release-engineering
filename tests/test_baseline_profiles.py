@@ -48,8 +48,9 @@ class CommittedProfileTests(ProfileCase):
         self.commit()
         self.check()
 
-    def test_an_app_that_has_not_recorded_yet_passes(self):
-        self.check()
+    def test_an_app_that_has_not_recorded_fails(self):
+        with self.assertRaisesRegex(ConfigError, 'phone has no Baseline Profile; record it with ./run baseline-profile'):
+            self.check()
 
     def test_one_profile_without_the_other_fails(self):
         for present, missing in (profiles.PROFILES, reversed(profiles.PROFILES)):
