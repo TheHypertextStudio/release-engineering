@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from . import toolchains
+from . import daily, toolchains
 from .config import load_config, packaged
 from .health import judged_by_vitals
 from .lifecycle import uses_node
@@ -97,6 +97,16 @@ def uses_google_cloud(config):
                or judged_by_vitals(item) for item in config.components)
 
 
+def _emulators(item, levels):
+    """One emulator job for each Android version and variant."""
+    emulator = item.get('emulator', {})
+    # Without a profile the emulator boots a small generic screen that no
+    # product targets; pixel_2 is the phone the products tested on before.
+    profile = emulator.get('profile', 'pixel_2')
+    return [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': '', 'profile': profile}
+            for level in emulator.get(levels, []) for variant in emulator.get('variants') or ['']]
+
+
 def plan(config, is_private=None):
     components = config.components
     machines = runners(private() if is_private is None else is_private)
@@ -104,14 +114,9 @@ def plan(config, is_private=None):
     emulators = []
     for item in components:
         emulator = item.get('emulator', {})
-        variants = emulator.get('variants')
-        # Without a profile the emulator boots a small generic screen that no
-        # product targets; pixel_2 is the phone the products tested on before.
-        profile = emulator.get('profile', 'pixel_2')
-        emulators += [{'component': item['id'], 'api_level': level, 'variant': variant, 'device': '', 'profile': profile}
-                      for level in emulator.get('api_levels', []) for variant in variants or ['']]
+        emulators += _emulators(item, 'api_levels')
         emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device, 'profile': ''}
-                      for device in emulator.get('managed_devices', []) for variant in variants or ['debug']]
+                      for device in emulator.get('managed_devices', []) for variant in emulator.get('variants') or ['debug']]
     app_store = any(packaged(item) and item['distribution'] == 'app-store' for item in components)
     return {
         'lanes': lanes,
@@ -142,6 +147,10 @@ def plan(config, is_private=None):
 
 def outputs(config):
     result = plan(config)
+    every_version = [job for item in config.components for job in _emulators(item, 'daily_api_levels')]
+    # Left out of every other run, so a product without daily versions gets the plan it always had.
+    if every_version and daily.due(config['repository']):
+        result['daily_emulators'] = every_version
     values = {key: json.dumps(value, separators=(',', ':'))
               if isinstance(value, list) or key.endswith('_runner') else str(value).lower()
               for key, value in result.items()}

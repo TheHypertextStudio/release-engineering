@@ -183,17 +183,18 @@ def _names(value, label):
 
 def _emulator(identifier, kind, emulator):
     """Device suites: emulator API levels, Gradle Managed Devices or groups, and the variants both run."""
-    if kind != 'gradle' or not isinstance(emulator, dict) or not set(emulator) <= {'api_levels', 'variants', 'managed_devices', 'profile'}:
-        raise ConfigError(f'{identifier}.emulator may declare only api_levels, variants, managed_devices and profile')
+    if kind != 'gradle' or not isinstance(emulator, dict) or not set(emulator) <= {'api_levels', 'daily_api_levels', 'variants', 'managed_devices', 'profile'}:
+        raise ConfigError(f'{identifier}.emulator may declare only api_levels, daily_api_levels, variants, managed_devices and profile')
     profile = emulator.get('profile')
     # An AVD hardware profile name, such as pixel_6, from `avdmanager list device`.
     if profile is not None and (not isinstance(profile, str) or not re.fullmatch(r'[a-z0-9_]+', profile)):
         raise ConfigError(f'{identifier}.emulator.profile must be an AVD device profile such as pixel_6')
     if not emulator.get('api_levels') and not emulator.get('managed_devices'):
         raise ConfigError(f'{identifier}.emulator must list api_levels or managed_devices')
-    levels = emulator.get('api_levels')
-    if levels is not None and (not isinstance(levels, list) or not levels or any(type(level) is not int or not 21 <= level <= 99 for level in levels)):
-        raise ConfigError(f'{identifier}.emulator must list integer Android API levels')
+    for key in ('api_levels', 'daily_api_levels'):
+        levels = emulator.get(key)
+        if levels is not None and (not isinstance(levels, list) or not levels or any(type(level) is not int or not 21 <= level <= 99 for level in levels)):
+            raise ConfigError(f'{identifier}.emulator.{key} must list integer Android API levels')
     for key in ('variants', 'managed_devices'):
         names = emulator.get(key)
         # Gradle task names start with these, so they keep Gradle's lower camel case.

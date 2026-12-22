@@ -105,19 +105,21 @@ def judged_by_vitals(component):
 
 
 class GitHubIssues:
-    def __init__(self, repository):
+    def __init__(self, repository, label='studio-health', about='A production health probe is failing'):
         self.repository = repository
+        self.label = label
+        self.about = about
 
     def _gh(self, *arguments):
         return subprocess.run(['gh', *arguments, '--repo', self.repository], capture_output=True, text=True, check=True).stdout
 
     def open_issues(self):
-        return json.loads(self._gh('issue', 'list', '--state', 'open', '--label', 'studio-health', '--limit', '200', '--json', 'number,title'))
+        return json.loads(self._gh('issue', 'list', '--state', 'open', '--label', self.label, '--limit', '200', '--json', 'number,title'))
 
     def create(self, name, body):
-        subprocess.run(['gh', 'label', 'create', 'studio-health', '--repo', self.repository, '--color', 'B60205',
-                        '--description', 'A production health probe is failing'], capture_output=True, check=False)
-        self._gh('issue', 'create', '--title', name, '--body', body, '--label', 'studio-health')
+        subprocess.run(['gh', 'label', 'create', self.label, '--repo', self.repository, '--color', 'B60205',
+                        '--description', self.about], capture_output=True, check=False)
+        self._gh('issue', 'create', '--title', name, '--body', body, '--label', self.label)
 
     def close(self, number, comment):
         self._gh('issue', 'close', str(number), '--comment', comment)

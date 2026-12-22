@@ -24,10 +24,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      # Finding the day's first scheduled run reads the run list.
+      actions: read
     outputs:
       tooling_revision: ${{ steps.engine.outputs.tooling_revision }}
       lanes: ${{ steps.plan.outputs.lanes }}
       emulators: ${{ steps.plan.outputs.emulators }}
+      daily_emulators: ${{ steps.plan.outputs.daily_emulators }}
       candidate: ${{ steps.plan.outputs.candidate }}
       apple: ${{ steps.plan.outputs.apple }}
       node_lanes: ${{ steps.plan.outputs.node_lanes }}
@@ -98,6 +101,7 @@ jobs:
         working-directory: product
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
+          GH_TOKEN: ${{ github.token }}
         run: python -I -m studio.plan --root .
 
   lane:
@@ -239,9 +243,11 @@ jobs:
     # Android emulators need x86 KVM, which only GitHub-hosted Linux provides. A private
     # repository pays for those minutes, so it runs the devices once per change to main
     # rather than on every pull request push; a public repository runs them on both.
+    # A product that lists daily versions also runs those on the first schedule of each day.
     if: >-
-      (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.repository.private == false)) &&
-      needs.plan.outputs.emulators != '[]'
+      ((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.repository.private == false)) &&
+      needs.plan.outputs.emulators != '[]') ||
+      (github.event_name == 'schedule' && needs.plan.outputs.daily_emulators != '')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -250,7 +256,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.emulators) }}
+        include: ${{ fromJSON(github.event_name == 'schedule' && needs.plan.outputs.daily_emulators || needs.plan.outputs.emulators) }}
     defaults:
       run:
         working-directory: product
@@ -785,6 +791,45 @@ jobs:
       - name: Dispatch reconciliation for Apple-pending promotions
         run: python -I -m studio.ci reconcile --root .
 
+  daily:
+    name: Daily Android tests
+    needs: [plan, emulator]
+    # Failing tests are what this job reports, so it runs after them too.
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.plan.outputs.daily_emulators != '' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine
+        working-directory: .
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Open or close the issue for the daily tests
+        run: python -I -m studio.daily --root .
+        env:
+          STUDIO_RESULT: ${{ needs.emulator.result }}
+          STUDIO_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
   dropped:
     name: Dropped jobs
     needs: plan
@@ -926,7 +971,7 @@ jobs:
 
   studio:
     name: studio
-    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, dropped, diagnose, tracks]
+    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
     if: always() && github.event.action != 'closed'
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-
