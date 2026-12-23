@@ -41,7 +41,9 @@ runs:
         home="$root/python-standalone/$PIN_VERSION"
         if [[ ! -x "$home/python/bin/python3" ]]; then
           tmp="$(mktemp -d)"
-          curl -fsSL --retry 3 -o "$tmp/python.tar.gz" \
+          # Retries for about six minutes, like studio/network.py, because pool connections fail in bursts.
+          curl -fsSL --connect-timeout 30 --retry 8 --retry-all-errors --retry-max-time 360 \
+            -o "$tmp/python.tar.gz" \
             "https://github.com/astral-sh/python-build-standalone/releases/download/$release/${asset//+/%2B}"
           echo "$digest  $tmp/python.tar.gz" | shasum -a 256 -c -
           mkdir -p "$home"

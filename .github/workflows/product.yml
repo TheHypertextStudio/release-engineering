@@ -88,6 +88,19 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           node-version: ${{ steps.toolchain.outputs.node }}
+      - name: Restore the standard formatters
+        # A pool guest starts empty for every job. GitHub deletes a cache after seven days without use,
+        # and a new pin starts a new one.
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/hypertext-studio/tools
+          key: studio-formatters-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/studio/toolchains.json') }}
+      - name: Install the standard formatters
+        # Every formatter the repository uses, not only this change's, since a cache is saved once per key.
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        working-directory: product
+        run: python -I -m studio --root . format --install
       - name: Formatting of the changed files
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         working-directory: product
@@ -435,6 +448,14 @@ jobs:
         with:
           distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
+      - name: Restore the standard tools
+        # The first run starts from the Gradle lane's cache, which holds the Android SDK.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/hypertext-studio/tools
+          key: studio-tools-${{ runner.os }}-${{ runner.arch }}-candidate-${{ hashFiles('engine/studio/toolchains.json') }}
+          restore-keys: |
+            studio-tools-${{ runner.os }}-${{ runner.arch }}-gradle-${{ hashFiles('engine/studio/toolchains.json') }}
       - name: Prepare the standard toolchain
         run: python -I -m studio.ci_setup --source .
       - name: Authenticate the product workload identity

@@ -187,6 +187,21 @@ class ProductPipelineTests(unittest.TestCase):
         cache = next(step for step in steps if 'actions/cache@' in step.get('uses', ''))
         self.assertIn('runner.arch', cache['with']['key'])
 
+    def test_pool_jobs_reuse_downloaded_tools_through_a_cache_the_pins_name(self):
+        for job, before in (('plan', 'format --install'), ('candidate', 'studio.ci_setup')):
+            with self.subTest(job=job):
+                steps = self.jobs[job]['steps']
+                index, cache = next((i, step) for i, step in enumerate(steps) if 'actions/cache@' in step.get('uses', ''))
+                self.assertEqual(cache['with']['path'], '~/.cache/hypertext-studio/tools')
+                # A new pin must start a new cache; reusing an old one would grow it on every pin change.
+                for key in [cache['with']['key'], *cache['with'].get('restore-keys', '').split('\n')]:
+                    if key:
+                        self.assertTrue(key.endswith("${{ hashFiles('engine/studio/toolchains.json') }}"), key)
+                self.assertLess(index, next(i for i, step in enumerate(steps) if before in step.get('run', '')))
+        runs = [step.get('run', '') for step in self.jobs['plan']['steps']]
+        self.assertLess(next(i for i, run in enumerate(runs) if 'format --install' in run),
+                        next(i for i, run in enumerate(runs) if 'format --check' in run))
+
     def test_android_emulators_run_on_hosted_kvm(self):
         emulator = self.jobs['emulator']
         self.assertEqual(emulator['runs-on'], 'ubuntu-latest')

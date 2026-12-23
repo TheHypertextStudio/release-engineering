@@ -202,6 +202,7 @@ The Prettier check in each web and `scripts` lane runs the command `./run format
 | --- | --- |
 | `./run format [PATH...]` | Formats the working files, or the files under these paths |
 | `./run format --staged` | Formats what is staged and restages it. Unstaged edits in the same file stay unstaged. |
+| `./run format --install` | Installs the pinned formatter for every kind of tracked file. The Conformance job runs it after restoring its cache of these tools, so a run downloads them only after a pin changes, or when GitHub has dropped the cache after seven unused days. In GitHub Actions a tool download retries a failed connection for up to six minutes; on a person's machine it fails at once. |
 | `./run format --check [BASE]` | Fails when a tracked file, or a file changed since `BASE`, is not formatted. It reads the working files, which are the bytes `./run format` writes, so a file passes as soon as it is formatted, staged or not. In GitHub Actions `BASE` is the pull request's base or the push's previous commit. |
 | `./run commits [BASE..HEAD]` | Checks every commit in the range against the commit policy. In GitHub Actions the range is the pull request or push. |
 

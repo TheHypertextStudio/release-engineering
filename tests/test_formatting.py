@@ -177,6 +177,21 @@ class CheckTests(Repository):
             self.assertEqual(formatting.main(['--check'], root=self.root), 0)
 
 
+class InstallTests(Repository):
+    def test_install_prepares_every_formatter_the_repository_uses_and_no_other(self):
+        for name in ('src/App.kt', 'README.md', 'build/generated.py'):
+            self.write(name, 'x\n')
+        self.commit('src/App.kt', 'README.md', 'build/generated.py')
+        self.assertEqual(formatting.main(['--install'], root=self.root), 0)
+        self.assertEqual([call.args[0] for call in self.formatter.call_args_list], ['ktlint', 'prettier'])
+
+    def test_install_fails_when_a_formatter_cannot_be_prepared(self):
+        self.write('app.js', 'one\n')
+        self.commit('app.js')
+        self.formatter.side_effect = formatting.Unavailable('timed out')
+        self.assertEqual(formatting.main(['--install'], root=self.root), 2)
+
+
 class FixTests(Repository):
     def test_plain_format_rewrites_working_files(self):
         self.write('src/app.ts', 'one   \n')
