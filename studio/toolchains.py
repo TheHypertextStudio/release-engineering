@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 import zipfile
 
-from .network import urlopen
+from .network import download
 
 APPLE = {'macos', 'ios', 'swiftpm'}
 WEB = {'pnpm', 'cloudflare-worker', 'cloud-run', 'static-site', 'scripts'}
@@ -153,13 +153,8 @@ def cache_root():
     return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'hypertext-studio' / 'tools'
 
 
-def _download(url):
-    with urlopen(url, timeout=300) as response:
-        return response.read(512 * 1024 * 1024)
-
-
 def fetch_verified(url, digest):
-    data = _download(url)
+    data = download(url)
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f'Downloaded tool SHA-256 does not match the standard pin: {url}')
     return data
@@ -381,7 +376,7 @@ def _install_node():
     directory = cache_root() / 'node' / version
     if (directory / name / 'bin/node').is_file():
         return directory / name / 'bin'
-    sums = _download(f'https://nodejs.org/dist/v{version}/SHASUMS256.txt').decode()
+    sums = download(f'https://nodejs.org/dist/v{version}/SHASUMS256.txt').decode()
     digest = next(line.split()[0] for line in sums.splitlines() if line.endswith(f'  {name}.tar.gz'))
     data = fetch_verified(f'https://nodejs.org/dist/v{version}/{name}.tar.gz', digest)
     directory.mkdir(parents=True, exist_ok=True)

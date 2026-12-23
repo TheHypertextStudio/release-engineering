@@ -39,7 +39,9 @@ runs:
         if [[ ! -x "$home/bin/gh" ]]; then
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          curl -fsSL --retry 3 -o "$tmp/$asset" \
+          # Retries for about six minutes, like studio/network.py, because pool connections fail in bursts.
+          curl -fsSL --connect-timeout 30 --retry 8 --retry-all-errors --retry-max-time 360 \
+            -o "$tmp/$asset" \
             "https://github.com/cli/cli/releases/download/v$version/$asset"
           echo "$digest  $tmp/$asset" | shasum -a 256 -c -
           mkdir -p "$tmp/unpacked"

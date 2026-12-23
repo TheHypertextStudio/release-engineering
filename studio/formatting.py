@@ -6,6 +6,7 @@
     ./run format --check [BASE]  fail when files are not formatted: every tracked file,
                                  or what changed since BASE; in GitHub Actions BASE is
                                  the push or pull request's own base
+    ./run format --install       install the formatters this repository's files need
     ./run format --post-commit   reapply formatting that `git commit PATH` set aside
 
 Each formatter runs once over all of its files:
@@ -361,6 +362,19 @@ def _restage(root, index, changed):
         print('Left your unstaged edits untouched: ' + path)
 
 
+def install(root):
+    """Prepare the formatter for every kind of tracked file, so one tool cache serves every change here."""
+    root = Path(os.fsdecode(git(root, 'rev-parse', '--show-toplevel')).strip())
+    generated = declared_generated(root)
+    for tool in sorted({claimed(path, generated) for path in read_index(root)} - {None}):
+        try:
+            formatter(tool)
+        except Unavailable as error:
+            print(f'Not installed, {tool}: {error}.', file=sys.stderr)
+            return 2
+    return 0
+
+
 def post_commit(root):
     """`git commit <paths>` restores its own index afterwards; reapply the formatting."""
     file = pending_file(root)
@@ -391,6 +405,8 @@ def main(arguments, root=None):
     try:
         if option == '--post-commit' and len(arguments) == 1:
             return post_commit(root)
+        if option == '--install' and len(arguments) == 1:
+            return install(root)
         if option == '--staged' and len(arguments) == 1:
             return run(root, 'staged')
         if option == '--check' and len(arguments) <= 2:

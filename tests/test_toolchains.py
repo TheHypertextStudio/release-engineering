@@ -90,7 +90,7 @@ class ToolchainPinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch('studio.toolchains.load', return_value=pins), \
                 patch('studio.toolchains._platform', return_value=('linux', 'x64')), \
-                patch('studio.toolchains._download', return_value=archive), \
+                patch('studio.toolchains.download', return_value=archive), \
                 patch.dict('os.environ', {'XDG_CACHE_HOME': folder}):
             binary = toolchains._install_binary('tool')
             self.assertEqual(binary.read_bytes(), b'#!/bin/sh\necho tool\n')
@@ -122,14 +122,14 @@ class ToolchainPinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch('studio.toolchains.load', return_value=pins), \
                 patch('studio.toolchains._platform', return_value=('linux', 'x64')), \
-                patch('studio.toolchains._download', return_value=archive) as download, \
+                patch('studio.toolchains.download', return_value=archive) as download, \
                 patch.dict('os.environ', {'XDG_CACHE_HOME': folder}):
             home = toolchains._install_java()
             self.assertTrue((home / 'bin/java').is_file())
         self.assertEqual([call.args[0] for call in download.call_args_list], [pins['java']['platforms']['linux-x64']['url']])
 
     def test_downloaded_tool_must_match_its_pinned_digest(self):
-        with patch('studio.toolchains._download', return_value=b'tampered'):
+        with patch('studio.toolchains.download', return_value=b'tampered'):
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
                 toolchains.fetch_verified('https://example.invalid/tool', '0' * 64)
 
