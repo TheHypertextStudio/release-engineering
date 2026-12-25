@@ -520,6 +520,14 @@ class AcceptanceLaneTests(unittest.TestCase):
         self.assertIn("needs.plan.outputs.direct == 'true'", job['if'])
         self.assertIn('installer', needs(self.jobs['studio']))
 
+    def test_an_installer_rerun_fetches_the_candidate_of_the_attempt_that_built_it(self):
+        candidate = self.jobs['candidate']
+        saved = [step['with']['name'] for step in candidate['steps'] if 'upload-artifact' in step.get('uses', '')]
+        self.assertIn('candidate-' + candidate['outputs']['id'], saved)
+        fetch = next(s for s in self.jobs['installer']['steps'] if s.get('name') == 'Fetch the candidate this run built')
+        self.assertEqual(fetch['env']['CANDIDATE_ID'], '${{ needs.candidate.outputs.id }}')
+        self.assertNotIn('run_attempt', json.dumps(self.jobs['installer']))
+
 if __name__ == '__main__':
     unittest.main()
 
