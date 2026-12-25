@@ -119,19 +119,28 @@ def _connected(component, wrapper, target, root=None):
     if not emulator:
         raise ConfigError(f'{component.get("id", component["kind"])} declares no Android emulator suites')
     variant, device = target.get('variant'), target.get('device')
+    build_only = bool(target.get('build_only'))
     if variant and variant not in emulator.get('variants', ['debug'] if device else []):
         raise ConfigError(f'{component.get("id")} declares no emulator variant {variant}')
     if device:
+        if build_only:
+            raise ConfigError('Cannot combine --device with --build-only')
         if device not in emulator.get('managed_devices', []):
             raise ConfigError(f'{component.get("id")} declares no managed device {device}')
         # Hosted runners have no GPU, so managed emulators render in software.
         return _gradle(f'{device}{(variant or "debug")[:1].upper()}{(variant or "debug")[1:]}AndroidTest',
                        '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', wrapper=wrapper)
     if variant:
-        return _gradle(f'connected{variant[:1].upper()}{variant[1:]}AndroidTest', wrapper=wrapper)
+        cap = f'{variant[:1].upper()}{variant[1:]}'
+        if build_only:
+            return _gradle(f'assemble{cap}', f'assemble{cap}AndroidTest', wrapper=wrapper)
+        return _gradle(f'connected{cap}AndroidTest', wrapper=wrapper)
     # Benchmark modules time and record a release build, and the benchmark library fails any timing on an
     # emulator. `./run baseline-profile` records them on its own device instead.
     modules = sorted({path.parent.name for path in Path(root).glob('benchmark/*/build.gradle*')}) if root else []
+    if build_only:
+        return _gradle('assembleAndroidTest', *(item for name in modules
+                                                  for item in ('--exclude-task', f'benchmark:{name}:assembleAndroidTest')), wrapper=wrapper)
     return _gradle('connectedCheck', *(item for name in modules
                                        for item in ('--exclude-task', f'benchmark:{name}:connectedCheck')), wrapper=wrapper)
 

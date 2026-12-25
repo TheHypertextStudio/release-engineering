@@ -364,6 +364,20 @@ class LifecycleTests(unittest.TestCase):
         for target in ({'variant': 'gmsDebug'}, {'device': 'tabletApi34', 'variant': 'plainDebug'}):
             with self.subTest(target=target), self.assertRaises(ConfigError):
                 native_command(component, 'connected', target=target)
+        # Prebuilding APKs compiles before the emulator starts, freeing compiler daemons.
+        self.assertEqual(native_command(component, 'connected', target={'variant': 'plainDebug', 'build_only': True}),
+                         ['./gradlew', 'assemblePlainDebug', 'assemblePlainDebugAndroidTest', '--max-workers=2', '--no-daemon'])
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory) / 'benchmark/app'
+            module.mkdir(parents=True)
+            (module / 'build.gradle.kts').write_text('')
+            self.assertEqual(
+                native_command({'kind': 'gradle', 'emulator': {'api_levels': [35]}}, 'connected',
+                               root=Path(directory), target={'build_only': True})[:4],
+                ['./gradlew', 'assembleAndroidTest', '--exclude-task', 'benchmark:app:assembleAndroidTest'],
+            )
+        with self.assertRaises(ConfigError):
+            native_command(component, 'connected', target={'device': 'phoneApi34', 'variant': 'plainDebug', 'build_only': True})
 
     def test_check_dispatches_kind_commands_at_component_root_and_propagates_failure(self):
         with tempfile.TemporaryDirectory() as root:
