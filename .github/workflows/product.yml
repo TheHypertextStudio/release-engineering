@@ -48,6 +48,7 @@ jobs:
       xcode_runner: ${{ steps.toolchain.outputs.xcode_runner }}
       dotnet: ${{ steps.toolchain.outputs.dotnet }}
       linux_runner: ${{ steps.plan.outputs.linux_runner }}
+      emulator_runner: ${{ steps.plan.outputs.emulator_runner }}
       mac_runner: ${{ steps.plan.outputs.mac_runner }}
       candidate_runner: ${{ steps.plan.outputs.candidate_runner }}
       promote_runner: ${{ steps.plan.outputs.promote_runner }}
@@ -256,15 +257,15 @@ jobs:
   emulator:
     name: ${{ matrix.component }} on ${{ matrix.device || format('Android {0}', matrix.api_level) }} ${{ matrix.variant }}
     needs: plan
-    # Android emulators need x86 KVM, which only GitHub-hosted Linux provides. A private
-    # repository pays for those minutes, so it runs the devices once per change to main
-    # rather than on every pull request push; a public repository runs them on both.
+    # Android emulators need x86 KVM: private repositories use the self-hosted linux_x64 pool at
+    # $0 hosted cost, and run once per change to main rather than on every pull request push; public
+    # repositories run on free GitHub-hosted ubuntu-latest on both.
     # A product that lists daily versions also runs those on the first schedule of each day.
     if: >-
       ((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.repository.private == false)) &&
       needs.plan.outputs.emulators != '[]') ||
       (github.event_name == 'schedule' && needs.plan.outputs.daily_emulators != '')
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.plan.outputs.emulator_runner) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -307,11 +308,13 @@ jobs:
         with:
           java-version: ${{ needs.plan.outputs.java }}
       - name: Let the emulator use KVM
+        if: runner.environment == 'github-hosted'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Free disk space for the Android emulator
+        if: runner.environment == 'github-hosted'
         run: |
           # Hosted ubuntu-latest images drop to ~7.3 GB free after installing the API 35
           # system image, below the 7372.8 MB userdata partition requirement.
