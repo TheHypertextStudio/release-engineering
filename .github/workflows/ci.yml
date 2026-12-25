@@ -38,7 +38,7 @@ jobs:
           # Hosted macOS runners queue for the whole organization, so only changes that
           # the Swift package, the Sparkle tools or the Xcode pin can observe wait for one.
           NATIVE: '^(Package\.swift|Package\.resolved|Sources/|tests/DistributionTests/|studio/macos\.py|studio/tools\.py|tests/test_native_sparkle\.py|studio/toolchains\.json)'
-          GRADLE: '^(gradle/|scripts/publish-gradle-plugins\.sh|studio/toolchains\.json)'
+          GRADLE: '^(gradle/|scripts/publish-gradle-plugins\.sh|actions/setup-java/|studio/toolchains\.json)'
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           touches() {
@@ -108,14 +108,10 @@ jobs:
           persist-credentials: false
       - name: Read the toolchain pin
         id: pins
-        run: |
-          {
-            echo "java=$(jq -r .java.setup_java studio/toolchains.json)"
-            echo "java_distribution=$(jq -r .java.distribution studio/toolchains.json)"
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        run: echo "java=$(jq -r .java.setup_java studio/toolchains.json)" >> "$GITHUB_OUTPUT"
+      - uses: ./actions/setup-java
         with:
-          distribution: ${{ steps.pins.outputs.java_distribution }}
+          engine: .
           java-version: ${{ steps.pins.outputs.java }}
       - run: ./gradlew build --console plain
         working-directory: gradle/widget-collateral

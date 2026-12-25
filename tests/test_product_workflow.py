@@ -176,7 +176,7 @@ class ProductPipelineTests(unittest.TestCase):
         steps = lane['steps']
         node = next(step for step in steps if 'actions/setup-node@' in step.get('uses', ''))
         self.assertEqual(node['with']['node-version'], '${{ needs.plan.outputs.node }}')
-        java = next(step for step in steps if 'actions/setup-java@' in step.get('uses', ''))
+        java = next(step for step in steps if step.get('uses') == './engine/actions/setup-java')
         self.assertEqual(java['with']['java-version'], '${{ needs.plan.outputs.java }}')
         runs = ' '.join(step.get('run', '') for step in steps)
         for command in ('./run setup', './run check', './run build'):
