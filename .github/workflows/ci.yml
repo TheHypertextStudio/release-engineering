@@ -45,9 +45,21 @@ jobs:
             [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
               git diff --name-only "$BASE" HEAD | grep -Eq "$1"
           }
-          for area in native:"$NATIVE" gradle:"$GRADLE"; do
-            if touches "${area#*:}"; then echo "${area%%:*}=true"; else echo "${area%%:*}=false"; fi
-          done >> "$GITHUB_OUTPUT"
+          apple_pins_changed() {
+            [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+              [ "$(git show "$BASE:studio/toolchains.json" | jq -S '{xcode,xcode_build,xcode_runner,spare_mac,ios_simulator}')" != \
+                "$(jq -S '{xcode,xcode_build,xcode_runner,spare_mac,ios_simulator}' studio/toolchains.json)" ]
+          }
+          native=false
+          if touches "$NATIVE"; then
+            other="$(git diff --name-only "$BASE" HEAD 2>/dev/null | grep -Ev '^studio/toolchains\.json$' || true)"
+            if [ "${{ github.event_name }}" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+               printf '%s\n' "$other" | grep -Eq "$NATIVE" || apple_pins_changed; then
+              native=true
+            fi
+          fi
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          if touches "$GRADLE"; then echo "gradle=true"; else echo "gradle=false"; fi >> "$GITHUB_OUTPUT"
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
