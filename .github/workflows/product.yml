@@ -218,6 +218,8 @@ jobs:
           STUDIO_COMPONENT: ${{ matrix.component }}
       - name: Keep UI test screenshots and flow videos
         if: always() && matrix.apple
+        # Files for a person to look at. Full artifact storage must not fail tests that passed.
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: screenshots-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -228,6 +230,7 @@ jobs:
           compression-level: 9
       - name: Keep the screenshot catalog
         if: always() && matrix.kind == 'gradle'
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: screenshot-catalog-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -240,6 +243,7 @@ jobs:
           retention-days: 1
       - name: Keep failure diagnostics
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: diagnostics-${{ matrix.component }}${{ matrix.arch && format('-{0}', matrix.arch) || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -345,6 +349,7 @@ jobs:
         run: ./run connected --component "$STUDIO_COMPONENT" --device "$STUDIO_DEVICE" --variant "$STUDIO_VARIANT"
       - name: Keep device test results and captures
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: device-tests-${{ matrix.component }}-${{ matrix.device || matrix.api_level }}-${{ matrix.variant || 'all' }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -539,7 +544,7 @@ jobs:
         run: python -I -m studio.credentials cleanup --root .
       - name: Keep release prerequisites and failure diagnostics
         if: always() && (failure() || github.event.repository.private == false)
-        continue-on-error: ${{ github.event.repository.private }}
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-prerequisites-${{ github.run_id }}-${{ github.run_attempt }}

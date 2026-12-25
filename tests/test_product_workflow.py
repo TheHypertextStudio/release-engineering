@@ -366,6 +366,13 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertLess(ready, save)
         self.assertEqual(steps[save]['if'], 'github.event.repository.private == false')
 
+    def test_only_uploads_that_are_the_job_s_result_can_fail_it(self):
+        # GitHub refuses every upload while the organization's artifact storage is full, and usage takes hours to
+        # update after a cleanup. That skipped a Play release whose tests had passed.
+        blocking = {(job_name, step.get('name')) for job_name, job in self.jobs.items() for step in job.get('steps', [])
+                    if 'upload-artifact@' in step.get('uses', '') and step.get('continue-on-error') != 'true'}
+        self.assertEqual(blocking, {('candidate', 'Save candidate and review artifacts'), ('diagnose', None)})
+
     def test_every_artifact_upload_uses_one_day_retention_and_private_repos_prune(self):
         for job_name, job in self.jobs.items():
             for step in job.get('steps', []):
