@@ -225,7 +225,15 @@ class ProductPipelineTests(unittest.TestCase):
             for i, step in enumerate(emulator['steps'])
             if 'android-emulator-runner@' in step.get('uses', '')
         )
-        self.assertLess(cleanup[0], runner_index)
+        prebuild_index, prebuild = next(
+            (i, step)
+            for i, step in enumerate(emulator['steps'])
+            if '--build-only' in step.get('run', '')
+        )
+        self.assertEqual(prebuild['if'], "matrix.api_level != ''")
+        self.assertIn('[K]otlinCompileDaemon', prebuild['run'])
+        self.assertLess(cleanup[0], prebuild_index)
+        self.assertLess(prebuild_index, runner_index)
         self.assertIn('./run connected', runner['with']['script'])
         self.assertIn('--variant', runner['with']['script'])
         # A cold CI emulator often shows a System UI ANR dialog that takes window focus from every test.
