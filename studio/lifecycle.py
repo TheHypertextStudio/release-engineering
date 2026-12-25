@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import yaml
 
@@ -438,6 +439,23 @@ def _services(selected, runner):
     return started
 
 
+def report_failed_device_tests(directory, since, lines=12):
+    """Name each failed device test in the log. Gradle names them only in a report, which may never be uploaded."""
+    for path in sorted(Path(directory).glob('**/build/outputs/androidTest-results/**/TEST-*.xml')):
+        if path.stat().st_mtime < since:
+            continue
+        try:
+            cases = list(ET.parse(path).iter('testcase'))
+        except ET.ParseError:
+            print(f'studio: {path.name} is incomplete, so the test process probably stopped early', file=sys.stderr)
+            continue
+        for case in cases:
+            for problem in [*case.findall('failure'), *case.findall('error')]:
+                print(f'studio: failed device test {case.get("classname")}.{case.get("name")}', file=sys.stderr)
+                for line in (problem.text or problem.get('message') or '').strip().splitlines()[:lines]:
+                    print(f'  | {line.rstrip()}', file=sys.stderr)
+
+
 def _component_commands(config, item, action, cwd, runner, target=None):
     if item['kind'] == 'flatpak' and action == 'build':
         from . import flatpak
@@ -453,6 +471,7 @@ def _component_commands(config, item, action, cwd, runner, target=None):
                     else [native_command(item, action, wrapper, root=cwd, target=target)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
+    started = time.time()
     for command, directory in steps:
         failed = runner(command, directory)
         if failed and action == 'setup':
@@ -462,6 +481,8 @@ def _component_commands(config, item, action, cwd, runner, target=None):
             time.sleep(SETUP_RETRY_SECONDS)
             failed = runner(command, directory)
         if failed:
+            if action == 'connected':
+                report_failed_device_tests(cwd, started)
             raise RuntimeError(f'{action} failed for component {item["id"]}')
         results.append(command)
     return results

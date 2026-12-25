@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -337,6 +339,31 @@ class LifecycleTests(unittest.TestCase):
 
     def test_connected_tests_run_on_declared_emulators_only(self):
         self.assertEqual(native_command({'kind': 'gradle', 'emulator': {'api_levels': [34]}}, 'connected'), ['./gradlew', 'connectedCheck', '--max-workers=2', '--no-daemon'])
+
+    def test_a_failed_device_test_is_named_in_the_log(self):
+        report = '''<testsuite><testcase name="opensToday" classname="app.TodayTest"><failure>java.lang.AssertionError: no title
+        at app.TodayTest.opensToday(TodayTest.kt:12)</failure></testcase><testcase name="passes" classname="app.TodayTest"/></testsuite>'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'studio.yaml').write_text(WEAR_PROJECT_CONFIG.replace('    kind: gradle\n', '    kind: gradle\n    emulator: {api_levels: [35]}\n', 1))
+            (root / 'app/wear').mkdir(parents=True)
+            (root / 'gradlew').write_text('#!/bin/sh\n')
+            results = root / 'app/wear/build/outputs/androidTest-results/connected/debug'
+            results.mkdir(parents=True)
+            old = results / 'TEST-old.xml'
+            old.write_text(report.replace('opensToday', 'earlierRun'))
+            os.utime(old, (1, 1))
+
+            def fail(command, cwd):
+                (results / 'TEST-device.xml').write_text(report)
+                (results / 'TEST-crashed.xml').write_text('<testsuite><testcase')
+                return 1
+            with contextlib.redirect_stderr(io.StringIO()) as log, self.assertRaises(RuntimeError):
+                run(load_config(root / 'studio.yaml'), 'connected', runner=fail)
+        self.assertIn('studio: failed device test app.TodayTest.opensToday\n  | java.lang.AssertionError: no title\n', log.getvalue())
+        self.assertIn('TEST-crashed.xml is incomplete', log.getvalue())
+        self.assertNotIn('passes', log.getvalue())
+        self.assertNotIn('earlierRun', log.getvalue())
 
     def test_connected_tests_leave_benchmark_modules_to_the_recording(self):
         with tempfile.TemporaryDirectory() as directory:
