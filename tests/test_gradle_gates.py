@@ -57,7 +57,7 @@ class VerificationGateTests(unittest.TestCase):
         catalog = next(step for step in workflow['jobs']['lane']['steps'] if step.get('name') == 'Keep the screenshot catalog')
         self.assertEqual(catalog['if'], "always() && matrix.kind == 'gradle'")
         self.assertIn('product/**/build/reports/screenshotTest/**', catalog['with']['path'])
-        self.assertEqual(catalog['with']['retention-days'], 2)
+        self.assertEqual(catalog['with']['retention-days'], 1)
 
 
 if __name__ == '__main__':

@@ -237,7 +237,7 @@ class ProductPipelineTests(unittest.TestCase):
         results = next(step for step in emulator['steps'] if 'upload-artifact@' in step.get('uses', ''))
         self.assertEqual(results['if'], 'always()')
         self.assertIn('androidTest-results', results['with']['path'])
-        self.assertEqual(results['with']['retention-days'], '2')
+        self.assertEqual(results['with']['retention-days'], '1')
 
     def test_a_hung_emulator_is_killed_and_the_tests_keep_their_result(self):
         steps = self.jobs['emulator']['steps']
@@ -361,7 +361,21 @@ class ProductPipelineTests(unittest.TestCase):
         for step in (provenance, attest_sbom):
             self.assertIn('github.event.repository.private == false', step['if'])
         save = next(i for i, step in enumerate(steps) if step.get('name') == 'Save candidate and review artifacts')
-        self.assertLess(steps.index(provenance), save)
+        ready = next(i for i, step in enumerate(steps) if step.get('name') == 'Record readiness and notify the product owner')
+        self.assertLess(steps.index(provenance), ready)
+        self.assertLess(ready, save)
+        self.assertEqual(steps[save]['if'], 'github.event.repository.private == false')
+
+    def test_every_artifact_upload_uses_one_day_retention_and_private_repos_prune(self):
+        for job_name, job in self.jobs.items():
+            for step in job.get('steps', []):
+                if 'upload-artifact@' in step.get('uses', ''):
+                    self.assertEqual(int(step['with']['retention-days']), 1, f"{job_name}: {step.get('name')}")
+        installer_steps = self.jobs['installer']['steps']
+        fetch = next(step for step in installer_steps if step.get('name') == 'Fetch the candidate this run built')
+        self.assertIn('gh release download "component-ready-$CANDIDATE_ID"', fetch['run'])
+        prune = next(step for step in self.jobs['studio']['steps'] if step.get('name') == 'Prune superseded run artifacts on private repositories')
+        self.assertIn('github.event.repository.private == true', prune['if'])
 
     def test_every_job_has_a_timeout(self):
         for name, job in self.jobs.items():
