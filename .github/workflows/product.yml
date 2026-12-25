@@ -176,10 +176,9 @@ jobs:
         if: matrix.node
         with:
           node-version: ${{ needs.plan.outputs.node }}
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: ./engine/actions/setup-java
         if: matrix.java
         with:
-          distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         if: matrix.dotnet
@@ -300,9 +299,8 @@ jobs:
           python -I -m pip install --disable-pip-version-check ./engine
           python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
           echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: ./engine/actions/setup-java
         with:
-          distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
       - name: Let the emulator use KVM
         run: |
@@ -443,10 +441,9 @@ jobs:
         if: needs.plan.outputs.node_lanes == 'true'
         with:
           node-version: ${{ needs.plan.outputs.node }}
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: ./engine/actions/setup-java
         if: needs.plan.outputs.java_lanes == 'true'
         with:
-          distribution: ${{ needs.plan.outputs.java_distribution }}
           java-version: ${{ needs.plan.outputs.java }}
       - name: Restore the standard tools
         # The first run starts from the Gradle lane's cache, which holds the Android SDK.
