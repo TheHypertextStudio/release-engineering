@@ -408,6 +408,9 @@ jobs:
       packages: read
       id-token: write
       attestations: write
+    outputs:
+      # A rerun of only the later jobs has a new attempt number, so they take the id from here.
+      id: ${{ github.run_id }}-${{ github.run_attempt }}
     defaults:
       run:
         working-directory: product
@@ -588,7 +591,7 @@ jobs:
       - name: Fetch the candidate this run built
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          CANDIDATE_ID: ${{ needs.candidate.outputs.id }}
         run: |
           mkdir -p "$RUNNER_TEMP/candidate"
           gh release download "component-ready-$CANDIDATE_ID" --repo "$GITHUB_REPOSITORY" \
