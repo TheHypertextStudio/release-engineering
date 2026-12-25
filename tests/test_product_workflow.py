@@ -106,6 +106,7 @@ class ProductPipelineTests(unittest.TestCase):
         # The plan names every machine from studio/toolchains.json, so the workflow names no image.
         planned = {'lane': f'${{{{ {SPARE_ATTEMPT} && matrix.spare || matrix.runner }}}}',
                    'candidate': '${{ fromJSON(needs.plan.outputs.candidate_runner) }}',
+                   'emulator': '${{ fromJSON(needs.plan.outputs.emulator_runner) }}',
                    'promote': '${{ fromJSON(needs.plan.outputs.promote_runner) }}',
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
                    'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',
@@ -116,7 +117,7 @@ class ProductPipelineTests(unittest.TestCase):
                    'tracks': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
         for name, runs_on in planned.items():
             self.assertEqual(self.jobs[name]['runs-on'], runs_on, name)
-        for name in ('linux_runner', 'mac_runner', 'candidate_runner', 'promote_runner', 'installer_runner'):
+        for name in ('linux_runner', 'emulator_runner', 'mac_runner', 'candidate_runner', 'promote_runner', 'installer_runner'):
             self.assertEqual(self.jobs['plan']['outputs'][name], '${{ steps.plan.outputs.%s }}' % name)
 
     def test_the_jobs_before_a_plan_use_the_pinned_linux_pool(self):
@@ -130,9 +131,9 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(plan['env']['STUDIO_PRIVATE'], '${{ github.event.repository.private }}')
 
     def test_only_hosted_only_jobs_name_a_hosted_runner(self):
-        # Emulators need x86 KVM and CodeQL runs only for public repositories.
+        # CodeQL runs only for public repositories; private Android emulators use self-hosted linux_x64 KVM.
         hosted = {name for name, job in self.jobs.items() if job['runs-on'] == 'ubuntu-latest'}
-        self.assertEqual(hosted, {'emulator', 'codeql'})
+        self.assertEqual(hosted, {'codeql'})
 
     def test_third_party_actions_are_pinned_by_commit(self):
         for action in re.findall(r'uses:\s*([^\s#]+)', self.text):
@@ -204,18 +205,20 @@ class ProductPipelineTests(unittest.TestCase):
 
     def test_android_emulators_run_on_hosted_kvm(self):
         emulator = self.jobs['emulator']
-        self.assertEqual(emulator['runs-on'], 'ubuntu-latest')
-        # A private repository pays for these minutes, so its pull requests skip them.
+        self.assertEqual(emulator['runs-on'], '${{ fromJSON(needs.plan.outputs.emulator_runner) }}')
+        # Private repositories run emulators once per change to main on self-hosted linux_x64 KVM.
         self.assertIn("github.event_name == 'push'", emulator['if'])
         self.assertIn("github.event_name == 'pull_request' && github.event.repository.private == false", emulator['if'])
         self.assertEqual(emulator['strategy']['matrix']['include'], "${{ fromJSON(github.event_name == 'schedule' && "
                          'needs.plan.outputs.daily_emulators || needs.plan.outputs.emulators) }}')
-        self.assertTrue(any('kvm' in step.get('run', '').lower() for step in emulator['steps']))
+        kvm_step = next(step for step in emulator['steps'] if 'kvm' in step.get('run', '').lower())
+        self.assertEqual(kvm_step['if'], "runner.environment == 'github-hosted'")
         cleanup = next(
             (i, step)
             for i, step in enumerate(emulator['steps'])
             if '/usr/share/dotnet' in step.get('run', '')
         )
+        self.assertEqual(cleanup[1]['if'], "runner.environment == 'github-hosted'")
         self.assertIn('/opt/hostedtoolcache/CodeQL', cleanup[1]['run'])
         runner_index, runner = next(
             (i, step)

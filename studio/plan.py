@@ -48,8 +48,18 @@ def runners(is_private):
     pins = toolchains.load()
     if is_private:
         pools = pins['runners']
-        return {'linux': pools['linux'], 'linux_arm64': pools['linux_arm64'], 'mac': pools['macos']}
-    return {'linux': LINUX, 'linux_arm64': FLATPAK_ARCHITECTURES['aarch64'], 'mac': pins['xcode_runner']}
+        return {
+            'linux': pools['linux'],
+            'linux_arm64': pools['linux_arm64'],
+            'linux_x64': pools['linux_x64'],
+            'mac': pools['macos'],
+        }
+    return {
+        'linux': LINUX,
+        'linux_arm64': FLATPAK_ARCHITECTURES['aarch64'],
+        'linux_x64': LINUX,
+        'mac': pins['xcode_runner'],
+    }
 
 
 def _lanes(item, root, machines):
@@ -133,6 +143,7 @@ def plan(config, is_private=None):
         'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),
         # Each job's machine, as the JSON its runs-on reads with fromJSON.
         'linux_runner': machines['linux'],
+        'emulator_runner': machines['linux_x64'],
         'mac_runner': machines['mac'],
         # The candidate builds every packaged component on one machine, which is a Mac when any is Apple.
         'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],

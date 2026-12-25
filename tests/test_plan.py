@@ -69,6 +69,7 @@ class PlanTests(unittest.TestCase):
         # The pinned Android Gradle Plugin fetches Google's Linux aapt2, so Android stays off the Mac pool.
         self.assertEqual([lane['runner'] for lane in (android, server, protocol)], [pools['linux']] * 3)
         self.assertEqual(result['linux_runner'], pools['linux'])
+        self.assertEqual(result['emulator_runner'], pools['linux_x64'])
         self.assertEqual(result['candidate_runner'], pools['linux'])
         self.assertEqual(result['promote_runner'], pools['linux'])
 
@@ -88,11 +89,13 @@ class PlanTests(unittest.TestCase):
         pools = toolchains.load()['runners']
         self.assertFalse({'ARM64', 'X64'} & set(pools['linux']['labels']))
         self.assertIn('ARM64', pools['linux_arm64']['labels'])
+        self.assertIn('X64', pools['linux_x64']['labels'])
 
     def test_public_repositories_run_on_free_hosted_runners(self):
         result = plan(self.load(), is_private=False)
         self.assertEqual({lane['runner'] for lane in result['lanes']}, {'ubuntu-latest'})
-        self.assertEqual((result['linux_runner'], result['candidate_runner']), ('ubuntu-latest', 'ubuntu-latest'))
+        self.assertEqual((result['linux_runner'], result['emulator_runner'], result['candidate_runner']),
+                         ('ubuntu-latest', 'ubuntu-latest', 'ubuntu-latest'))
 
     def test_apple_lanes_use_the_mac_pool_or_the_hosted_xcode_image(self):
         ios = PRODUCT.split('  - id: android')[0] + '  - id: phone\n    kind: ios\n    path: .\n    project: App.xcodeproj\n    scheme: App\nrelease: {}\n'
@@ -164,6 +167,7 @@ class PlanTests(unittest.TestCase):
                 values = outputs(self.load())
             written = output.read_text()
         self.assertEqual(json.loads(values['linux_runner']), toolchains.load()['runners']['linux'])
+        self.assertEqual(json.loads(values['emulator_runner']), toolchains.load()['runners']['linux_x64'])
         self.assertEqual(json.loads(values['installer_runner']), toolchains.load()['xcode_runner'])
         self.assertIn('linux_runner={"group":"studio-linux"', written)
 
