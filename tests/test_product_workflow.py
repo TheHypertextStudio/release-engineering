@@ -443,6 +443,13 @@ class ProductPipelineTests(unittest.TestCase):
                 cleanup = next(step for step in steps if 'studio.credentials cleanup' in step.get('run', ''))
                 self.assertEqual(cleanup['if'], 'always()')
 
+    def test_the_app_from_play_opens_after_a_candidate_or_when_the_tracks_are_inspected(self):
+        job = self.jobs['play_app']
+        self.assertIn("needs.candidate.result == 'success'", job['if'])
+        self.assertIn("github.event.inputs.action == 'tracks'", job['if'])
+        # Promotion accepts only a run where every job passed, so a crash has to fail this one.
+        self.assertNotIn('continue-on-error', job)
+
     def test_google_cloud_sign_in_runs_only_for_products_that_use_it(self):
         for name, job in self.jobs.items():
             for step in job.get('steps', []):
