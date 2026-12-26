@@ -406,13 +406,13 @@ def _web_lint(skip, component):
 
 
 def doctor(config, runner=execute):
-    kinds = {component['kind'] for component in config.components}
+    kinds = toolchains.needed_by(config.components, config.root)
     tools = {'git', 'gh', 'python3'}
     if kinds & WEB:
         tools.add('pnpm')
     if kinds & toolchains.APPLE:
         tools |= {'swift', 'xcodebuild', 'xcrun'}
-    if 'gradle' in kinds:
+    if kinds & {'gradle', 'kotlin'}:
         tools.add('java')
     if 'flatpak' in kinds:
         tools |= {'flatpak', 'flatpak-builder', 'xvfb-run'}
@@ -577,8 +577,8 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         hooks.install(config.root)
         sign_in_to_packages()
         # An image-only service builds inside Docker, so it needs none of the Node tools.
-        toolchains.ensure({item['kind'] for item in selected
-                           if item['kind'] != 'cloud-run' or uses_node(item, config.root / item['path'])})
+        toolchains.ensure(toolchains.needed_by([item for item in selected if item['kind'] != 'cloud-run'
+                                                or uses_node(item, config.root / item['path'])], config.root))
         for item, manifest in _web_manifests(config, selected):
             if toolchains.write_package_manager(manifest, required=manifest.parent == (config.root / item['path']).resolve()):
                 print(f'Set the standard packageManager and Cloudflare tools in {os.path.relpath(manifest, config.root)}')

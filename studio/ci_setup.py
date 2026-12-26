@@ -65,7 +65,7 @@ def setup(root, *, candidate_directory=None, validate_only=False, live_engine=No
     if validate_only:
         return config
     sign_in_to_packages()
-    toolchains.ensure({component['kind'] for component in config.components})
+    toolchains.ensure(toolchains.needed_by(config.components, config.root))
     return config
 
 
