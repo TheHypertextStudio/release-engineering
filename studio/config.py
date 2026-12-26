@@ -60,7 +60,7 @@ COMPONENT = {'id', 'kind', 'path', 'platform', 'privileged', 'distribution', 'bu
              'store_provisioning_profiles', 'macos', 'testflight_url',
              # Android facts
              'application_id', 'emulator', 'form_factor', 'google_services', 'release_variant', 'sideload_variant',
-             'internal_testing_url',
+             'internal_testing_url', 'screenshot_shards',
              # Builds and records the candidate artifact without delivering it
              'hold',
              # Non-secret values the build reads from its environment
@@ -294,6 +294,10 @@ def _component(root, component):
         raise ConfigError(f'{identifier}.form_factor must be one of {", ".join(FORM_FACTORS)} on a Play component')
     if 'hold' in component and (type(component['hold']) is not bool or distribution is None):
         raise ConfigError(f'{identifier}.hold must be true or false on a component with a distribution')
+    if 'screenshot_shards' in component:
+        shards = component['screenshot_shards']
+        if kind != 'gradle' or type(shards) is not int or not 2 <= shards <= 10:
+            raise ConfigError(f'{identifier}.screenshot_shards must be 2 to 10 lanes on a gradle component')
     if 'emulator' in component:
         _emulator(identifier, kind, component['emulator'])
     if 'inputs' in component:

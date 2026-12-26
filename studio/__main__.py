@@ -23,6 +23,9 @@ def parser():
             command.add_argument('--device', help='A Gradle Managed Device or group under emulator.managed_devices')
             command.add_argument('--build-only', action='store_true',
                                  help='Assemble the app and androidTest APKs without launching tests')
+    shots = commands.add_parser('screenshots', help='Run the Compose Preview screenshot tests a component splits across lanes')
+    shots.add_argument('--component', required=True)
+    shots.add_argument('--shard', help='One part of the tests, such as 1/3; every test without it')
     record = commands.add_parser('baseline-profile', help="Record each Play app's Baseline Profile on the standard device")
     record.add_argument('--component')
     conform = commands.add_parser('conform', help='Run the conformance gate alone')
@@ -157,7 +160,7 @@ def main(argv=None):
             result = check(config)
             print(json.dumps(result))
             return 1 if result['failing'] else 0
-        target = {key: getattr(arguments, key) for key in ('variant', 'device', 'build_only')
+        target = {key: getattr(arguments, key) for key in ('variant', 'device', 'build_only', 'shard')
                   if getattr(arguments, key, None)}
         result = run(config, arguments.command, component=getattr(arguments, 'component', None), env=getattr(arguments, 'env', None), apply=getattr(arguments, 'mode', None) == 'apply', target=target)
         if arguments.command == 'doctor':

@@ -121,7 +121,7 @@ jobs:
         run: python -I -m studio.plan --root .
 
   lane:
-    name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
+    name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }}${{ matrix.shard && format(' screenshots {0}', matrix.shard) || '' }})
     needs: plan
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
     # The plan names each lane's machine: a Studio pool for a private repository, a hosted
@@ -210,13 +210,22 @@ jobs:
           service-account: ${{ vars.GCP_TURBO_CACHE_SERVICE_ACCOUNT }}
           api: ${{ vars.TURBO_API }}
           team: ${{ vars.TURBO_TEAM }}
+      - name: Run this lane's share of the screenshot tests
+        if: matrix.shard
+        run: ./run screenshots --component "$STUDIO_COMPONENT" --shard "$STUDIO_SHARD"
+        env:
+          STUDIO_COMPONENT: ${{ matrix.component }}
+          STUDIO_SHARD: ${{ matrix.shard }}
       - run: ./run check --component "$STUDIO_COMPONENT"
+        if: ${{ !matrix.shard }}
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
       - run: ./run build --component "$STUDIO_COMPONENT"
+        if: ${{ !matrix.shard }}
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
       - run: ./run acceptance --component "$STUDIO_COMPONENT"
+        if: ${{ !matrix.shard }}
         env:
           STUDIO_COMPONENT: ${{ matrix.component }}
       - name: Keep UI test screenshots and flow videos
@@ -236,7 +245,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: screenshot-catalog-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: screenshot-catalog-${{ matrix.component }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             product/**/build/reports/screenshotTest/**
             product/**/build/outputs/screenshotTest-results/**
@@ -249,7 +258,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: diagnostics-${{ matrix.component }}${{ matrix.arch && format('-{0}', matrix.arch) || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: diagnostics-${{ matrix.component }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             product/build/*.xcresult
             product/**/build/reports

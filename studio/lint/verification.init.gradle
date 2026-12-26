@@ -3,9 +3,37 @@
 // coverage verification does not, and a build must not decide which of its gates CI runs.
 // The Compose Preview Screenshot Testing plugin leaves its validation out of `check` too; only
 // the debug variants run, because release previews render the same composables again.
+// `./run screenshots` runs the same validation through studioScreenshots, and -PstudioScreenshotsApart
+// leaves it out of `check` for a component whose lanes split it.
+def properties = gradle.startParameter.projectProperties
+def apart = properties.containsKey('studioScreenshotsApart')
+def included = properties['studioScreenshotInclude']?.tokenize(',')
+def excluded = properties['studioScreenshotExclude']?.tokenize(',') ?: []
+def isScreenshotTest = { it.name ==~ /validate[A-Za-z0-9]*DebugScreenshotTest/ }
 gradle.lifecycle.beforeProject { project ->
     def gates = ['apiCheck', 'checkLegacyAbi', 'koverVerify', 'jacocoTestCoverageVerification'] as Set
     project.tasks.matching { it.name == 'check' }.configureEach { check ->
-        check.dependsOn(project.tasks.matching { it.name in gates || it.name ==~ /validate[A-Za-z0-9]*DebugScreenshotTest/ })
+        check.dependsOn(project.tasks.matching { it.name in gates || (!apart && isScreenshotTest(it)) })
+    }
+    project.tasks.register('studioScreenshots') { screenshots ->
+        screenshots.dependsOn(project.tasks.matching(isScreenshotTest))
+    }
+    if (included != null || excluded) {
+        // Another project may hold every class this shard names, so a project without any of them
+        // skips its tests. Where a named class should run, a filter that matches nothing fails.
+        def here = included?.findAll { name ->
+            !project.fileTree('src') { include("screenshotTest*/reference/${name.replace('.', '/')}/*.png") }.empty
+        }
+        project.tasks.withType(Test).matching(isScreenshotTest).configureEach { test ->
+            if (here != null && here.empty) {
+                test.enabled = false
+            }
+            test.filter {
+                // The last shard may exclude every class a project holds.
+                failOnNoMatchingTests = here != null
+                here?.each { name -> includeTestsMatching(name) }
+                excluded.each { name -> excludeTestsMatching(name) }
+            }
+        }
     }
 }
