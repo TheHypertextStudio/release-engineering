@@ -473,8 +473,8 @@ def _report_play_text(component, bundle_path, code):
         print(f'::warning::Google Play text check of {name} did not run: {error}', file=sys.stderr)
         return
     lines = play_text.describe(name, found)
-    if found.changed:
-        print(f'::warning::{lines[0]}', file=sys.stderr)
+    if found.changed or found.languages:
+        print(f'::warning::{" ".join(lines[:2 if found.languages else 1])}', file=sys.stderr)
     print('\n'.join(lines), file=sys.stderr)
     summary.append_step_summary('\n'.join(['## Google Play text', '', lines[0], *(f'- `{line}`' for line in lines[1:]), '']))
 
@@ -643,7 +643,8 @@ def play_text_report(config, tracks_output):
                 key = (entry['component'], entry.get('version_code'))
                 if entry['channel'] == 'play' and key in wanted and key not in report:
                     report[key] = play_text.compare(wanted[key], candidate.path.parent / entry['path'], key[1])
-    return {'checked': [{'component': name, 'version_code': code, 'changed': found.changed, 'unused': found.unused}
+    return {'checked': [{'component': name, 'version_code': code, 'changed': found.changed, 'unused': found.unused,
+                         'languages': sorted({f'{language}: {action}' for language, action, _ in found.languages})}
                         for (name, code), found in report.items()],
             'without_a_bundle': [{'component': name, 'version_code': code} for name, code in wanted if (name, code) not in report]}
 
