@@ -62,7 +62,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 GitHub charges for every hosted minute a private repository uses and charges nothing for a public one. So a private product runs on the Studio's self-hosted pools, and a public product runs on hosted runners. The conformance job reads `repository.private` from the event and the plan names every later job's machine from it. Only an event that says the repository is public counts as public. A schedule carries no repository, so it runs on the pool.
 
-`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The Linux pool spans ARM64 Macs and an X64 PC, and a job runs on whichever is free. A job names a processor only when its output or host virtualization depends on it, as the `aarch64` Flatpak does through `linux_arm64` and private Android emulator jobs do through `linux_x64`. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Android lanes and candidates take the Linux pool, because the pinned Android Gradle Plugin (9.5 or later) fetches Google's own Linux `aapt2` for either processor.
+`studio/toolchains.json` names the pools once under `runners`: `studio-linux` for Linux jobs and `studio-macos` for Apple jobs. The Linux pool spans ARM64 Macs and an X64 PC, and a job runs on whichever is free. A job names a processor only when its output or host virtualization depends on it, as the `aarch64` Flatpak does through `linux_arm64`, and the `x86_64` Flatpak and private Android emulator jobs do through `linux_x64`. The conformance job and the summary job run before or without a plan, so `product.yml` repeats the Linux pool as a literal, and a test keeps it equal to the pin. Android lanes and candidates take the Linux pool, because the pinned Android Gradle Plugin (9.5 or later) fetches Google's own Linux `aapt2` for either processor.
 
 Some jobs stay hosted for every product, because no pool can run them:
 
@@ -70,7 +70,7 @@ Some jobs stay hosted for every product, because no pool can run them:
 | --- | --- |
 | Android emulators | They need x86 KVM. A private product runs them once per push to `main`, before the candidate, and skips them on pull requests. A public product runs them on both. Either kind also runs its `daily_api_levels` once a day, which a private product pays for. |
 | Signed installer and Homebrew tap acceptance | They write `/Applications`, which a pool's job account cannot do. |
-| .NET lanes and `x86_64` Flatpak lanes | No Windows pool exists, and a hosted runner already builds the `x86_64` Flatpak. |
+| .NET lanes | No Windows pool exists. |
 | CodeQL | It runs only for public products. |
 
 The pools run each job in a fresh VM as an account without `sudo`, so a lane step that installs packages runs only when `runner.environment` is `github-hosted`. The pool image carries what those steps would install.
@@ -176,7 +176,7 @@ A Linux desktop app is a `flatpak` component. It declares one fact beyond the co
 
 `./run setup` installs the runtime, the SDK and the SDK extensions the manifest names from Flathub, and it installs the pinned Rust with rustfmt and Clippy through a digest-checked `rustup-init`. The checks run that Rust inside the SDK build directory that `flatpak-builder --build-only` prepares, so they see the same system libraries the app ships against. The bundle itself compiles with the manifest's own SDK extension, which the pinned Freedesktop branch fixes. Build state lives in `~/.cache/hypertext-studio/flatpak`, outside the checkout, because a manifest's directory source copies the whole component into the build.
 
-`product.yml` runs every `flatpak` component twice: on `ubuntu-latest` for `x86_64` and on `ubuntu-24.04-arm`, or the Linux pool for a private product, for `aarch64`. Each lane builds natively, so no lane emulates the other architecture. The plan names each lane's machine, and `product.yml` only reads it.
+`product.yml` runs every `flatpak` component twice, once for `x86_64` and once for `aarch64`. A public product uses `ubuntu-latest` and `ubuntu-24.04-arm`, and a private product uses the Linux pool's machines with those processors. Each lane builds natively, so no lane emulates the other architecture. The plan names each lane's machine, and `product.yml` only reads it.
 
 ## Supply chain
 

@@ -83,11 +83,13 @@ class FlatpakPlanTests(FlatpakProduct):
                          [('x86_64', 'ubuntu-latest'), ('aarch64', 'ubuntu-24.04-arm')])
         self.assertTrue(all(lane['flatpak'] and not lane['node'] for lane in lanes))
 
-    def test_a_private_repository_builds_arm64_on_the_linux_pool(self):
-        # The build must match the processor, so this lane never lands on the X64 machine.
+    def test_a_private_repository_builds_each_architecture_on_its_own_pool_machine(self):
+        # GitHub never starts a hosted job for a private repository without paid minutes, and a
+        # bundle must be built on its own processor.
+        pools = toolchains.load()['runners']
         lanes = plan(self.config(), is_private=True)['lanes']
         self.assertEqual([(lane['arch'], lane['runner']) for lane in lanes],
-                         [('x86_64', 'ubuntu-latest'), ('aarch64', toolchains.load()['runners']['linux_arm64'])])
+                         [('x86_64', pools['linux_x64']), ('aarch64', pools['linux_arm64'])])
 
 
 @patch('studio.flatpak.tool_path', lambda name: f'/tools/{name}')

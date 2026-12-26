@@ -16,8 +16,8 @@ DELIVERED = {'direct', 'app-store', 'play', 'maven', 'npm', 'workers', 'cloud-ru
 
 
 # Hosted runner labels. Public repositories run every job on these, because GitHub charges no
-# minutes for them. Windows and the x86_64 Flatpak have no Studio pool, so they stay hosted
-# everywhere. Apple lanes on hosted runners use the Xcode image studio/toolchains.json pins.
+# minutes for them. Windows has no Studio pool, so it stays hosted everywhere. Apple lanes
+# on hosted runners use the Xcode image studio/toolchains.json pins.
 LINUX = 'ubuntu-latest'
 WINDOWS = 'windows-latest'
 FLATPAK_ARCHITECTURES = {'x86_64': LINUX, 'aarch64': 'ubuntu-24.04-arm'}
@@ -89,7 +89,7 @@ def _lanes(item, root, machines):
     if item['kind'] == 'dotnet':
         lane['runner'] = WINDOWS
     if item['kind'] == 'flatpak':
-        return [{**lane, 'arch': 'x86_64', 'runner': FLATPAK_ARCHITECTURES['x86_64']},
+        return [{**lane, 'arch': 'x86_64', 'runner': machines['linux_x64']},
                 {**lane, 'arch': 'aarch64', 'runner': machines['linux_arm64']}]
     return [lane]
 
