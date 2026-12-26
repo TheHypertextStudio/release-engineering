@@ -34,6 +34,12 @@ release: {}
 
 
 class PlanTests(unittest.TestCase):
+    def setUp(self):
+        # On a push the plan asks GitHub for an earlier pass, and this suite itself runs on pushes.
+        event = patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'pull_request'})
+        event.start()
+        self.addCleanup(event.stop)
+
     def load(self, text=PRODUCT):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -185,6 +191,17 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(json.loads(values['emulator_runner']), toolchains.load()['runners']['linux_x64'])
         self.assertEqual(json.loads(values['installer_runner']), toolchains.load()['xcode_runner'])
         self.assertIn('linux_runner={"group":"studio-linux"', written)
+
+    def test_lanes_an_earlier_run_passed_leave_the_plan_with_a_link_to_that_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / 'summary'
+            with patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}), \
+                 patch('studio.passed.remaining', return_value=([], 'https://github.com/runs/Seven')):
+                values = outputs(self.load())
+            self.assertIn('https://github.com/runs/Seven', summary.read_text())
+        self.assertEqual((values['lanes'], values['passed_run']), ('[]', 'https://github.com/runs/Seven'))
+        # The candidate still needs the toolchains of the lanes that were left out.
+        self.assertEqual(values['java_lanes'], 'true')
 
     def test_emulator_matrix_expands_declared_api_levels(self):
         self.assertEqual(plan(self.load())['emulators'], [

@@ -4,10 +4,11 @@ import json
 import os
 from pathlib import Path
 
-from . import daily, toolchains
+from . import daily, passed, toolchains
 from .config import load_config, packaged
 from .health import judged_by_vitals
 from .lifecycle import uses_node
+from .summary import append_step_summary
 
 # CodeQL languages it analyzes without building, by component kind. Swift and
 # Kotlin need a traced build, so they stay out until a lane can afford one.
@@ -175,8 +176,11 @@ def outputs(config):
     # Left out of every other run, so a product without daily versions gets the plan it always had.
     if every_version and daily.due(config['repository']):
         result['daily_emulators'] = every_version
+    result['lanes'], result['passed_run'] = passed.remaining(config['repository'], result['lanes'])
+    if result['passed_run']:
+        append_step_summary(f'Pull request run {result["passed_run"]} already passed the other lanes with exactly these files.')
     values = {key: json.dumps(value, separators=(',', ':'))
-              if isinstance(value, list) or key.endswith('_runner') else str(value).lower()
+              if isinstance(value, list) or key.endswith('_runner') else value if key == 'passed_run' else str(value).lower()
               for key, value in result.items()}
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as target:
