@@ -117,6 +117,15 @@ def _emulators(item, levels):
             for level in emulator.get(levels, []) for variant in emulator.get('variants') or ['']]
 
 
+def _play_apps(config):
+    """The phone apps whose Play copy is opened after the upload, each on the newest Android its tests use."""
+    return [{'component': item['id'], 'application_id': item['application_id'], 'profile': item['emulator'].get('profile', 'pixel_2'),
+             'api_level': max(item['emulator']['api_levels'])}
+            for item in config.components
+            if packaged(item) and item.get('distribution') == 'play' and not item.get('hold')
+            and item.get('form_factor', 'phone') == 'phone' and item.get('emulator', {}).get('api_levels')]
+
+
 def plan(config, is_private=None):
     components = config.components
     machines = runners(private() if is_private is None else is_private)
@@ -131,6 +140,7 @@ def plan(config, is_private=None):
     return {
         'lanes': lanes,
         'emulators': emulators,
+        'play_apps': _play_apps(config),
         'candidate': any(packaged(item) and item['distribution'] in DELIVERED for item in components),
         'apple': any(lane['apple'] for lane in lanes),
         'node_lanes': any(lane['node'] for lane in lanes),

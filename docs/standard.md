@@ -39,6 +39,7 @@ flowchart LR
   emulator["Android emulator lane"]
   candidate["candidate job"]
   installer["signed installer job"]
+  playapp["Play app launch job"]
   promote["promote job"]
   health["health job"]
   caller --> product
@@ -48,6 +49,7 @@ flowchart LR
   lanes --> candidate
   emulator --> candidate
   candidate --> installer
+  candidate --> playapp
   candidate -. "reviewed candidate id" .-> promote
   gate --> health
 ```
@@ -252,6 +254,8 @@ Any delivered component may declare `hold: true`. The candidate still builds, si
 Play components move across tracks (`internal` → `alpha` → `beta` → `production`) without rebuilding: `./run release promote --candidate <id> --evidence <review.json> --track alpha` promotes the reviewed version code to closed testing, `--track beta` promotes to open testing (activating `https://play.google.com/apps/testing/<application_id>`), and `--track production --rollout 0.05` runs a staged production rollout. `./run release tracks` (or `action=tracks` in GitHub Actions) inspects live track state in a read-only edit. With `--check-text`, which GitHub Actions always passes, it also compares every version a track holds with its candidate's bundle, and fails when the text differs. Run `scripts/bootstrap-play-product.sh` once per Android product to provision GCP Workload Identity Federation, service accounts, GitHub environment bindings, and Play upload secrets.
 
 Play builds the APKs people install from the uploaded bundle, and it can add its own saved text. After each upload the candidate downloads those APKs through the Play Developer API and compares every string, plural and string array in every language with the bundle. The log and the run summary list each difference. A candidate reports differences and does not fail on them yet. Text that Play adds under a name the bundle does not have is listed as unused, because no code in the app can ask for it. A product that publishes through its own workflow runs `python -m studio.play_text --application-id <id> <bundle>...` on the bundles it uploaded.
+
+After the upload, a separate job installs those generated APKs on an emulator with the newest Android version in the component's `emulator.api_levels`, and opens the app twice, each time as a new process. It reports a crash, a freeze or an app that closes by itself, with the stack trace. The device tests run a debug build, so this is the only check that opens the shrunk, signed app that testers get. It covers phone apps that declare `emulator.api_levels` and are not on hold, and it needs an `x86_64` build of any native code. It does not stop a release yet. `python -m studio.play_launch --application-id <id>` runs the same check on a connected emulator.
 
 Every candidate, promotion, and Play tracks run appends a readable Markdown table of clickable install and tester opt-in links to `GITHUB_STEP_SUMMARY`, writes it into `review.md`, and includes it in the draft candidate GitHub Release notes. On candidate upload, the engine autopopulates TestFlight public invite links from App Store Connect's `betaGroups` API, uploads Play bundles to Google Play Internal App Sharing for a direct `downloadUrl` when enabled, and uploads any `sideload_variant` APK as a standalone release asset for one-click download. Optional `internal_testing_url` (on `play` components) and `testflight_url` (on `app-store` components) overrides in `studio.yaml` remain supported and validated.
 
