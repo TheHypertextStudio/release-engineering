@@ -373,6 +373,8 @@ GitHub cancels a job when no hosted runner takes it in time, which happens when 
 
 GitHub's Apple silicon Macs run short most often. Its Intel Macs are separate capacity, so every even attempt of a hosted Mac lane, up to the eighth, runs on `spare_mac` from `studio/toolchains.json`, and the others run on `xcode_runner`. Two automatic restarts therefore try both, whichever attempt a person started. The spare image carries an older Xcode, 26.6. Only lanes with no Xcode project to open have a spare: Swift packages, and script or web components with `platform: macos`. `macos` and `ios` components, candidates and installers never leave the pinned Xcode. Swift package tests run one at a time there, because an Intel Mac encodes HEIC images in software and several tests encoding at once stall the whole run. Attempts count for the whole run, so a second attempt that somebody starts by hand uses the spare Mac too.
 
+Promotion accepts a candidate when every job passed in the attempt that built it. It also accepts one whose run finished in a later attempt, such as a rerun of a dropped installer job, when every job of the latest attempt passed and that attempt carried the candidate job over. A rerun that builds the candidate again makes a new candidate with its own id, and the older one stays refused.
+
 ## Enforcement
 
 The conformance gate runs first in every `product.yml` run, so a non-conforming change cannot pass CI. On the public product repositories, a repository ruleset requires the `studio` check, rebase-only merges and no direct pushes to `main`. GitHub enforces that ruleset, so nobody can bypass it.

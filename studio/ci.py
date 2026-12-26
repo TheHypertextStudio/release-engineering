@@ -32,19 +32,42 @@ def api(route, *, method=None, payload=None):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def verify_run(manifest, record, default_branch):
-    expected = {'id': manifest['workflow_run_id'], 'run_attempt': manifest['workflow_run_attempt'],
+def verify_run(manifest, record, default_branch, *, attempt=None):
+    expected = {'id': manifest['workflow_run_id'], 'run_attempt': attempt or manifest['workflow_run_attempt'],
                 'head_sha': manifest['source_sha'], 'head_branch': default_branch,
                 'event': manifest.get('trigger_event','push'), 'conclusion': 'success', 'path': '.github/workflows/studio.yml'}
     if expected['event'] not in {'push','repository_dispatch'} or any(record.get(key) != value for key, value in expected.items()) or record.get('repository', {}).get('full_name') != manifest['repository']:
         raise CandidateError('Candidate did not originate in a successful default-branch candidate run')
 
 
+CANDIDATE_JOB = 'studio / Candidate'
+
+
+def _candidate_job(run, attempt):
+    """What identifies one execution of the candidate job. GitHub gives a carried-over job a new id only."""
+    jobs = [job for job in api(f'{run}/attempts/{attempt}/jobs?per_page=100')['jobs'] if job['name'] == CANDIDATE_JOB]
+    if len(jobs) != 1 or jobs[0]['conclusion'] != 'success' or not jobs[0]['started_at'] or not jobs[0]['runner_id']:
+        return None
+    return tuple(jobs[0][key] for key in ('started_at', 'completed_at', 'runner_id', 'runner_name'))
+
+
 def verify_hosted(candidate):
     repository = candidate.data['repository']
     metadata = api(f'repos/{repository}')
-    record = api(f'repos/{repository}/actions/runs/{candidate.data["workflow_run_id"]}/attempts/{candidate.data["workflow_run_attempt"]}')
-    verify_run(candidate.data, record, metadata['default_branch'])
+    run = f'repos/{repository}/actions/runs/{candidate.data["workflow_run_id"]}'
+    built = candidate.data['workflow_run_attempt']
+    record = api(f'{run}/attempts/{built}')
+    attempt = built
+    if record.get('conclusion') != 'success':
+        # GitHub drops jobs when it has no machine for them, and a rerun of only those jobs is a new
+        # attempt. That attempt vouches for the candidate when every job passed and it carried over
+        # the job that built these bytes instead of building others.
+        latest = api(run)
+        if latest.get('run_attempt', 0) > built and latest.get('conclusion') == 'success':
+            job = _candidate_job(run, built)
+            if job is not None and job == _candidate_job(run, latest['run_attempt']):
+                record, attempt = latest, latest['run_attempt']
+    verify_run(candidate.data, record, metadata['default_branch'], attempt=attempt)
 
 
 def promotion_order(components, host=None):
