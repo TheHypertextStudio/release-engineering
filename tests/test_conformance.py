@@ -65,6 +65,17 @@ class ConformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'run'):
             check(self.config())
 
+    def test_the_caller_a_template_change_replaced_still_passes_with_a_notice(self):
+        import io
+        from contextlib import redirect_stderr
+        workflow = self.root / '.github/workflows/studio.yml'
+        # The caller from before the merge queue trigger, which every product carried.
+        workflow.write_bytes(template('studio.yml').replace(b'  merge_group:\n', b''))
+        output = io.StringIO()
+        with redirect_stderr(output):
+            check(self.config())
+        self.assertIn('conform --fix', output.getvalue())
+
     def test_conform_fix_rewrites_drifted_missing_and_unexecutable_canonical_files(self):
         import io
         from contextlib import redirect_stderr, redirect_stdout

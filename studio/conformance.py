@@ -1,4 +1,5 @@
 """The conformance gate: a product holds code, tests, studio.yaml and the canonical files."""
+import hashlib
 from importlib import resources
 import json
 import os
@@ -12,6 +13,10 @@ from . import baseline_profiles, notes, toolchains, versioning
 from .config import load_config
 
 CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
+# The SHA-256 of the canonical bytes a template change replaced. A product keeps passing on them
+# until its next change recopies the file, so a new template never stops every product at once.
+# Hold one digest per template, and only when the engine still works with the replaced bytes.
+REPLACED = {'studio.yml': 'f9b592a22fbee6b95ee838b4ff6672f479617881c4e5cde41ba3f82e30e1cd18'}
 FORBIDDEN = [re.compile(pattern) for pattern in (
     r'\.nvmrc', r'\.node-version', r'\.tool-versions', r'\.java-version', r'\.xcode-version', r'\.python-version',
     r'\.swift-version', r'\.sdkmanrc',
@@ -48,7 +53,12 @@ def _canonical_files(root):
         path = root / relative
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Product requires the canonical {relative}; run ./run conform --fix to write it')
-        if path.read_bytes() != template(name):
+        data = path.read_bytes()
+        if data == template(name):
+            continue
+        if hashlib.sha256(data).hexdigest() == REPLACED.get(name):
+            print(f'studio: {relative} is one version old; run ./run conform --fix to rewrite it', file=sys.stderr)
+        else:
             raise ValueError(f'{relative} differs from the canonical templates/{name}; run ./run conform --fix to rewrite it')
     if not os.access(root / 'run', os.X_OK):
         raise ValueError('run must be executable; run ./run conform --fix to restore its mode')

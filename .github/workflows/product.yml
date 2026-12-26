@@ -9,7 +9,8 @@ permissions:
   contents: read
 concurrency:
   # Pull requests share one group per PR, so a newer push or the PR closing
-  # cancels the run in progress. Everything else queues one pending run.
+  # cancels the run in progress. Each merge queue entry has its own ref, so its own group.
+  # Everything else queues one pending run.
   group: studio-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
@@ -87,28 +88,28 @@ jobs:
         id: toolchain
         run: python -I -m studio.toolchains --github-output
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         with:
           node-version: ${{ steps.toolchain.outputs.node }}
       - name: Restore the standard formatters
         # A pool guest starts empty for every job. GitHub deletes a cache after seven days without use,
         # and a new pin starts a new one.
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/hypertext-studio/tools
           key: studio-formatters-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/studio/toolchains.json') }}
       - name: Install the standard formatters
         # Every formatter the repository uses, not only this change's, since a cache is saved once per key.
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         working-directory: product
         run: python -I -m studio --root . format --install
       - name: Formatting of the changed files
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         working-directory: product
         run: python -I -m studio --root . format --check
       - name: Commit policy for the new commits
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         working-directory: product
         run: python -I -m studio --root . commits
       - name: Plan lanes from studio.yaml
@@ -122,7 +123,7 @@ jobs:
   lane:
     name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }})
     needs: plan
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
     # The plan names each lane's machine: a Studio pool for a private repository, a hosted
     # runner for a public one, and hosted Windows or x86_64 where no pool exists.
     # A repeated attempt often follows a job GitHub never placed, so every even attempt tries the
@@ -263,7 +264,8 @@ jobs:
     # repositories run on free GitHub-hosted ubuntu-latest on both.
     # A product that lists daily versions also runs those on the first schedule of each day.
     if: >-
-      ((github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.repository.private == false)) &&
+      ((github.event_name == 'push' ||
+      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.repository.private == false)) &&
       needs.plan.outputs.emulators != '[]') ||
       (github.event_name == 'schedule' && needs.plan.outputs.daily_emulators != '')
     runs-on: ${{ fromJSON(needs.plan.outputs.emulator_runner) }}

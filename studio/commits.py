@@ -199,11 +199,13 @@ def check_range(root, base, head, policy):
 
 
 def ci_range():
-    """The commits a GitHub pull request or push brings, as (base, head)."""
+    """The commits a GitHub pull request, merge queue entry or push brings, as (base, head)."""
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     if os.environ.get('GITHUB_EVENT_NAME', '').startswith('pull_request') or 'pull_request' in event:
         request = event['pull_request']
         return request['base']['sha'], request['head']['sha']
+    if 'merge_group' in event:
+        return event['merge_group']['base_sha'], event['merge_group']['head_sha']
     before, after = event.get('before') or '', event.get('after') or os.environ.get('GITHUB_SHA', '')
     if not after:
         raise ValueError('This event names no commits to check')

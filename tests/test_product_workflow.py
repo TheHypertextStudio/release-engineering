@@ -34,6 +34,7 @@ class CallerTemplateTests(unittest.TestCase):
     def test_caller_triggers_cover_every_event_the_pipeline_handles(self):
         triggers = self.caller['on']
         self.assertEqual(triggers['pull_request']['types'], ['opened', 'synchronize', 'reopened', 'closed'])
+        self.assertIn('merge_group', triggers)
         self.assertEqual(triggers['push']['branches'], ['main'])
         self.assertTrue(triggers['schedule'])
         inputs = triggers['workflow_dispatch']['inputs']
@@ -79,7 +80,7 @@ class ProductPipelineTests(unittest.TestCase):
         product = next(step for step in plan['steps'] if step.get('with', {}).get('path') == 'product')
         # The commit range needs the base commit, which a shallow checkout lacks.
         self.assertEqual(product['with']['fetch-depth'], '0')
-        changed = "github.event_name == 'pull_request' || github.event_name == 'push'"
+        changed = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'"
         steps = plan['steps']
         toolchain = next(i for i, step in enumerate(steps) if step.get('id') == 'toolchain')
         setup_node = next(
@@ -152,6 +153,12 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", concurrency['cancel-in-progress'])
         self.assertEqual(self.jobs['promote']['concurrency']['cancel-in-progress'], 'false')
 
+    def test_a_merge_queue_entry_runs_the_lanes_and_never_a_candidate(self):
+        # Without these a product with a merge queue can never merge, or merges untested.
+        self.assertIn("github.event_name == 'merge_group'", self.jobs['lane']['if'])
+        self.assertNotIn('merge_group', self.jobs['candidate']['if'])
+        self.assertIn('github.ref', self.workflow['concurrency']['group'])
+
     def test_closed_pull_requests_run_no_lane(self):
         for name, job in self.jobs.items():
             if name == 'studio':
@@ -209,7 +216,7 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertEqual(emulator['runs-on'], '${{ fromJSON(needs.plan.outputs.emulator_runner) }}')
         # Private repositories run emulators once per change to main on self-hosted linux_x64 KVM.
         self.assertIn("github.event_name == 'push'", emulator['if'])
-        self.assertIn("github.event_name == 'pull_request' && github.event.repository.private == false", emulator['if'])
+        self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.repository.private == false", emulator['if'])
         self.assertEqual(emulator['strategy']['matrix']['include'], "${{ fromJSON(github.event_name == 'schedule' && "
                          'needs.plan.outputs.daily_emulators || needs.plan.outputs.emulators) }}')
         kvm_step = next(step for step in emulator['steps'] if 'kvm' in step.get('run', '').lower())
