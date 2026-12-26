@@ -1,5 +1,19 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest
+  xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+>
+  <!--
+    The test runner also reads its arguments from here. An app's own arguments name classes from its own
+    tests, which a capture leaves out, and the runner stops when it cannot find one.
+  -->
+  <instrumentation
+    android:name="androidx.test.runner.AndroidJUnitRunner"
+    tools:node="merge"
+  >
+    <meta-data tools:node="removeAll" />
+  </instrumentation>
+
   <application>
     <provider
       android:name="studio.hypertext.widgets.LauncherLayoutProvider"
