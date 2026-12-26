@@ -276,7 +276,7 @@ class WidgetStage {
             "tap" -> finger.tap(find(step).visibleCenter)
             "type" -> find(step).text = step.getString("input")
             "scroll" -> scrollTo(selector(step), finger)
-            "wait" -> find(step)
+            "wait" -> waitFor(step)
             "run" -> create<CollateralStep>(step.getString("class")).perform(Stage(finger))
             "back" -> device.pressBack()
             "home" -> device.pressHome()
@@ -364,10 +364,29 @@ class WidgetStage {
         error("Scrolling did not reach $target. On screen: ${onScreen()}")
     }
 
-    private fun find(text: String): UiObject2 =
-        device.wait(Until.findObject(By.text(text)), WAIT)
-            ?: device.findObject(By.desc(text))
-            ?: error("Nothing on screen says \"$text\". On screen: ${onScreen()}")
+    private fun find(text: String): UiObject2 = firstOf(text, By.text(text), By.desc(text))
+
+    /** A widget can draw words inside a picture, and then only the picture's description has them. */
+    private fun waitFor(step: JSONObject): UiObject2 {
+        if (step.has("name")) return find(step)
+        val text = step.getString("text")
+        return firstOf(text, By.text(text), By.descContains(text))
+    }
+
+    /** Looks for every target each time, so one that is already on screen does not wait for another to time out. */
+    private fun firstOf(
+        text: String,
+        vararg targets: BySelector,
+    ): UiObject2 {
+        val deadline = SystemClock.uptimeMillis() + WAIT
+        while (true) {
+            targets.firstNotNullOfOrNull { device.findObject(it) }?.let { return it }
+            check(SystemClock.uptimeMillis() < deadline) {
+                "Nothing on screen says \"$text\". On screen: ${onScreen()}"
+            }
+            Thread.sleep(POLL)
+        }
+    }
 
     /** By the name the app gives a control, or else by the words on it. */
     private fun find(step: JSONObject): UiObject2 =
@@ -412,7 +431,7 @@ class WidgetStage {
                 shell("screencap -p $FOLDER/out/failure.png")
                 "Waited ${WAIT / 1_000}s for $what"
             }
-            Thread.sleep(250)
+            Thread.sleep(POLL)
         }
     }
 
@@ -564,6 +583,7 @@ class WidgetStage {
         const val MINUTE = 41
         const val CLOCK_SLACK = 30L
         const val WAIT = 60_000L
+        const val POLL = 250L
 
         /** A widget with a running timer never goes quiet, and Android's own limit is ten seconds a step. */
         const val QUIET = 2_000L
