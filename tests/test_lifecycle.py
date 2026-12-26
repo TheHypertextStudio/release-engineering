@@ -536,11 +536,24 @@ class LifecycleTests(unittest.TestCase):
             config = self._load_multi_component_config(root)
             (root / '.github/workflows').mkdir(parents=True)
             (root / '.github/workflows/studio.yml').write_text('# an older caller\n')
-            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'):
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'), \
+                    patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
                 run(config, 'setup', runner=lambda argv, cwd: 0)
             self.assertEqual((root / '.github/workflows/studio.yml').read_bytes(), template('studio.yml'))
             self.assertEqual((root / 'run').read_bytes(), template('run'))
             self.assertTrue(os.access(root / 'run', os.X_OK))
+
+    def test_setup_in_a_workflow_run_leaves_the_committed_files_alone(self):
+        # A candidate refuses a checkout that differs from its commit, so a new template stopped every release.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._load_multi_component_config(root)
+            (root / '.github/workflows').mkdir(parents=True)
+            (root / '.github/workflows/studio.yml').write_text('# an older caller\n')
+            with patch('studio.lifecycle.toolchains.ensure', return_value={}), patch('studio.hooks.install'), \
+                    patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}):
+                run(config, 'setup', runner=lambda argv, cwd: 0)
+            self.assertEqual((root / '.github/workflows/studio.yml').read_text(), '# an older caller\n')
 
     def test_setup_never_runs_a_product_script(self):
         with tempfile.TemporaryDirectory() as directory:
