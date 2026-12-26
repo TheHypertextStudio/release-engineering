@@ -2,16 +2,24 @@
 
 Play builds the APKs people install from the uploaded bundle, and it can put its own saved text into them.
 Code that expects the bundle's text can then crash, so a release compares the two resource tables.
+
+A product that publishes outside the engine runs the same comparison on the bundles it uploaded:
+
+    python -m studio.play_text --application-id app.example app-release.aab
 """
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import io
+import os
+from pathlib import Path
 import re
 import struct
+import sys
 import time
 from typing import NamedTuple
 import zipfile
 
-from .play import Client, PlayError, protobuf_fields
+from .play import Client, PlayError, protobuf_fields, read_bundle_manifest_versions
 
 TEXT_TYPES = {'string', 'plurals', 'array'}
 # Play generates APKs after it accepts a bundle, usually within a minute.
@@ -428,3 +436,26 @@ def describe(name, found):
     lines = [*found.changed, *found.unused]
     more = [f'and {len(lines) - SHOWN_DIFFERENCES} more'] if len(lines) > SHOWN_DIFFERENCES else []
     return [head, *lines[:SHOWN_DIFFERENCES], *more]
+
+
+def main(argv=None):
+    """Compare uploaded bundles with Play's apps; exit 1 when Play changed any text."""
+    parser = argparse.ArgumentParser(prog='python -m studio.play_text', description=main.__doc__)
+    parser.add_argument('--application-id', required=True)
+    parser.add_argument('--wait', type=int, default=0, metavar='SECONDS', help='how long to wait for Play to generate the apps')
+    parser.add_argument('bundles', type=Path, nargs='+')
+    options = parser.parse_args(argv)
+    # A workflow that already holds a Play access token passes it here; otherwise gcloud supplies one.
+    client = Client(os.environ.get('PLAY_ACCESS_TOKEN'))
+    changed = False
+    for bundle in options.bundles:
+        code = read_bundle_manifest_versions(bundle)['version_code']
+        component = {'id': bundle.stem, 'application_id': options.application_id}
+        found = compare(component, bundle, code, client=client, wait=options.wait)
+        print('\n  '.join(describe(f'{options.application_id} {code}', found)))
+        changed = changed or bool(found.changed)
+    return int(changed)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

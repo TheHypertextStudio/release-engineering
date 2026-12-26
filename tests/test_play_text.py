@@ -214,6 +214,14 @@ class PlayTextTests(unittest.TestCase):
             self.assertIn('::warning::', log.getvalue())
         self.assertIn('Free · %d min', summary.read_text())
 
+    def test_the_command_checks_the_version_each_bundle_carries(self):
+        for splits, status in (({'': BASE, 'config.de': GERMAN}, 0), ({'': BASE, 'config.de': GERMAN, 'config.en': OLD_ENGLISH}, 1)):
+            with mock.patch.object(play_text, 'Client', return_value=Client(splits)), \
+                    mock.patch.object(play_text, 'read_bundle_manifest_versions', return_value={'version_code': 70009}), \
+                    mock.patch('sys.stdout', new_callable=io.StringIO) as output:
+                self.assertEqual(play_text.main(['--application-id', 'app.docket', str(self.bundle)]), status)
+            self.assertIn('app.docket 70009', output.getvalue())
+
     def test_the_tracks_report_compares_each_live_version_with_its_candidate(self):
         config = mock.MagicMock(components=[COMPONENT])
         config.__getitem__.return_value = 'Studio/app'
