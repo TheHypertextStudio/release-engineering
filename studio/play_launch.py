@@ -83,7 +83,10 @@ def install(component, code, client, *, wait=0):
     key = without_archived(keys[0], lambda split: fetch(split['downloadId']))
     with tempfile.TemporaryDirectory(prefix='studio-play-app-') as directory:
         files = []
-        for index, split in enumerate(pick_splits(key)):
+        chosen = pick_splits(key)
+        print('studio: installing ' + ', '.join(split.get('splitId') or 'base' for split in chosen)
+              + f' of {component["application_id"]} {code}', file=sys.stderr, flush=True)
+        for index, split in enumerate(chosen):
             target = Path(directory) / f'{index}.apk'
             target.write_bytes(fetch(split['downloadId']))
             files.append(str(target))
