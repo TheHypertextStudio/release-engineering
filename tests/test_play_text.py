@@ -227,14 +227,33 @@ class PlayTextTests(unittest.TestCase):
         with self.assertRaises(play_text.NotGeneratedError):
             play_text.compare(COMPONENT, self.bundle, 70009, client=Client({}, empty=9))
 
-    def test_a_candidate_reports_changed_text_and_goes_on(self):
-        summary = self.bundle.with_name('summary.md')
-        for client in (Client({'': BASE, 'config.de': GERMAN, 'config.en': OLD_ENGLISH}), mock.Mock(request=mock.Mock(side_effect=OSError))):
-            with mock.patch.object(play_text, 'Client', return_value=client), mock.patch('sys.stderr', new_callable=io.StringIO) as log, \
-                    mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}):
-                ci._report_play_text(COMPONENT, self.bundle, 70009)
-            self.assertIn('::warning::', log.getvalue())
-        self.assertIn('Free · %d min', summary.read_text())
+    def release(self, *compared):
+        with mock.patch.object(play_text, 'compare', side_effect=compared), mock.patch.object(play, 'upload') as upload, \
+                mock.patch.object(play, 'release_internal') as release, mock.patch('sys.stderr', new_callable=io.StringIO) as log:
+            try:
+                ci._play_internal(COMPONENT, self.bundle, 70009)
+                failed = False
+            except ci.CandidateError:
+                failed = True
+        upload.assert_called_once()
+        return failed, release.called, log.getvalue()
+
+    def test_testers_never_get_an_app_whose_text_play_changed(self):
+        same = play_text.Differences([], [], [])
+        old = play_text.Differences(["string/time_free [en]: Play has 'Free · %d min'"], [], [('en', 'adds', 'string/time_free')])
+        early = play_text.NotGeneratedError('not yet')
+        self.assertEqual(self.release(same)[:2], (False, True))
+        failed, released, log = self.release(old)
+        self.assertEqual((failed, released), (True, False))
+        self.assertIn('Free · %d min', log)
+        # When Play needs a track first, the comparison still decides the run.
+        self.assertEqual(self.release(early, same)[:2], (False, True))
+        self.assertEqual(self.release(early, old)[:2], (True, True))
+
+    def test_a_language_play_manages_is_a_warning_while_its_text_matches(self):
+        failed, released, log = self.release(play_text.Differences([], [], [('en', 'adds', 'string/time_free')]))
+        self.assertEqual((failed, released), (False, True))
+        self.assertIn('::warning::Google Play adds 1 text in en', log)
 
     def test_the_command_checks_the_version_each_bundle_carries(self):
         for splits, status in (({'': BASE, 'config.de': GERMAN}, 0), ({'': BASE, 'config.de': GERMAN, 'config.en': OLD_ENGLISH}, 1)):

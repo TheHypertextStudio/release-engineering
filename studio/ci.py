@@ -459,32 +459,44 @@ def _gradle_candidate(config, component, directory, output, version, code):
     return [artifact(target, output, component['id'], 'maven')]
 
 
-# How long a candidate waits for Play to generate the new bundle's apps before it reports without them.
-PLAY_TEXT_SECONDS = 300
+# Play is given this long to generate a new bundle's apps while no track holds it.
+PLAY_UNRELEASED_SECONDS = 300
 
 
-def _report_play_text(component, bundle_path, code):
-    """Say in the log and the run summary whether Play's apps carry the bundle's text. Nothing fails on it yet."""
+def _require_play_text(component, bundle_path, code, wait):
+    """Report how Play's apps differ from the bundle, and stop the release when they show other text."""
     from . import play_text, summary
-    name = f'{component["id"]} {code}'
-    try:
-        found = play_text.compare(component, bundle_path, code, wait=PLAY_TEXT_SECONDS)
-    except Exception as error:
-        print(f'::warning::Google Play text check of {name} did not run: {error}', file=sys.stderr)
-        return
-    lines = play_text.describe(name, found)
-    if found.changed or found.languages:
-        print(f'::warning::{" ".join(lines[:2 if found.languages else 1])}', file=sys.stderr)
+    found = play_text.compare(component, bundle_path, code, wait=wait)
+    lines = play_text.describe(f'{component["id"]} {code}', found)
     print('\n'.join(lines), file=sys.stderr)
     summary.append_step_summary('\n'.join(['## Google Play text', '', lines[0], *(f'- `{line}`' for line in lines[1:]), '']))
+    if found.changed:
+        raise CandidateError(lines[0])
+    if found.languages:
+        print(f'::warning::{" ".join(lines[1:])}', file=sys.stderr)
+
+
+def _play_internal(component, bundle_path, code):
+    """Upload the bundle, and release it to internal testers once Play's apps carry its text."""
+    from . import play, play_text
+    play.upload(component, bundle_path, code)
+    try:
+        _require_play_text(component, bundle_path, code, PLAY_UNRELEASED_SECONDS)
+        checked = True
+    except play_text.NotGeneratedError:
+        # Google does not say whether it generates apps for a bundle no track holds, so ask again once one does.
+        checked = False
+    result = play.release_internal(component, code)
+    if not checked:
+        _require_play_text(component, bundle_path, code, play_text.READY_SECONDS)
+    return result
 
 
 def _play_beta(candidate, component):
     from . import play
     entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'] and item['channel'] == 'play')
     bundle_path = candidate.path.parent / entry['path']
-    result = play.upload(component, bundle_path, entry['version_code'])
-    _report_play_text(component, bundle_path, entry['version_code'])
+    result = _play_internal(component, bundle_path, entry['version_code'])
     try:
         sharing_url = play.upload_internal_app_sharing(component, bundle_path)
     except Exception as error:
@@ -675,6 +687,8 @@ def promote_component(config, candidate, component, environment, *, play_track='
             if rollout is not None and not 0 < float(rollout) <= 1:
                 raise CandidateError('Play rollout fraction must be between 0 and 1')
             staged = rollout is not None and float(rollout) < 1
+            # Play can change an app's text after the upload, so the reviewed bytes are compared again.
+            _require_play_text(component, candidate.path.parent / matches[0]['path'], matches[0]['version_code'], 0)
             return play.promote(
                 component,
                 matches[0]['version_code'],

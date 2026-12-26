@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 import zipfile
 
-from studio import baseline_profiles, ci, play
+from studio import baseline_profiles, ci, play, play_text
 from studio.candidate import CandidateError
 
 PHONE = {'id': 'android', 'kind': 'gradle', 'path': '.', 'distribution': 'play', 'application_id': 'app.curfew'}
@@ -183,11 +183,17 @@ class PlayCandidateTests(unittest.TestCase):
                     mock.patch('studio.ci._open_journal', side_effect=lambda c, cand, r, jp: ci.PromotionJournal(jp, cand.digest)), \
                     mock.patch('studio.ci._authorization_check'), \
                     mock.patch('studio.ci._publish_record') as publish_record, \
+                    mock.patch('studio.play_text.compare', side_effect=[play_text.Differences(['string/a [en]: old'], [], []),
+                                                                      play_text.Differences([], [], [])]) as compared, \
                     mock.patch('studio.play.promote', return_value={'state': 'completed', 'track': 'alpha', 'version_code': 12}) as play_promote:
+                with self.assertRaisesRegex(ci.CandidateError, 'changed the text'):
+                    ci.promote(config, candidate, review, journal_path, play_track='alpha')
+                play_promote.assert_not_called()
                 result = ci.promote(config, candidate, review, journal_path, play_track='alpha')
             self.assertEqual(result['track'], 'alpha')
             self.assertEqual(result['state'], 'completed')
             publish_record.assert_not_called()
+            self.assertEqual(compared.call_count, 2)
             self.assertEqual(play_promote.call_args.kwargs['target_track'], 'alpha')
 
 

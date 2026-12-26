@@ -556,14 +556,20 @@ def upload_internal_app_sharing(component, bundle, *, client=None):
 
 
 def upload(component, bundle, code, *, client=None):
+    """Hand Play the candidate bundle without giving it to anyone, so it can be checked first."""
     client = client or Client()
 
     def change(edit):
         uploaded = client.request('POST', f'{edit}/bundles', upload=bundle.read_bytes())
         if int(uploaded.get('versionCode', -1)) != int(code):
             raise ValueError('Play recorded a different version code than the candidate bundle carries')
-        return _release(edit, client, track('internal', component), code)
-    return _edit(component, client, change)
+    _edit(component, client, change)
+
+
+def release_internal(component, code, *, client=None):
+    """Give an uploaded version code to internal testers."""
+    client = client or Client()
+    return _edit(component, client, lambda edit: _release(edit, client, track('internal', component), code))
 
 
 def tracks(component, *, client=None):
