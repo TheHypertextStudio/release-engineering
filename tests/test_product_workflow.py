@@ -408,7 +408,8 @@ class ProductPipelineTests(unittest.TestCase):
         ready = next(i for i, step in enumerate(steps) if step.get('name') == 'Record readiness and notify the product owner')
         self.assertLess(steps.index(provenance), ready)
         self.assertLess(ready, save)
-        self.assertEqual(steps[save]['if'], 'github.event.repository.private == false')
+        self.assertEqual(steps[save]['if'],
+                         "github.event.repository.private == false || needs.plan.outputs.direct == 'true'")
 
     def test_only_uploads_that_are_the_job_s_result_can_fail_it(self):
         # GitHub refuses every upload while the organization's artifact storage is full, and usage takes hours to
@@ -422,9 +423,6 @@ class ProductPipelineTests(unittest.TestCase):
             for step in job.get('steps', []):
                 if 'upload-artifact@' in step.get('uses', ''):
                     self.assertEqual(int(step['with']['retention-days']), 1, f"{job_name}: {step.get('name')}")
-        installer_steps = self.jobs['installer']['steps']
-        fetch = next(step for step in installer_steps if step.get('name') == 'Fetch the candidate this run built')
-        self.assertIn('gh release download "component-ready-$CANDIDATE_ID"', fetch['run'])
         prune = next(step for step in self.jobs['studio']['steps'] if step.get('name') == 'Prune superseded run artifacts on private repositories')
         self.assertIn('github.event.repository.private == true', prune['if'])
 
@@ -578,6 +576,18 @@ class AcceptanceLaneTests(unittest.TestCase):
         fetch = next(s for s in self.jobs['installer']['steps'] if s.get('name') == 'Fetch the candidate this run built')
         self.assertEqual(fetch['env']['CANDIDATE_ID'], '${{ needs.candidate.outputs.id }}')
         self.assertNotIn('run_attempt', json.dumps(self.jobs['installer']))
+
+    def test_the_installer_reads_its_candidate_without_write_access(self):
+        # GitHub answers "release not found" for a draft when the job's token is read-only.
+        installer = self.jobs['installer']
+        self.assertEqual(installer['permissions'], {'contents': 'read', 'actions': 'read'})
+        fetch = next(s for s in installer['steps'] if s.get('name') == 'Fetch the candidate this run built')
+        self.assertIn('gh run download "$GITHUB_RUN_ID"', fetch['run'])
+        self.assertNotIn('gh release download', fetch['run'])
+        # Whenever the installer runs, the candidate job must have kept the artifact it reads.
+        save = next(s for s in self.jobs['candidate']['steps'] if s.get('name') == 'Save candidate and review artifacts')
+        self.assertIn("needs.plan.outputs.direct == 'true'", save['if'])
+        self.assertIn("needs.plan.outputs.direct == 'true'", installer['if'])
 
 if __name__ == '__main__':
     unittest.main()
