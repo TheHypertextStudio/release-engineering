@@ -439,21 +439,39 @@ def _services(selected, runner):
     return started
 
 
-def report_failed_device_tests(directory, since, lines=12):
-    """Name each failed device test in the log. Gradle names them only in a report, which may never be uploaded."""
+def _device_test_results(directory, since):
+    """The test cases in each device test result written after `since`, or None for a file that stops short."""
     for path in sorted(Path(directory).glob('**/build/outputs/androidTest-results/**/TEST-*.xml')):
         if path.stat().st_mtime < since:
             continue
         try:
-            cases = list(ET.parse(path).iter('testcase'))
+            yield path, list(ET.parse(path).iter('testcase'))
         except ET.ParseError:
+            yield path, None
+
+
+def report_device_tests(directory, since, lines=12):
+    """Count the device tests that ran and name each failed one.
+
+    Gradle prints neither. It succeeds after running no tests at all, and its report may never be uploaded.
+    """
+    ran = skipped = failed = 0
+    for path, cases in _device_test_results(directory, since):
+        if cases is None:
             print(f'studio: {path.name} is incomplete, so the test process probably stopped early', file=sys.stderr)
             continue
         for case in cases:
-            for problem in [*case.findall('failure'), *case.findall('error')]:
+            if case.find('skipped') is not None:
+                skipped += 1
+                continue
+            ran += 1
+            problems = [*case.findall('failure'), *case.findall('error')]
+            failed += bool(problems)
+            for problem in problems:
                 print(f'studio: failed device test {case.get("classname")}.{case.get("name")}', file=sys.stderr)
                 for line in (problem.text or problem.get('message') or '').strip().splitlines()[:lines]:
                     print(f'  | {line.rstrip()}', file=sys.stderr)
+    print(f'studio: device tests: {ran} ran, {failed} failed, {skipped} skipped', file=sys.stderr, flush=True)
 
 
 def _component_commands(config, item, action, cwd, runner, target=None):
@@ -480,9 +498,9 @@ def _component_commands(config, item, action, cwd, runner, target=None):
                   file=sys.stderr, flush=True)
             time.sleep(SETUP_RETRY_SECONDS)
             failed = runner(command, directory)
+        if action == 'connected' and not (target or {}).get('build_only'):
+            report_device_tests(cwd, started)
         if failed:
-            if action == 'connected':
-                report_failed_device_tests(cwd, started)
             raise RuntimeError(f'{action} failed for component {item["id"]}')
         results.append(command)
     return results

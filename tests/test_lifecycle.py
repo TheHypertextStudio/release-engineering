@@ -364,6 +364,32 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('TEST-crashed.xml is incomplete', log.getvalue())
         self.assertNotIn('passes', log.getvalue())
         self.assertNotIn('earlierRun', log.getvalue())
+        self.assertIn('studio: device tests: 2 ran, 1 failed, 0 skipped\n', log.getvalue())
+
+    def test_a_passing_device_run_says_how_many_tests_ran(self):
+        report = '<testsuite><testcase name="a" classname="T"/><testcase name="b" classname="T"><skipped/></testcase></testsuite>'
+        for target, written, expected in (({'variant': 'debug'}, True, 'device tests: 1 ran, 0 failed, 1 skipped'),
+                                          ({'variant': 'debug'}, False, 'device tests: 0 ran, 0 failed, 0 skipped'),
+                                          ({'variant': 'debug', 'build_only': True}, False, None)):
+            with self.subTest(target=target, written=written), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'studio.yaml').write_text(WEAR_PROJECT_CONFIG.replace(
+                    '    kind: gradle\n', '    kind: gradle\n    emulator: {api_levels: [35], variants: [debug]}\n', 1))
+                (root / 'app/wear').mkdir(parents=True)
+                (root / 'gradlew').write_text('#!/bin/sh\n')
+                results = root / 'app/wear/build/outputs/androidTest-results/connected/debug'
+                results.mkdir(parents=True)
+
+                def succeed(command, cwd):
+                    if written:
+                        (results / 'TEST-device.xml').write_text(report)
+                    return 0
+                with contextlib.redirect_stderr(io.StringIO()) as log:
+                    run(load_config(root / 'studio.yaml'), 'connected', runner=succeed, target=target)
+                if expected:
+                    self.assertIn(expected, log.getvalue())
+                else:
+                    self.assertNotIn('device tests', log.getvalue())
 
     def test_connected_tests_leave_benchmark_modules_to_the_recording(self):
         with tempfile.TemporaryDirectory() as directory:
