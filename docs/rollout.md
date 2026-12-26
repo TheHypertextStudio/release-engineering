@@ -110,7 +110,7 @@ These parts are implemented and covered by this repository's tests:
   checks or tools, so a Gradle server builds only inside its image.
 - The `flatpak` kind checks a Rust desktop app inside its Flatpak SDK with the
   pinned Rust, ShellCheck and the shared rustfmt and Clippy configurations, and
-  bundles it natively on hosted `x86_64` and `aarch64` lanes. Only unit tests
+  bundles it natively in one `x86_64` and one `aarch64` lane. Only unit tests
   cover the commands. LogDate for Linux is the first product that will run them.
 - Web lanes and candidates on `main` use the shared Turbo remote cache
   through workload identity when the product sets the cache variables.
