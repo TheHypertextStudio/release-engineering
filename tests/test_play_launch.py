@@ -30,6 +30,12 @@ class SplitTests(unittest.TestCase):
         with self.assertRaisesRegex(play_launch.LaunchError, 'x86_64'):
             self.names([split(''), split('config.arm64_v8a')])
 
+    def test_the_placeholder_of_an_archived_app_is_never_installed(self):
+        key = {'generatedSplitApks': [split(''), split('config.en'), split('', 9)]}
+        with mock.patch.object(play_launch.play_text, 'is_archived', side_effect=lambda raw: raw == 'base--9'):
+            kept = play_launch.without_archived(key, lambda item: item['downloadId'])
+        self.assertEqual([item['downloadId'] for item in play_launch.pick_splits(kept)], ['base--2', 'base-config.en-2'])
+
     def test_protection_that_blocks_other_installers_is_left_out(self):
         self.assertEqual(self.names([split('', 5)], unprotectedGeneratedSplitApks=[split('', 1)]), ['base--1'])
 
