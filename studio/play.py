@@ -128,16 +128,20 @@ def published_version_codes(component, *, client):
     return codes
 
 
-def candidate_version_codes(components, *, client=None):
+def candidate_version_codes(components, *, build_number=1, client=None):
     """Give each Play component of a candidate the next version code Play will accept.
 
     Play rejects a version code at or below one it already holds, so each application starts one above the
     highest code Play has for it, and the components that share it (phone, then Wear OS, TV and Automotive)
     take consecutive codes from there. Candidate runs of one repository queue one at a time and upload in the
-    same job, so no other run can claim the code in between. A held component never leaves the candidate,
-    so it proves its build with code 1 and never asks Play."""
+    same job, so no other run can claim the code in between. A held component never reaches Play, so it
+    proves its build with code 1 and never asks Play.
+
+    People install a sideload_variant without Play, held or not, and Android refuses an older version only
+    when its code is lower. Such a component therefore never gets a code below build_number, the candidate's
+    own number, which rises with every candidate of the product."""
     plays = [item for item in components if item.get('distribution') == 'play']
-    codes = {item['id']: 1 for item in plays if item.get('hold')}
+    codes = {item['id']: build_number if sideload_variant(item) else 1 for item in plays if item.get('hold')}
     shipping = sorted((item for item in plays if not item.get('hold')),
                       key=lambda item: FORM_FACTORS.index(item.get('form_factor', 'phone')))
     if not shipping:
@@ -148,7 +152,7 @@ def candidate_version_codes(components, *, client=None):
         application = component['application_id']
         if application not in highest:
             highest[application] = max(published_version_codes(component, client=client), default=0)
-        highest[application] += 1
+        highest[application] = max(highest[application] + 1, build_number if sideload_variant(component) else 1)
         if highest[application] > MAX_VERSION_CODE:
             raise ValueError(f'Play version codes for {application} are exhausted')
         codes[component['id']] = highest[application]

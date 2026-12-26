@@ -267,7 +267,7 @@ def create(config, output, tooling_revision):
     play_codes = {}
     if any(item.get('distribution') == 'play' and packaged(item) for item in resolved):
         from . import play
-        play_codes = play.candidate_version_codes([item for item in resolved if packaged(item)])
+        play_codes = play.candidate_version_codes([item for item in resolved if packaged(item)], build_number=number)
     for component in resolved:
         kind = component['kind']
         directory = output / component['id']

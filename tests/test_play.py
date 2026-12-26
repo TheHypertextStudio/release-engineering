@@ -346,6 +346,20 @@ class VersionCodeTests(unittest.TestCase):
         with mock.patch('studio.play.Client', side_effect=AssertionError('a held app must not ask Play')):
             self.assertEqual(play.candidate_version_codes([held]), {'android': 1})
 
+    def test_a_held_app_that_people_install_directly_takes_the_build_number(self):
+        held = {**COMPONENT, 'hold': True, 'sideload_variant': 'plainRelease'}
+        with mock.patch.object(play, 'Client', side_effect=AssertionError('a held component never asks Play')):
+            self.assertEqual(play.candidate_version_codes([held], build_number=19), {'android': 19})
+            self.assertEqual(play.candidate_version_codes([held], build_number=20), {'android': 20})
+            self.assertEqual(play.candidate_version_codes([{**COMPONENT, 'hold': True}], build_number=20), {'android': 1})
+
+    def test_a_directly_installed_app_never_goes_below_its_build_number_on_play(self):
+        direct = {**COMPONENT, 'sideload_variant': 'plainRelease'}
+        # The first Play upload must update the copies people already installed directly.
+        self.assertEqual(play.candidate_version_codes([direct], build_number=21, client=self.published())['android'], 21)
+        self.assertEqual(play.candidate_version_codes([direct], build_number=21, client=self.published(bundles=[58001]))['android'], 58002)
+        self.assertEqual(play.candidate_version_codes([COMPONENT], build_number=21, client=self.published(bundles=[3]))['android'], 4)
+
     def test_a_refused_play_read_stops_the_candidate(self):
         client = mock.MagicMock()
         client.request.side_effect = [{'id': 'e1'}, play.PlayError('GET', '/bundles', 403, 'forbidden'), {}]
