@@ -58,6 +58,15 @@ flowchart LR
 
 Runner selection, concurrency, cancellation of superseded and closed-pull-request runs, caching, timeouts and retries live once in `product.yml`. No product configures any of them.
 
+A push to `main` skips every lane that a pull request already passed with exactly the same files, and goes straight on to the emulator tests and the candidate. Git gives equal files an equal tree id, so the plan compares the pushed commit's tree with those of the pull request runs that succeeded. The run's summary links the run that passed. Four cases still run the lane:
+
+- The files differ, because `main` moved while the pull request was open, or the pass is more than 24 hours old.
+- The lane uses Node. Only `main` writes the [Turbo cache](#turbo-remote-cache) that every other run reads.
+- `main` has not saved the tools of this lane's kind since `studio/toolchains.json` last changed. A pull request cannot read the tools another one saved.
+- Somebody reruns the whole run, or GitHub does not answer.
+
+A lane is not repeated when only the standard changed in between. The next pull request runs the new standard, and so do the candidate and emulator jobs.
+
 ### Runners
 
 GitHub charges for every hosted minute a private repository uses and charges nothing for a public one. So a private product runs on the Studio's self-hosted pools, and a public product runs on hosted runners. The conformance job reads `repository.private` from the event and the plan names every later job's machine from it. Only an event that says the repository is public counts as public. A schedule carries no repository, so it runs on the pool.

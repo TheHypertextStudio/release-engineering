@@ -30,6 +30,7 @@ jobs:
     outputs:
       tooling_revision: ${{ steps.engine.outputs.tooling_revision }}
       lanes: ${{ steps.plan.outputs.lanes }}
+      passed_run: ${{ steps.plan.outputs.passed_run }}
       emulators: ${{ steps.plan.outputs.emulators }}
       daily_emulators: ${{ steps.plan.outputs.daily_emulators }}
       play_apps: ${{ steps.plan.outputs.play_apps }}
@@ -118,12 +119,17 @@ jobs:
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
           GH_TOKEN: ${{ github.token }}
+          # The end of the lanes' tools cache key, so the plan can tell whether main has saved those tools.
+          STUDIO_TOOLS_PIN: ${{ hashFiles('engine/studio/toolchains.json') }}
         run: python -I -m studio.plan --root .
 
   lane:
     name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }}${{ matrix.shard && format(' screenshots {0}', matrix.shard) || '' }})
     needs: plan
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
+    # The plan leaves out a lane that a pull request already passed with exactly the same files.
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') &&
+      needs.plan.outputs.lanes != '[]'
     # The plan names each lane's machine: a Studio pool for a private repository, a hosted
     # runner for a public one, and hosted Windows or x86_64 where no pool exists.
     # A repeated attempt often follows a job GitHub never placed, so every even attempt tries the
@@ -426,7 +432,8 @@ jobs:
     name: Candidate
     needs: [plan, lane, emulator]
     if: >-
-      always() && needs.plan.result == 'success' && needs.lane.result == 'success' &&
+      always() && needs.plan.result == 'success' &&
+      (needs.lane.result == 'success' || (needs.lane.result == 'skipped' && needs.plan.outputs.passed_run != '')) &&
       contains(fromJSON('["success","skipped"]'), needs.emulator.result) &&
       needs.plan.outputs.candidate == 'true' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'repository_dispatch')

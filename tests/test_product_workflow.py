@@ -311,6 +311,21 @@ class ProductPipelineTests(unittest.TestCase):
         runs = ' '.join(step.get('run', '') for step in candidate['steps'])
         self.assertIn('--tooling-revision', runs)
 
+    def test_a_candidate_accepts_skipped_lanes_only_when_a_pull_request_passed_them(self):
+        # GitHub fails a job whose matrix is empty, so an empty list must skip the lanes instead.
+        self.assertIn("needs.plan.outputs.lanes != '[]'", self.jobs['lane']['if'])
+        self.assertEqual(self.jobs['plan']['outputs']['passed_run'], '${{ steps.plan.outputs.passed_run }}')
+        self.assertIn("(needs.lane.result == 'success' || "
+                      "(needs.lane.result == 'skipped' && needs.plan.outputs.passed_run != ''))",
+                      self.jobs['candidate']['if'])
+
+    def test_the_plan_knows_the_key_the_lanes_save_their_tools_under(self):
+        plan = next(step for step in self.jobs['plan']['steps'] if step.get('id') == 'plan')
+        tools = next(step for step in self.jobs['lane']['steps'] if step.get('name') == 'Restore the standard tools')
+        pin = plan['env']['STUDIO_TOOLS_PIN']
+        self.assertTrue(tools['with']['key'].startswith('studio-tools-'))
+        self.assertTrue(tools['with']['key'].endswith('-${{ matrix.kind }}-' + pin), pin)
+
     def test_promotion_requires_dispatch_and_never_rebuilds(self):
         promote = self.jobs['promote']
         self.assertEqual(promote['environment'], 'production')
