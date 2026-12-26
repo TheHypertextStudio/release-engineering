@@ -60,7 +60,7 @@ Runner selection, concurrency, cancellation of superseded and closed-pull-reques
 
 A push to `main` skips every lane that a pull request already passed with exactly the same files, and goes straight on to the emulator tests and the candidate. Git gives equal files an equal tree id, so the plan compares the pushed commit's tree with those of the pull request runs that succeeded. The run's summary links the run that passed. Four cases still run the lane:
 
-- The files differ, because `main` moved while the pull request was open, or the pass is more than 24 hours old.
+- The files differ, the pull request did not yet hold everything on `main`, or the pass is more than 24 hours old.
 - The lane uses Node. Only `main` writes the [Turbo cache](#turbo-remote-cache) that every other run reads.
 - `main` has not saved the tools of this lane's kind since `studio/toolchains.json` last changed. A pull request cannot read the tools another one saved.
 - Somebody reruns the whole run, or GitHub does not answer.

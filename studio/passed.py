@@ -27,11 +27,20 @@ def pull_request_run(repository, *, now=None):
 
     Git names a commit's files by one tree id, so equal ids mean equal files, whatever the commits are
     called. A pull request landed by rebase on an unchanged main keeps its tree.
+
+    GitHub tests a pull request merged into main, not the branch alone. The two are the same files only
+    when the branch already held everything on main, so the branch must contain main as it was before
+    this push.
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
     tree = api(f'repos/{repository}/git/commits/{os.environ["GITHUB_SHA"]}')['tree']['sha']
     runs = api(f'repos/{repository}/actions/workflows/{WORKFLOW}/runs?event=pull_request&status=success&per_page=50')
-    return next((run for run in runs['workflow_runs'] if _same_files(repository, run, tree, now)), None)
+    run = next((run for run in runs['workflow_runs'] if _same_files(repository, run, tree, now)), None)
+    if not run:
+        return None
+    before = os.environ['STUDIO_PUSH_BEFORE']
+    missing = api(f'repos/{repository}/compare/{before}...{run["head_sha"]}?per_page=1')['behind_by']
+    return run if missing == 0 else None
 
 
 def _tools_saved(repository, kinds):

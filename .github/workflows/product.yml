@@ -119,6 +119,8 @@ jobs:
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
           GH_TOKEN: ${{ github.token }}
+          # Main as it was before this push, which a pull request must have held for its pass to count.
+          STUDIO_PUSH_BEFORE: ${{ github.event.before }}
           # The end of the lanes' tools cache key, so the plan can tell whether main has saved those tools.
           STUDIO_TOOLS_PIN: ${{ hashFiles('engine/studio/toolchains.json') }}
         run: python -I -m studio.plan --root .
