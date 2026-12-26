@@ -1,0 +1,73 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "studio.hypertext",
+    "module": "widget-collateral",
+    "version": "0.4.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.9.2"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "files": [
+        {
+          "name": "widget-collateral-0.4.0.jar",
+          "url": "widget-collateral-0.4.0.jar",
+          "size": 201977,
+          "sha512": "2d23cef5fa089b7197c54dd6c610d9a142b52f204014c611a4002fe93631ffac015be848286d35158138dbd7a1003c48516ca4eadf4c12ec692ffd00cbd89f9d",
+          "sha256": "53b96805203a288fdf4733e4ccc40c63878f85f111378d95f123c59c804c3d58",
+          "sha1": "0240f250d0c2423038ba7ea496287fd86e0d47cd",
+          "md5": "7cd985db01d8c84876c0c21089d0093d"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.snakeyaml",
+          "module": "snakeyaml-engine",
+          "version": {
+            "requires": "3.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "widget-collateral-0.4.0.jar",
+          "url": "widget-collateral-0.4.0.jar",
+          "size": 201977,
+          "sha512": "2d23cef5fa089b7197c54dd6c610d9a142b52f204014c611a4002fe93631ffac015be848286d35158138dbd7a1003c48516ca4eadf4c12ec692ffd00cbd89f9d",
+          "sha256": "53b96805203a288fdf4733e4ccc40c63878f85f111378d95f123c59c804c3d58",
+          "sha1": "0240f250d0c2423038ba7ea496287fd86e0d47cd",
+          "md5": "7cd985db01d8c84876c0c21089d0093d"
+        }
+      ]
+    }
+  ]
+}
