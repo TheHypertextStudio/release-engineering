@@ -138,7 +138,7 @@ jobs:
     # spare Mac where the lane has one, and every odd attempt goes back to the first choice. Two
     # automatic restarts therefore try both, whichever attempt a person started.
     runs-on: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && matrix.spare || matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
