@@ -50,6 +50,8 @@ def parser():
     release.add_argument('--output', type=Path)
     release.add_argument('--keystore', type=Path)
     release.add_argument('--alias')
+    release.add_argument('--check-text', action='store_true',
+                         help="With tracks: fail when an app Play serves differs in text from its candidate's bundle")
     return result
 
 
@@ -85,7 +87,12 @@ def main(argv=None):
                 from . import summary
                 summary.append_step_summary(summary.render_summary(config, stage='tracks', tracks=tracks_output))
                 print(json.dumps(tracks_output, indent=2))
-                return 0
+                if not arguments.check_text:
+                    return 0
+                from .ci import play_text_report
+                report = play_text_report(config, tracks_output)
+                print(json.dumps(report, indent=2, ensure_ascii=False))
+                return 1 if any(item['changed'] for item in report['checked']) else 0
             if arguments.mode == 'bundle':
                 from .play import build_local_bundle
                 result = build_local_bundle(
