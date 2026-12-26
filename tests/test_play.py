@@ -206,7 +206,10 @@ class PlayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / 'app-release.aab'
             bundle.write_bytes(b'aab')
-            result = play.upload(COMPONENT, bundle, 1201, client=client)
+            play.upload(COMPONENT, bundle, 1201, client=client)
+        # Nobody gets the upload until it is released on its own.
+        self.assertFalse(any('/tracks/' in path for _, path, _, _ in client.calls))
+        result = play.release_internal(COMPONENT, 1201, client=client)
         self.assertEqual(result['state'], 'completed')
         methods = [(method, path.split('/applications/app.logdate')[-1]) for method, path, _, _ in client.calls]
         self.assertEqual(methods[0], ('POST', '/edits'))
@@ -360,7 +363,8 @@ class VersionCodeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / 'app-release.aab'
             bundle.write_bytes(b'aab')
-            result = play.upload(WEAR, bundle, 1301, client=client)
+            play.upload(WEAR, bundle, 1301, client=client)
+            result = play.release_internal(WEAR, 1301, client=client)
         self.assertEqual(result['track'], 'wear:internal')
         track = next(data for method, path, data, _ in client.calls if path.endswith('/tracks/wear:internal'))
         self.assertEqual(track['releases'][0]['versionCodes'], ['1301'])
