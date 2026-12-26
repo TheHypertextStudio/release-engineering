@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -458,11 +459,32 @@ def _gradle_candidate(config, component, directory, output, version, code):
     return [artifact(target, output, component['id'], 'maven')]
 
 
+# How long a candidate waits for Play to generate the new bundle's apps before it reports without them.
+PLAY_TEXT_SECONDS = 300
+
+
+def _report_play_text(component, bundle_path, code):
+    """Say in the log and the run summary whether Play's apps carry the bundle's text. Nothing fails on it yet."""
+    from . import play_text, summary
+    name = f'{component["id"]} {code}'
+    try:
+        found = play_text.compare(component, bundle_path, code, wait=PLAY_TEXT_SECONDS)
+    except Exception as error:
+        print(f'::warning::Google Play text check of {name} did not run: {error}', file=sys.stderr)
+        return
+    lines = play_text.describe(name, found)
+    if found.changed:
+        print(f'::warning::{lines[0]}', file=sys.stderr)
+    print('\n'.join(lines), file=sys.stderr)
+    summary.append_step_summary('\n'.join(['## Google Play text', '', lines[0], *(f'- `{line}`' for line in lines[1:]), '']))
+
+
 def _play_beta(candidate, component):
     from . import play
     entry = next(item for item in candidate.data['artifacts'] if item['component'] == component['id'] and item['channel'] == 'play')
     bundle_path = candidate.path.parent / entry['path']
     result = play.upload(component, bundle_path, entry['version_code'])
+    _report_play_text(component, bundle_path, entry['version_code'])
     try:
         sharing_url = play.upload_internal_app_sharing(component, bundle_path)
     except Exception as error:
@@ -595,6 +617,35 @@ def play_tracks(config):
             if component.get('distribution') == 'play'
         },
     }
+
+
+def play_text_report(config, tracks_output):
+    """Compare every version a Play track holds with the bundle its candidate kept."""
+    from . import play_text
+    wanted = {(component['id'], code): component
+              for component in config.components if component['id'] in tracks_output['components']
+              for item in tracks_output['components'][component['id']]['tracks']
+              for release in item['releases'] for code in release['version_codes']}
+    report = {}
+    releases = api(f'repos/{config["repository"]}/releases?per_page=100')
+    ready = [release for release in releases if release['tag_name'].startswith('component-ready-')]
+    for release in sorted(ready, key=lambda item: item['created_at'], reverse=True):
+        if len(report) == len(wanted):
+            break
+        with tempfile.TemporaryDirectory(prefix='studio-play-text-') as directory:
+            identifier = release['tag_name'].removeprefix('component-ready-')
+            try:
+                candidate = download(config['repository'], identifier, Path(directory) / 'candidate')
+            except (CandidateError, subprocess.CalledProcessError) as error:
+                print(f'Candidate {identifier} could not be read: {error}', file=sys.stderr)
+                continue
+            for entry in candidate.data['artifacts']:
+                key = (entry['component'], entry.get('version_code'))
+                if entry['channel'] == 'play' and key in wanted and key not in report:
+                    report[key] = play_text.compare(wanted[key], candidate.path.parent / entry['path'], key[1])
+    return {'checked': [{'component': name, 'version_code': code, 'changed': found.changed, 'unused': found.unused}
+                        for (name, code), found in report.items()],
+            'without_a_bundle': [{'component': name, 'version_code': code} for name, code in wanted if (name, code) not in report]}
 
 
 def promote_component(config, candidate, component, environment, *, play_track='production', rollout=None):

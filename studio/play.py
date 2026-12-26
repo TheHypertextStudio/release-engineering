@@ -243,7 +243,8 @@ def verify_signed_apk(apk_path, *, verify_tool=True, env=None):
             raise ValueError(f'apksigner rejected the release APK: {path}')
 
 
-def _proto_fields(buf):
+def protobuf_fields(buf):
+    """Yield (field number, value) for each field of an encoded protocol buffer message."""
     index, length = 0, len(buf)
     while index < length:
         tag = shift = 0
@@ -294,13 +295,13 @@ def read_bundle_manifest_versions(bundle_path):
             raw = archive.read('base/manifest/AndroidManifest.xml')
     except (OSError, zipfile.BadZipFile, KeyError) as error:
         raise ValueError(f'Release bundle lacks base/manifest/AndroidManifest.xml: {path}') from error
-    root = next((val for fn, val in _proto_fields(raw) if fn == 1 and isinstance(val, bytes)), None)
+    root = next((val for fn, val in protobuf_fields(raw) if fn == 1 and isinstance(val, bytes)), None)
     if root is None:
         raise ValueError(f'Invalid compiled manifest in bundle: {path}')
     versions = {}
-    for fn, val in _proto_fields(root):
+    for fn, val in protobuf_fields(root):
         if fn == 4 and isinstance(val, bytes):
-            attrs = {k: v.decode('utf-8', 'replace') for k, v in _proto_fields(val) if isinstance(v, bytes)}
+            attrs = {k: v.decode('utf-8', 'replace') for k, v in protobuf_fields(val) if isinstance(v, bytes)}
             if attrs.get(1) == ANDROID_NS and attrs.get(2) in {'versionCode', 'versionName'}:
                 versions[attrs[2]] = attrs.get(3, '')
     return {
@@ -481,6 +482,15 @@ class Client:
         except HTTPError as error:
             raise PlayError(method, path, error.code, _google_reason(error.read())) from None
         return json.loads(content) if content else {}
+
+    def download(self, path):
+        """Return the bytes of a file Play serves, such as an APK it generated."""
+        request = Request(f'{API}{path}?alt=media', headers={'Authorization': f'Bearer {self.token}'})
+        try:
+            with urlopen(request, timeout=600) as response:
+                return response.read()
+        except HTTPError as error:
+            raise PlayError('GET', path, error.code, _google_reason(error.read())) from None
 
 
 class PlayError(RuntimeError):

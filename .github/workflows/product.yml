@@ -988,10 +988,12 @@ jobs:
     needs: plan
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'tracks'
     runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
-    timeout-minutes: 5
+    timeout-minutes: 20
     environment: staging
     permissions:
-      contents: read
+      # GitHub shows draft releases, which hold the candidates, only to a token that may write.
+      contents: write
+      actions: read
       id-token: write
     defaults:
       run:
@@ -1024,7 +1026,9 @@ jobs:
         if: needs.plan.outputs.google_cloud == 'true' && vars.STUDIO_STAGING_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f
       - name: Inspect live Play tracks
-        run: python -I -m studio --root . release tracks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I -m studio --root . release tracks --check-text
 
   studio:
     name: studio
