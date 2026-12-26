@@ -347,13 +347,17 @@ jobs:
           heap-size: 1024M
           working-directory: product
           # A cold CI emulator often raises a System UI "isn't responding" dialog that takes window
-          # focus from the app under test, so hide error dialogs before any test runs.
+          # focus from the app under test, so hide error dialogs before any test runs. That setting
+          # leaves a dialog that is already open, so close system windows and go Home until the
+          # launcher has focus. Name the focused window each time, and again if the tests fail.
+          # A dialog about the launcher has "launcher" in its title too, but no activity after a slash.
           # The action ends only when the emulator does, and an emulator can hang after it is told
           # to stop. So kill whatever is left a minute after the tests, and keep their result.
-          # The action runs each line on its own, so this has to stay one line.
+          # The action runs each line on its own, so each command has to stay on one line.
           script: |
             adb shell settings put global hide_error_dialogs 1
-            ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT"; result=$?; (sleep 60; pkill -KILL 'qemu-system|crashpad|netsimd') >/dev/null 2>&1 & exit $result
+            end=$(($(date +%s) + 60)); while :; do timeout 10 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null; timeout 10 adb shell input keyevent KEYCODE_HOME; sleep 3; focus=$(timeout 10 adb shell dumpsys window | grep mCurrentFocus); echo "studio: focused window before the tests: $focus"; if echo "$focus" | grep -q '[Ll]auncher.*/' || [ "$(date +%s)" -ge "$end" ]; then break; fi; done
+            ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT"; result=$?; [ $result = 0 ] || echo "studio: focused window after the tests: $(timeout 10 adb shell dumpsys window | grep mCurrentFocus)"; (sleep 60; pkill -KILL 'qemu-system|crashpad|netsimd') >/dev/null 2>&1 & exit $result
       - name: Report emulator memory state on failure
         if: failure() && matrix.api_level != ''
         run: |

@@ -250,6 +250,31 @@ class ProductPipelineTests(unittest.TestCase):
         self.assertIn('androidTest-results', results['with']['path'])
         self.assertEqual(results['with']['retention-days'], '1')
 
+    def test_the_launcher_has_focus_before_device_tests(self):
+        steps = self.jobs['emulator']['steps']
+        runner = next(step for step in steps if 'android-emulator-runner@' in step.get('uses', ''))
+        lines = runner['with']['script'].splitlines()
+        index = next(i for i, line in enumerate(lines) if 'CLOSE_SYSTEM_DIALOGS' in line)
+        self.assertLess(index, next(i for i, line in enumerate(lines) if './run connected' in line))
+        dialog = 'mCurrentFocus=Window{1 u0 Application Not Responding: com.google.android.apps.nexuslauncher}'
+        home = 'mCurrentFocus=Window{2 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity}'
+        for clears in (True, False):
+            with self.subTest(clears=clears), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                # Going Home twice clears the dialog. The clock moves 25 seconds each time it is read.
+                fakes = {'adb': f'''case "$*" in
+                    *KEYCODE_HOME) echo >> "{root}/homes";;
+                    *dumpsys*) if {str(clears).lower()} && [ $(wc -l < "{root}/homes") -ge 2 ]; then echo "{home}"; else echo "{dialog}"; fi;;
+                    esac''', 'sleep': 'exit 0', 'date': f'echo >> "{root}/clock"; echo $(($(wc -l < "{root}/clock") * 25))'}
+                for name, body in fakes.items():
+                    (root / name).write_text(f'#!/bin/sh\n{body}\n')
+                    (root / name).chmod(0o755)
+                done = subprocess.run(['sh', '-c', lines[index]], capture_output=True, text=True, timeout=20,
+                                      env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(dialog, done.stdout)
+                self.assertEqual(home in done.stdout, clears)
+
     def test_a_hung_emulator_is_killed_and_the_tests_keep_their_result(self):
         steps = self.jobs['emulator']['steps']
         runner = next(step for step in steps if 'android-emulator-runner@' in step.get('uses', ''))
