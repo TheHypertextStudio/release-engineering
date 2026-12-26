@@ -185,7 +185,7 @@ abstract class StepsSpec {
         name: String? = null,
     ) = on("scroll", text, name)
 
-    /** Waits until a control is on screen. */
+    /** Waits until a control is on screen, or a picture whose description contains [text]. */
     fun waitFor(
         text: String? = null,
         name: String? = null,
