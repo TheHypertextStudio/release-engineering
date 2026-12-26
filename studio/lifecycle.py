@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-from . import baseline_profiles, toolchains, workers
+from . import baseline_profiles, screenshots, toolchains, workers
 from .config import IMAGE_PINS, XCODE, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
@@ -191,6 +191,12 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
                        # still starts their recordings together, and fails one that waits 10 minutes for its turn.
                        '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1',
                        '-Pandroid.experimental.testOptions.managedDevices.deviceLockTimeoutMinutes=120', wrapper=wrapper)
+    if action == 'screenshots':
+        if not component.get('screenshot_shards'):
+            raise ConfigError(f'{component.get("id", kind)} declares no screenshot_shards, so ./run check runs its screenshot tests')
+        return _gradle('studioScreenshots', '--continue', '--init-script', lint_config('verification.init.gradle'),
+                       *screenshots.properties(component, root if root is not None else os.getcwd(), (target or {}).get('shard')),
+                       wrapper=wrapper)
     if action == 'connected':
         return _connected(component, wrapper, target or {}, root)
     if action == 'build':
@@ -261,7 +267,8 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
                  # detekt matches excludes below the working directory, where **/ needs a parent
                  # directory, so each pattern also gets a top-level form.
                  '--excludes', ','.join([*skip, *(pattern[3:] for pattern in skip if pattern.startswith('**/'))])],
-                _gradle('check', '--init-script', lint_config('verification.init.gradle'), wrapper=wrapper)]
+                _gradle('check', '--init-script', lint_config('verification.init.gradle'),
+                        *(['-PstudioScreenshotsApart'] if component.get('screenshot_shards') else []), wrapper=wrapper)]
     if kind == 'scripts':
         base = root if root is not None else os.getcwd()
         commands = _web_lint(skip, component)

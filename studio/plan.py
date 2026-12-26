@@ -71,7 +71,8 @@ def _lanes(item, root, machines):
             'dotnet': item['kind'] == 'dotnet',
             'services': bool(item.get('services')),
             'runner': machines['linux'],
-            'spare': ''}
+            'spare': '',
+            'shard': ''}
     if lane['apple']:
         # A Studio guest runs as an account without sudo, so a component whose tests need root
         # keeps the hosted Xcode image.
@@ -91,7 +92,9 @@ def _lanes(item, root, machines):
     if item['kind'] == 'flatpak':
         return [{**lane, 'arch': 'x86_64', 'runner': machines['linux_x64']},
                 {**lane, 'arch': 'aarch64', 'runner': machines['linux_arm64']}]
-    return [lane]
+    # The component's own lane runs every other check, and each part of its screenshot tests gets a lane.
+    shards = item.get('screenshot_shards', 0)
+    return [lane, *({**lane, 'shard': f'{number}/{shards}'} for number in range(1, shards + 1))]
 
 
 def uses_google_cloud(config):
