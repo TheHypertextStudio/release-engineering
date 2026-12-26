@@ -489,7 +489,8 @@ def _component_commands(config, item, action, cwd, runner, target=None):
                     else [native_command(item, action, wrapper, root=cwd, target=target)])
         steps = [(command, cwd) for command in filter(None, commands)]
     results = []
-    started = time.time()
+    # A file's time comes from a coarser clock than time.time(), so a result written at once can look older.
+    started = time.time() - 1
     for command, directory in steps:
         failed = runner(command, directory)
         if failed and action == 'setup':
