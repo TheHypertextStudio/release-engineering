@@ -123,6 +123,14 @@ SAME_ENGLISH = apk({(0, 'time_free'): {'en': 'Free · %s'}})
 OLD_ENGLISH = apk({(0, 'time_free'): {'en': 'Free · %d min'}})
 
 
+def archived(encoding='utf-8'):
+    """The placeholder Play makes for an archived app, whose resource IDs repeat the app's with other text."""
+    raw = io.BytesIO(apk({(0, 'reactivation_app_store_package_name'): {'': 'com.android.vending'}}))
+    with zipfile.ZipFile(raw, 'a') as archive:
+        archive.writestr('AndroidManifest.xml', b'\x03\0' + play_text.ARCHIVED.encode(encoding))
+    return raw.getvalue()
+
+
 class Client:
     def __init__(self, splits, *, empty=0):
         self.splits, self.empty, self.downloads = splits, empty, []
@@ -196,6 +204,12 @@ class PlayTextTests(unittest.TestCase):
         client = Client({'': BASE, 'config.de': GERMAN, 'config.xxhdpi': b'', 'config.arm64_v8a': b''})
         play_text.compare(COMPONENT, self.bundle, 70009, client=client)
         self.assertEqual(len(client.downloads), 2)
+
+    def test_the_placeholder_of_an_archived_app_is_not_compared(self):
+        for encoding in ('utf-8', 'utf-16-le'):
+            self.assertEqual(self.compare({'': BASE, 'config.de': GERMAN, 'archived': archived(encoding)}), ([], []))
+        with self.assertRaises(play_text.PlayTextError):
+            self.compare({'': archived()})
 
     def test_it_waits_until_play_has_generated_the_apps(self):
         waits = []

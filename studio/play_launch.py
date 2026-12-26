@@ -3,6 +3,7 @@
 Device tests run a debug build. This installs the shrunk, signed APKs that testers get, with whatever Play changed.
 """
 import argparse
+import functools
 import os
 from pathlib import Path
 import re
@@ -65,13 +66,26 @@ def newest_internal(component, client):
     return max(codes)
 
 
+def without_archived(key, download):
+    """Leave out the placeholder Play makes for an archived app, which opens Google Play instead of the app."""
+    def kept(splits):
+        return [split for split in splits if split.get('splitId') or not play_text.is_archived(download(split))]
+    return {name: kept(key.get(name, [])) for name in ('unprotectedGeneratedSplitApks', 'generatedSplitApks')}
+
+
 def install(component, code, client, *, wait=0):
     path, keys = play_text.generated_apks(component, code, client=client, wait=wait)
+
+    @functools.cache
+    def fetch(identifier):
+        return client.download(f'{path}/downloads/{identifier}:download')
+
+    key = without_archived(keys[0], lambda split: fetch(split['downloadId']))
     with tempfile.TemporaryDirectory(prefix='studio-play-app-') as directory:
         files = []
-        for index, split in enumerate(pick_splits(keys[0])):
+        for index, split in enumerate(pick_splits(key)):
             target = Path(directory) / f'{index}.apk'
-            target.write_bytes(client.download(f'{path}/downloads/{split["downloadId"]}:download'))
+            target.write_bytes(fetch(split['downloadId']))
             files.append(str(target))
         adb('install-multiple', '-r', *files, timeout=300)
 

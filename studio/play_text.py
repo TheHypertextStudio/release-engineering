@@ -27,6 +27,8 @@ READY_SECONDS = 900
 POLL_SECONDS = 15
 SHOWN_DIFFERENCES = 40
 # Splits for one screen density or processor hold pictures and native code, never text.
+# The manifest entry bundletool gives an archived app's APK.
+ARCHIVED = 'com.android.vending.archive'
 TEXTLESS_SPLIT = re.compile(r'(^|\.)config\.((ldpi|mdpi|tvdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)|(armeabi(_v7a)?|arm64_v8a|x86(_64)?|riscv64))$')
 # Android still stores these languages under their old codes.
 OLD_LANGUAGES = {'iw': 'he', 'in': 'id', 'ji': 'yi', 'tl': 'fil'}
@@ -311,6 +313,16 @@ def apk_text(raw, table=None):
     return table
 
 
+def is_archived(raw):
+    """Tell whether an APK is the placeholder that stays on a phone after Android archives an unused app.
+
+    Play makes one for every app. It holds an icon and a link to download the app again, and none of its text.
+    """
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        manifest = archive.read('AndroidManifest.xml') if 'AndroidManifest.xml' in archive.namelist() else b''
+    return ARCHIVED.encode() in manifest or ARCHIVED.encode('utf-16-le') in manifest
+
+
 # The comparison.
 
 def _shown(value):
@@ -402,17 +414,28 @@ def delivered_text(component, code, *, client=None, wait=0, sleep=time.sleep, cl
         for apk in key.get('generatedStandaloneApks', []):
             variants.setdefault((signer, 'standalone', apk.get('variantId', 0)), []).append(apk['downloadId'])
     wanted = sorted({identifier for identifiers in variants.values() for identifier in identifiers})
+
+    def read(identifier):
+        raw = client.download(f'{path}/downloads/{identifier}:download')
+        return None if is_archived(raw) else apk_text(raw)
+
     with ThreadPoolExecutor(8) as pool:
-        texts = dict(zip(wanted, pool.map(
-            lambda identifier: apk_text(client.download(f'{path}/downloads/{identifier}:download')), wanted)))
+        texts = dict(zip(wanted, pool.map(read, wanted)))
     tables = []
-    for identifiers in variants.values():
+    for (_, kind, variant), downloads in variants.items():
+        identifiers = [identifier for identifier in downloads if texts[identifier] is not None]
+        if not identifiers:
+            continue
         table = {}
         for identifier in identifiers:
             for resource, (name, locales) in texts[identifier].items():
                 for locale, values in locales.items():
                     table.setdefault(resource, (name, {}))[1].setdefault(locale, set()).update(values)
+        print(f'studio: Google Play {kind} variant {variant} of {component["application_id"]} {code} has {len(table)} texts',
+              file=sys.stderr)
         tables.append(table)
+    if not tables:
+        raise PlayTextError(f'Google Play generated no app to compare for version code {code}')
     return tables
 
 
