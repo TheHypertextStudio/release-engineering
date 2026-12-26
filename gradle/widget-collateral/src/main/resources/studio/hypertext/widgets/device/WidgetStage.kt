@@ -72,6 +72,8 @@ class WidgetStage {
     fun perform() {
         shell("cmd alarm set-timezone ${job.getString("timezone")}")
         shell("settings put global auto_time 0")
+        // An emulator that has just booted can start the app before it has noticed the app's widgets.
+        until("Android to list this app's widgets") { providers().isNotEmpty() }
         if (demo != null) ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(showSecureWindows)
         job.getJSONArray("appearances").strings().forEach { appearance ->
             shell("cmd uimode night ${if (appearance == "dark") "yes" else "no"}")
@@ -402,14 +404,14 @@ class WidgetStage {
     private fun onScreen() = device.findObjects(By.text(".+".toPattern())).mapNotNull { it.text }.joinToString(" | ")
 
     private fun info(name: String): AppWidgetProviderInfo =
-        AppWidgetManager
-            .getInstance(context)
-            .getInstalledProvidersForPackage(context.packageName, null)
-            .let { all ->
-                val receiver = widgets.getString(name).removePrefix(".")
-                all.singleOrNull { it.provider.className == receiver || it.provider.className.endsWith(".$receiver") }
-                    ?: error("No widget named $receiver. This app has: ${all.map { it.provider.className }}")
-            }
+        providers().let { all ->
+            val receiver = widgets.getString(name).removePrefix(".")
+            all.singleOrNull { it.provider.className == receiver || it.provider.className.endsWith(".$receiver") }
+                ?: error("No widget named $receiver. This app has: ${all.map { it.provider.className }}")
+        }
+
+    private fun providers(): List<AppWidgetProviderInfo> =
+        AppWidgetManager.getInstance(context).getInstalledProvidersForPackage(context.packageName, null)
 
     private fun ids(name: String): IntArray =
         AppWidgetManager.getInstance(context).getAppWidgetIds(
