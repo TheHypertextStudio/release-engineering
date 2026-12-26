@@ -565,7 +565,8 @@ jobs:
         run: python -I -m studio.ci ready --root . --output "$RUNNER_TEMP/studio/candidate"
       - name: Save candidate and review artifacts
         # Private repositories rely on the durable component-ready release to stay inside the 0.5 GB Actions quota.
-        if: github.event.repository.private == false
+        # The signed installer job reads this copy, so a direct Mac app always keeps one.
+        if: github.event.repository.private == false || needs.plan.outputs.direct == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -703,16 +704,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ID: ${{ needs.candidate.outputs.id }}
         run: |
-          mkdir -p "$RUNNER_TEMP/candidate"
-          gh release download "component-ready-$CANDIDATE_ID" --repo "$GITHUB_REPOSITORY" \
-            --pattern "candidate-$CANDIDATE_ID.zip" --dir "$RUNNER_TEMP"
-          python -I - <<'PYTHON'
-          import os, zipfile
-          target = os.environ["RUNNER_TEMP"]
-          cid = os.environ["CANDIDATE_ID"]
-          with zipfile.ZipFile(f"{target}/candidate-{cid}.zip") as archive:
-              archive.extractall(f"{target}/candidate")
-          PYTHON
+          # The readiness release is a draft, which GitHub hides from this job's read-only token.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "candidate-$CANDIDATE_ID" --dir "$RUNNER_TEMP/candidate"
       - name: Install, verify and launch the signed app
         run: python -I -m studio --root . installer --candidate "$RUNNER_TEMP/candidate"
 
