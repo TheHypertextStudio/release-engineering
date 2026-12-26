@@ -13,6 +13,7 @@ import zipfile
 
 from . import versioning
 from .config import FORM_FACTORS
+from .google import access_token
 from .network import urlopen
 
 API = 'https://androidpublisher.googleapis.com'
@@ -467,9 +468,7 @@ def build_local_bundle(config, *, component_id=None, version=None, output=None, 
 
 class Client:
     def __init__(self, token=None):
-        self.token = token or subprocess.run(
-            ['gcloud', 'auth', 'print-access-token', '--scopes=https://www.googleapis.com/auth/androidpublisher'],
-            capture_output=True, text=True, check=True).stdout.strip()
+        self.token = token or access_token('androidpublisher')
 
     def request(self, method, path, data=None, upload=None):
         url = API + ('/upload' if upload else '') + path + ('?uploadType=media' if upload else '')

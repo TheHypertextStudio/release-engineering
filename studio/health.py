@@ -6,6 +6,7 @@ import subprocess
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from .google import access_token
 from .network import context, urlopen
 
 ACCESS_TOKEN = ('CLOUDFLARE_ACCESS_CLIENT_ID', 'CLOUDFLARE_ACCESS_CLIENT_SECRET')
@@ -49,9 +50,7 @@ VITALS = (('crashRateMetricSet', 'userPerceivedCrashRate', 'crash rate', 0.0109)
 class Reporting:
     """The Play Developer Reporting API, read with the same workload identity that uploads to Play."""
     def __init__(self, token=None):
-        self.token = token or subprocess.run(
-            ['gcloud', 'auth', 'print-access-token', '--scopes=https://www.googleapis.com/auth/playdeveloperreporting'],
-            capture_output=True, text=True, check=True).stdout.strip()
+        self.token = token or access_token('playdeveloperreporting')
 
     def request(self, method, path, data=None):
         body = json.dumps(data).encode() if data is not None else None
