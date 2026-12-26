@@ -377,7 +377,8 @@ def _generated(component, code, client):
     return path, response.get('generatedApks', [])
 
 
-def _wait_for_apks(component, code, client, wait, sleep, clock):
+def generated_apks(component, code, *, client, wait=0, sleep=time.sleep, clock=time.monotonic):
+    """List the APKs Play generated for a version code, by signing key, with the API path that serves them."""
     deadline = clock() + wait
     while True:
         path, keys = _generated(component, code, client)
@@ -391,7 +392,7 @@ def _wait_for_apks(component, code, client, wait, sleep, clock):
 def delivered_text(component, code, *, client=None, wait=0, sleep=time.sleep, clock=time.monotonic):
     """Read the text people get for a version code: one table for each signing key and device variant."""
     client = client or Client()
-    path, keys = _wait_for_apks(component, code, client, wait, sleep, clock)
+    path, keys = generated_apks(component, code, client=client, wait=wait, sleep=sleep, clock=clock)
     variants = {}
     for key in keys:
         signer = key.get('certificateSha256Hash', '')

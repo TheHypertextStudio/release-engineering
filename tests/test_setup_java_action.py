@@ -19,7 +19,7 @@ class SetupJavaActionTests(unittest.TestCase):
                 self.assertNotIn('uses: actions/setup-java@', workflow)
                 self.assertNotIn('api.adoptium.net', workflow)
         product = (ROOT / '.github/workflows/product.yml').read_text()
-        self.assertEqual(product.count('uses: ./engine/actions/setup-java'), 3)
+        self.assertEqual(product.count('uses: ./engine/actions/setup-java'), 4)
         self.assertIn('uses: ./actions/setup-java', (ROOT / '.github/workflows/ci.yml').read_text())
         self.assertIn('uses: ./actions/setup-java', (ROOT / '.github/workflows/release.yml').read_text())
 

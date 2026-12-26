@@ -3,11 +3,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from studio.config import load_config
 from studio import toolchains
-from studio.plan import outputs, plan, private
+from studio.plan import _play_apps, outputs, plan, private
 
 PRODUCT = '''schema: 1
 product: logdate
@@ -208,6 +208,13 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(library['apple'])
         self.assertEqual(library['emulators'], [])
         self.assertEqual(library['codeql'], [])
+
+    def test_a_phone_app_on_play_is_opened_once_on_its_newest_android(self):
+        play = {'id': 'app', 'kind': 'gradle', 'distribution': 'play', 'application_id': 'studio.hypertext.app',
+                'emulator': {'api_levels': [34, 36], 'variants': ['debug']}}
+        config = Mock(components=[play, {**play, 'form_factor': 'wear'}, {**play, 'hold': True}, {**play, 'distribution': 'direct'}])
+        self.assertEqual(_play_apps(config), [{'component': 'app', 'application_id': 'studio.hypertext.app',
+                                               'profile': 'pixel_2', 'api_level': 36}])
 
     def test_a_delivered_play_app_gets_the_health_lane(self):
         play_only = PRODUCT.split('  - id: server')[0] + 'release: {}\n'

@@ -107,6 +107,7 @@ class ProductPipelineTests(unittest.TestCase):
         planned = {'lane': f'${{{{ {SPARE_ATTEMPT} && matrix.spare || matrix.runner }}}}',
                    'candidate': '${{ fromJSON(needs.plan.outputs.candidate_runner) }}',
                    'emulator': '${{ fromJSON(needs.plan.outputs.emulator_runner) }}',
+                   'play_app': '${{ fromJSON(needs.plan.outputs.emulator_runner) }}',
                    'promote': '${{ fromJSON(needs.plan.outputs.promote_runner) }}',
                    'installer': '${{ fromJSON(needs.plan.outputs.installer_runner) }}',
                    'health': '${{ fromJSON(needs.plan.outputs.linux_runner) }}',

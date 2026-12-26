@@ -31,6 +31,7 @@ jobs:
       lanes: ${{ steps.plan.outputs.lanes }}
       emulators: ${{ steps.plan.outputs.emulators }}
       daily_emulators: ${{ steps.plan.outputs.daily_emulators }}
+      play_apps: ${{ steps.plan.outputs.play_apps }}
       candidate: ${{ steps.plan.outputs.candidate }}
       apple: ${{ steps.plan.outputs.apple }}
       node_lanes: ${{ steps.plan.outputs.node_lanes }}
@@ -576,6 +577,83 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  play_app:
+    name: ${{ matrix.component }} from Google Play on Android ${{ matrix.api_level }}
+    needs: [plan, candidate]
+    # Runs once per candidate, on the emulator machine, for about the time its boot takes.
+    if: always() && needs.candidate.result == 'success' && needs.plan.outputs.play_apps != '[]'
+    runs-on: ${{ fromJSON(needs.plan.outputs.emulator_runner) }}
+    timeout-minutes: 30
+    # Reports only, until it has opened a real release from Google Play. A failure then stops promotion,
+    # which accepts only a run where every job passed.
+    continue-on-error: true
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.play_apps) }}
+    env:
+      APPLICATION_ID: ${{ matrix.application_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - uses: ./engine/actions/setup-java
+        with:
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Authenticate the product workload identity
+        id: auth
+        if: needs.plan.outputs.google_cloud == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: ${{ vars.STUDIO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ vars.STUDIO_STAGING_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+      - name: Let the emulator use KVM
+        if: runner.environment == 'github-hosted'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Free disk space for the Android emulator
+        if: runner.environment == 'github-hosted'
+        run: |
+          # Hosted ubuntu-latest images drop to ~7.3 GB free after installing the API 35
+          # system image, below the 7372.8 MB userdata partition requirement.
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        with:
+          api-level: ${{ matrix.api_level }}
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          heap-size: 1024M
+          # The emulator job explains why whatever is left of the emulator is killed a minute later.
+          script: python -I -m studio.play_launch --application-id "$APPLICATION_ID"; result=$?; (sleep 60; pkill -KILL 'qemu-system|crashpad|netsimd') >/dev/null 2>&1 & exit $result
+
   installer:
     name: Signed installer on a clean Mac
     needs: [plan, candidate]
@@ -1032,7 +1110,7 @@ jobs:
 
   studio:
     name: studio
-    needs: [plan, lane, emulator, codeql, candidate, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
+    needs: [plan, lane, emulator, codeql, candidate, play_app, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
     if: always() && github.event.action != 'closed'
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-
