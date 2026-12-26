@@ -169,7 +169,15 @@ class PlayTextTests(unittest.TestCase):
         self.assertEqual(play_text.describe('app 70009', found)[0], 'Google Play changed the text of app 70009 in 1 places')
 
     def test_the_default_text_repeated_under_a_language_is_no_change(self):
-        self.assertEqual(self.compare({'': BASE, 'config.de': GERMAN, 'config.en': SAME_ENGLISH}), ([], []))
+        self.assertEqual(self.compare({'': BASE, 'config.de': GERMAN, 'config.en': SAME_ENGLISH}), ([], [], [('en', 'adds', 'string/time_free')]))
+
+    def test_the_report_names_each_language_play_manages_and_the_setting(self):
+        for splits, line in (({'config.de': GERMAN, 'config.en': SAME_ENGLISH}, 'Google Play adds 1 text in en, which the bundle does not have'),
+                             ({'config.de': apk({(1, 'plan_empty'): {'de': 'Alt'}})}, "Google Play replaces 1 text in de, in place of the bundle's own")):
+            lines = play_text.describe('app 70009', self.compare({'': BASE, **splits}))
+            self.assertEqual(lines[1], line)
+            self.assertIn('Grow users > Translations > App strings', lines[2])
+        self.assertEqual(len(play_text.describe('app 70009', self.compare({'': BASE, 'config.de': GERMAN}))), 1)
 
     def test_text_missing_from_every_split_is_a_change(self):
         found = self.compare({'': BASE})
@@ -178,7 +186,7 @@ class PlayTextTests(unittest.TestCase):
     def test_text_under_a_name_the_bundle_lacks_is_unused(self):
         added = apk({(7, 'time_free_old'): {'en': 'Free · %d min'}})
         found = self.compare({'': BASE, 'config.de': GERMAN, 'config.en': added})
-        self.assertEqual(found, ([], ['string/time_free_old: only in the app Play made']))
+        self.assertEqual(found, ([], ['string/time_free_old: only in the app Play made'], []))
 
     def test_a_changed_translation_is_a_change(self):
         found = self.compare({'': BASE, 'config.de': apk({(1, 'plan_empty'): {'de': 'Alt'}})})
@@ -187,7 +195,7 @@ class PlayTextTests(unittest.TestCase):
     def test_plurals_compare_every_form(self):
         self.write_bundle({}, {'shared': {'one': '%d captured', 'other': '%d captured'}})
         same = apk({}, {(0, 'shared'): {'other': '%d captured', 'one': '%d captured'}})
-        self.assertEqual(self.compare({'': same}), ([], []))
+        self.assertEqual(self.compare({'': same}), ([], [], []))
         old = apk({}, {(0, 'shared'): {'other': '%d shared', 'one': '%d captured'}})
         self.assertEqual(len(self.compare({'': old}).changed), 1)
 
@@ -207,7 +215,7 @@ class PlayTextTests(unittest.TestCase):
 
     def test_the_placeholder_of_an_archived_app_is_not_compared(self):
         for encoding in ('utf-8', 'utf-16-le'):
-            self.assertEqual(self.compare({'': BASE, 'config.de': GERMAN, 'archived': archived(encoding)}), ([], []))
+            self.assertEqual(self.compare({'': BASE, 'config.de': GERMAN, 'archived': archived(encoding)}), ([], [], []))
         with self.assertRaises(play_text.PlayTextError):
             self.compare({'': archived()})
 
@@ -215,7 +223,7 @@ class PlayTextTests(unittest.TestCase):
         waits = []
         client = Client({'': BASE, 'config.de': GERMAN}, empty=2)
         found = play_text.compare(COMPONENT, self.bundle, 70009, client=client, wait=60, sleep=waits.append, clock=lambda: 0)
-        self.assertEqual((found, len(waits)), (([], []), 2))
+        self.assertEqual((found, len(waits)), (([], [], []), 2))
         with self.assertRaises(play_text.NotGeneratedError):
             play_text.compare(COMPONENT, self.bundle, 70009, client=Client({}, empty=9))
 

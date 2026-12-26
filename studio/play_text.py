@@ -8,6 +8,7 @@ A product that publishes outside the engine runs the same comparison on the bund
     python -m studio.play_text --application-id app.example app-release.aab
 """
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import io
 import os
@@ -27,6 +28,8 @@ READY_SECONDS = 900
 POLL_SECONDS = 15
 SHOWN_DIFFERENCES = 40
 # Splits for one screen density or processor hold pictures and native code, never text.
+TRANSLATION_SETTING = ('Play Console can do this under Grow users > Translations > App strings. '
+                       'A language listed there keeps its saved text when the app changes')
 # The manifest entry bundletool gives an archived app's APK.
 ARCHIVED = 'com.android.vending.archive'
 TEXTLESS_SPLIT = re.compile(r'(^|\.)config\.((ldpi|mdpi|tvdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)|(armeabi(_v7a)?|arm64_v8a|x86(_64)?|riscv64))$')
@@ -340,10 +343,14 @@ def _all(values):
 
 
 class Differences(NamedTuple):
-    """Text a person would read differently, and entries Play added that no code in the bundle can ask for."""
+    """How Play's text differs from the bundle's."""
 
+    # Text a person would read differently.
     changed: list
+    # Entries Play added that no code in the bundle can ask for.
     unused: list
+    # Each text Play put under a language itself, as (language, 'adds' or 'replaces', name).
+    languages: list
 
 
 def _source(ours, locale):
@@ -356,9 +363,10 @@ def _source(ours, locale):
 def differences(built, delivered):
     """Say how Play's text differs from the bundle's, one line for each resource and language.
 
-    Play may repeat the default text under a language of its own; only different words count.
+    Play may repeat the default text under a language of its own; only different words count as a change. The
+    language itself is still reported, because Play keeps that copy when the app's own text changes later.
     """
-    changed, unused = [], []
+    changed, unused, languages = [], [], []
     for identifier, (name, locales) in sorted(delivered.items()):
         if identifier not in built:
             unused.append(f'{name}: only in the app Play made')
@@ -366,6 +374,8 @@ def differences(built, delivered):
         name, ours = built[identifier]
         for locale, values in sorted(locales.items()):
             source = _source(ours, locale)
+            if locale and (locale not in ours or values - source):
+                languages.append((locale, 'replaces' if locale in ours else 'adds', name))
             if extra := values - source:
                 changed.append(f'{name} [{locale or "default"}]: Play has {_all(extra)}; the bundle has {_all(source) or "nothing"}')
     for identifier, (name, locales) in sorted(built.items()):
@@ -373,7 +383,7 @@ def differences(built, delivered):
         # A changed text is already reported above; this finds text that is gone.
         changed.extend(f'{name} [{locale or "default"}]: missing from the app Play made'
                        for locale in sorted(locales) if locale not in theirs)
-    return Differences(changed, unused)
+    return Differences(changed, unused, languages)
 
 
 # Google Play.
@@ -443,23 +453,33 @@ def compare(component, bundle, code, **options):
     """Compare the bundle's text with every app Play generated for the version code."""
     built = bundle_text(bundle)
     # Device variants usually repeat the same text, so each difference is kept once.
-    changed, unused = {}, {}
+    changed, unused, languages = {}, {}, {}
     for table in delivered_text(component, code, **options):
         found = differences(built, table)
         changed.update(dict.fromkeys(found.changed))
         unused.update(dict.fromkeys(found.unused))
-    return Differences(list(changed), list(unused))
+        languages.update(dict.fromkeys(found.languages))
+    return Differences(list(changed), list(unused), list(languages))
+
+
+def _describe_languages(languages):
+    """Name each language Play manages, and the Play Console page that turns this on and off."""
+    counts = Counter((locale, action) for locale, action, _ in languages)
+    lines = [f'Google Play {action} {count} {"text" if count == 1 else "texts"} in {locale}'
+             + (', which the bundle does not have' if action == 'adds' else ', in place of the bundle\'s own')
+             for (locale, action), count in sorted(counts.items())]
+    return [*lines, TRANSLATION_SETTING] if lines else []
 
 
 def describe(name, found):
-    """Put a comparison into words: one line for the outcome, then one for each difference."""
+    """Put a comparison into words: one line for the outcome, then its languages and each difference."""
     if found.changed:
         head = f'Google Play changed the text of {name} in {len(found.changed)} places'
     else:
         head = f"Google Play's copy of {name} has the bundle's text"
     lines = [*found.changed, *found.unused]
     more = [f'and {len(lines) - SHOWN_DIFFERENCES} more'] if len(lines) > SHOWN_DIFFERENCES else []
-    return [head, *lines[:SHOWN_DIFFERENCES], *more]
+    return [head, *_describe_languages(found.languages), *lines[:SHOWN_DIFFERENCES], *more]
 
 
 def main(argv=None):
