@@ -157,12 +157,15 @@ class RangeTests(Repository):
         with self.assertRaisesRegex(ValueError, 'rebase'):
             commits.check_range(self.root, self.base, head, POLICY)
 
-    def test_ci_range_reads_the_pull_request_or_push_event(self):
+    def test_ci_range_reads_the_pull_request_merge_queue_or_push_event(self):
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as event:
             json.dump({'pull_request': {'base': {'sha': 'a' * 40}, 'head': {'sha': 'b' * 40}}}, event)
         self.addCleanup(os.unlink, event.name)
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_EVENT_PATH': event.name}):
             self.assertEqual(commits.ci_range(), ('a' * 40, 'b' * 40))
+        Path(event.name).write_text(json.dumps({'merge_group': {'base_sha': 'e' * 40, 'head_sha': 'f' * 40}}))
+        with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'merge_group', 'GITHUB_EVENT_PATH': event.name}):
+            self.assertEqual(commits.ci_range(), ('e' * 40, 'f' * 40))
         Path(event.name).write_text(json.dumps({'before': 'c' * 40, 'after': 'd' * 40}))
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'push', 'GITHUB_EVENT_PATH': event.name}):
             self.assertEqual(commits.ci_range(), ('c' * 40, 'd' * 40))
