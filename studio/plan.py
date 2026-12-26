@@ -65,7 +65,7 @@ def runners(is_private):
 def _lanes(item, root, machines):
     lane = {'component': item['id'], 'kind': item['kind'],
             'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
-            'java': item['kind'] == 'gradle',
+            'java': item['kind'] == 'gradle' or toolchains.builds_with_gradle(item, root),
             'node': uses_node(item, root / item['path']),
             'flatpak': item['kind'] == 'flatpak',
             'dotnet': item['kind'] == 'dotnet',

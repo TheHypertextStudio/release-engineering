@@ -55,6 +55,21 @@ class PlanTests(unittest.TestCase):
         (config.root / 'server' / 'package.json').write_text('{}')
         self.assertTrue(plan(config)['lanes'][1]['node'])
 
+    def test_an_xcode_project_that_runs_gradle_gets_java(self):
+        for project in ('project: App.xcodeproj', 'workspace: App.xcworkspace'):
+            text = PRODUCT.split('  - id: android')[0] + f'  - id: phone\n    kind: ios\n    path: ios\n    {project}\n    scheme: App\nrelease: {{}}\n'
+            config = self.load(text)
+            with self.subTest(project=project):
+                self.assertFalse(plan(config)['lanes'][0]['java'])
+                folder = config.root / 'ios/App.xcodeproj'
+                folder.mkdir(parents=True)
+                (folder / 'project.pbxproj').write_text('shellScript = "cd ..; ./gradlew :app:embedAndSignAppleFrameworkForXcode";')
+                self.assertTrue(plan(config)['lanes'][0]['java'])
+                self.assertTrue(plan(config)['java_lanes'])
+                needed = toolchains.required_tools(toolchains.needed_by(config.components, config.root))
+                # The Kotlin sources belong to a Gradle component, which lints them in its own lane.
+                self.assertEqual(needed, toolchains.required_tools({'ios'}) | {'java', 'android-sdk'})
+
     def test_ios_lanes_run_on_the_apple_image(self):
         ios = PRODUCT.split('  - id: android')[0] + '  - id: phone\n    kind: ios\n    path: .\n    project: App.xcodeproj\n    scheme: App\nrelease: {}\n'
         result = plan(self.load(ios))

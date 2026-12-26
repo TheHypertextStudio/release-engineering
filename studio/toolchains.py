@@ -498,8 +498,27 @@ def _install_pnpm():
     return prefix / 'node_modules/.bin'
 
 
+def builds_with_gradle(component, root):
+    """Whether an app's Xcode project runs Gradle in a build phase, as one with a shared Kotlin framework does."""
+    project = component.get('project') or component.get('workspace')
+    if component['kind'] not in {'macos', 'ios'} or not project:
+        return False
+    # A workspace names its projects in a file of its own, so look at those beside it.
+    base = Path(root) / component['path'] / project
+    projects = [base] if base.suffix == '.xcodeproj' else sorted(base.parent.glob('*.xcodeproj'))
+    return any('gradlew' in (item / 'project.pbxproj').read_text() for item in projects if (item / 'project.pbxproj').is_file())
+
+
+def needed_by(components, root):
+    """The kinds whose tools these components need, with `kotlin` for an Xcode project that runs Gradle."""
+    kinds = {component['kind'] for component in components}
+    return kinds | {'kotlin'} if any(builds_with_gradle(component, root) for component in components) else kinds
+
+
 def required_tools(kinds):
     tools = set()
+    if 'kotlin' in kinds:
+        tools |= {'java', 'android-sdk'}
     if kinds & APPLE:
         tools |= {'xcode', 'swiftformat', 'swiftlint'}
     if 'gradle' in kinds:
