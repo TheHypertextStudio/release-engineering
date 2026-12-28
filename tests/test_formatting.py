@@ -106,6 +106,21 @@ class StagedTests(Repository):
                      'apps/web/.astro/types.d.ts', 'worker-configuration.d.ts', 'src/api.gen.ts'):
             self.assertEqual(self.staged(name), 'kept   \n', name)
 
+    def test_docs_json_beside_docs_site_json_is_skipped_and_standalone_is_formatted(self):
+        self.write('docs/docs.site.json', '{}\n')
+        self.write('docs/docs.json', 'kept   \n')
+        self.write('docs.site.json', '{}\n')
+        self.write('docs.json', 'root kept   \n')
+        self.write('standalone/docs.json', 'fix   \n')
+        self.write('other/sub/docs.json', 'sub fix   \n')
+        self.write('other/docs.site.json', '{}\n')
+        git(self.root, 'add', '.')
+        self.assertEqual(formatting.main(['--staged'], root=self.root), 0)
+        self.assertEqual(self.staged('docs/docs.json'), 'kept   \n')
+        self.assertEqual(self.staged('docs.json'), 'root kept   \n')
+        self.assertEqual(self.staged('standalone/docs.json'), 'fix\n')
+        self.assertEqual(self.staged('other/sub/docs.json'), 'sub fix\n')
+
     def test_each_language_goes_to_its_standard_formatter(self):
         for name in ('a.swift', 'b.kt', 'c.py', 'd.ts', 'e.yml'):
             self.write(name, 'x   \n')
@@ -144,6 +159,20 @@ class CheckTests(Repository):
         self.assertEqual(formatting.main(['--check', base], root=self.root), 0)
         self.write('new.js', 'dirty   \n')
         self.commit('new.js')
+        self.assertEqual(formatting.main(['--check', base], root=self.root), 1)
+
+    def test_check_skips_docs_json_beside_docs_site_json_and_flags_standalone(self):
+        self.write('path/to/docs.site.json', '{}\n')
+        self.write('path/to/docs.json', 'generated   \n')
+        self.commit('path/to/docs.site.json', 'path/to/docs.json')
+        self.assertEqual(formatting.main(['--check'], root=self.root), 0)
+        base = git(self.root, 'rev-parse', 'HEAD').decode().strip()
+        self.write('path/to/docs.json', 'changed generated   \n')
+        self.commit('path/to/docs.json')
+        self.assertEqual(formatting.main(['--check', base], root=self.root), 0)
+        self.write('standalone/docs.json', 'unformatted   \n')
+        self.commit('standalone/docs.json')
+        self.assertEqual(formatting.main(['--check'], root=self.root), 1)
         self.assertEqual(formatting.main(['--check', base], root=self.root), 1)
 
     def test_the_check_passes_on_what_format_just_wrote(self):
@@ -197,6 +226,16 @@ class FixTests(Repository):
         self.write('src/app.ts', 'one   \n')
         self.assertEqual(formatting.main([], root=self.root), 0)
         self.assertEqual((self.root / 'src/app.ts').read_text(), 'one\n')
+
+    def test_format_fix_skips_docs_json_beside_docs_site_json_and_formats_standalone(self):
+        self.write('path/to/docs.site.json', '{}\n')
+        self.write('path/to/docs.json', 'generated   \n')
+        self.write('standalone/docs.json', 'unformatted   \n')
+        self.assertEqual(formatting.main([str(self.root / 'path/to/docs.json')], root=self.root), 0)
+        self.assertEqual((self.root / 'path/to/docs.json').read_text(), 'generated   \n')
+        self.assertEqual(formatting.main([], root=self.root), 0)
+        self.assertEqual((self.root / 'path/to/docs.json').read_text(), 'generated   \n')
+        self.assertEqual((self.root / 'standalone/docs.json').read_text(), 'unformatted\n')
 
 
 class StandardOwnershipTests(unittest.TestCase):

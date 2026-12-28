@@ -158,6 +158,23 @@ class ToolchainPinTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class GeneratedDocsTests(unittest.TestCase):
+    def test_only_docs_json_beside_docs_site_json_file_is_generated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for relative in ('docs.site.json', 'docs.json', 'apps/docs/docs.site.json', 'apps/docs/docs.json',
+                             'standalone/docs.json', 'parent/docs.site.json', 'parent/child/docs.json',
+                             'node_modules/pkg/docs.site.json', 'node_modules/pkg/docs.json', 'dir-sibling/docs.json'):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{}\n')
+            (root / 'dir-sibling/docs.site.json').mkdir()
+            self.assertEqual(toolchains.generated_docs(root), ['apps/docs/docs.json', 'docs.json'])
+            self.assertTrue(toolchains.is_generated_docs('apps/docs/docs.json', lambda p: p == 'apps/docs/docs.site.json'))
+            self.assertFalse(toolchains.is_generated_docs('standalone/docs.json', lambda p: False))
+            self.assertFalse(toolchains.is_generated_docs('apps/docs/docs.site.json', lambda p: True))
+
+
 if __name__ == '__main__':
     unittest.main()
 

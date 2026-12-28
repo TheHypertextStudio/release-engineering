@@ -184,6 +184,28 @@ class LifecycleTests(unittest.TestCase):
                         ruff = next(command for command in commands if command[0] == '/tools/ruff')
                         self.assertEqual(ruff[-1:], ['tools/check.py'])
 
+    def test_lint_and_format_checks_skip_docs_json_beside_docs_site_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            files = {
+                'package.json': '{}',
+                'docs.site.json': '{}\n',
+                'docs.json': '{}\n',
+                'nested/docs.site.json': '{}\n',
+                'nested/docs.json': '{}\n',
+                'standalone/docs.json': '{}\n',
+            }
+            for relative, text in files.items():
+                (site / relative).parent.mkdir(parents=True, exist_ok=True)
+                (site / relative).write_text(text)
+            commands = check_commands({'id': 'docs', 'kind': 'static-site'}, site)
+            eslint, prettier = commands[0], commands[1]
+            ignored = {eslint[index + 1] for index, argument in enumerate(eslint) if argument == '--ignore-pattern'}
+            self.assertTrue({'docs.json', 'nested/docs.json'} <= ignored, ignored)
+            self.assertTrue({'!docs.json', '!nested/docs.json'} <= set(prettier), prettier)
+            self.assertNotIn('standalone/docs.json', ignored)
+            self.assertNotIn('!standalone/docs.json', prettier)
+
     def turbo(self, files):
         with tempfile.TemporaryDirectory() as directory:
             for relative, text in files.items():
