@@ -236,8 +236,9 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
     """
     kind = component['kind']
     # A component nested inside this one runs its own checks, so this one leaves its folder alone.
+    base = root if root is not None else os.getcwd()
     generated = [*toolchains.component_generated(generated, component.get('path', '.')),
-                 *toolchains.git_ignored(root if root is not None else os.getcwd()), *component.get('_nested', ())]
+                 *toolchains.git_ignored(base), *toolchains.generated_docs(base), *component.get('_nested', ())]
     skip = toolchains.skip_patterns(generated)
     if kind in toolchains.APPLE:
         # Tools resolve excludes written in a shared config against the config's own

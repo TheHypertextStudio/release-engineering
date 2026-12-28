@@ -286,7 +286,8 @@ def regular(path):
 def _fix_selection(root, paths):
     generated = declared_generated(root)
     everything, selected = working_files(root, paths)
-    selected = [path for path in selected if regular(root / path) and claimed(path, generated)]
+    selected = [path for path in selected if regular(root / path) and claimed(path, generated)
+                and not toolchains.is_generated_docs(path, lambda sibling: (root / sibling).is_file())]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=False)]
     return selected, {path: (root / path).read_bytes() for path in selected}
 
@@ -300,7 +301,12 @@ def _index_selection(root, mode, base, index):
         selected = names(git(root, 'diff', '--name-only', '--no-renames', '-z', '--diff-filter=ACMT', base, 'HEAD'))
     else:
         selected = list(index)
-    selected = [path for path in selected if index.get(path, ('',))[0] in ('100644', '100755') and claimed(path, generated)]
+
+    def tracked_file(path):
+        return index.get(path, ('',))[0] in ('100644', '100755')
+
+    selected = [path for path in selected if tracked_file(path) and claimed(path, generated)
+                and not toolchains.is_generated_docs(path, tracked_file)]
     selected = [path for path in selected if path not in opted_out(root, selected, cached=True)]
     if mode == 'check':
         # The check reads the bytes ./run format writes, so a file passes as soon as it is formatted,

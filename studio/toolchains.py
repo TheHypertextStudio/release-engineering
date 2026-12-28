@@ -28,6 +28,9 @@ LOCKFILES = ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bu
              'Package.resolved', '*.lock')
 GENERATED_FILES = ('worker-configuration.d.ts', 'next-env.d.ts', '*.gen.*', '*.generated.*', '*.min.js', '*.min.css',
                    '*.map', '*.snap')
+# studio-docs writes docs.json beside docs.site.json with JSON.stringify(..., null, 2) and checks exact bytes.
+DOCS_CONFIG = 'docs.json'
+DOCS_SITE_CONFIG = 'docs.site.json'
 
 
 def _glob(pattern):
@@ -45,6 +48,25 @@ def _glob(pattern):
         else:
             expression, index = expression + re.escape(pattern[index]), index + 1
     return re.compile(expression + '(?:/.*)?')
+
+
+def is_generated_docs(path, exists):
+    """True when `path` is a docs.json file whose directory also contains a docs.site.json file."""
+    candidate = Path(path)
+    return candidate.name == DOCS_CONFIG and bool(exists(candidate.with_name(DOCS_SITE_CONFIG).as_posix()))
+
+
+def generated_docs(directory):
+    """docs.json paths below `directory` that sit beside a docs.site.json file, relative to it."""
+    root = Path(directory)
+    if not root.is_dir():
+        return []
+    found = []
+    for folder, children, files in os.walk(root):
+        children[:] = sorted(child for child in children if child not in GENERATED and child != '.git')
+        if DOCS_CONFIG in files and DOCS_SITE_CONFIG in files and (Path(folder) / DOCS_SITE_CONFIG).is_file():
+            found.append((Path(folder) / DOCS_CONFIG).relative_to(root).as_posix())
+    return sorted(found)
 
 
 def skipped(path, generated=()):
