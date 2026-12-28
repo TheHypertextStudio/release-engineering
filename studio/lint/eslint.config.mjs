@@ -27,6 +27,12 @@ const UNUSED = {
   destructuredArrayIgnorePattern: '^_',
   ignoreRestSiblings: true,
 };
+const NO_NESTED_INLINE_OBJECT_TYPE = {
+  selector:
+    ':matches(TSInterfaceBody, TSTypeAliasDeclaration :matches(TSPropertySignature, TSIndexSignature, TSMethodSignature)) TSTypeLiteral',
+  message:
+    'Do not nest inline object types inside an interface or type alias. Extract a named interface or type declaration.',
+};
 
 function frameworkConfigs(frameworks) {
   const configs = [];
@@ -76,6 +82,7 @@ export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
       rules: {
         'no-unused-vars': 'off',
         '@typescript-eslint/no-unused-vars': ['error', UNUSED],
+        'no-restricted-syntax': ['error', NO_NESTED_INLINE_OBJECT_TYPE],
       },
     },
     // A bare directory glob would make ESLint parse every file under it, such as a
