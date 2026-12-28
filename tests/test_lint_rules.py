@@ -35,5 +35,16 @@ class AppleLintRuleTests(unittest.TestCase):
         self.assertNotIn('redundant_sendable', rules.get('opt_in_rules', []))
 
 
+class WebLintRuleTests(unittest.TestCase):
+    def test_eslint_bans_nested_inline_object_types(self):
+        config = resources.files('studio').joinpath('lint', 'eslint.config.mjs').read_text()
+        self.assertIn('NO_NESTED_INLINE_OBJECT_TYPE', config)
+        self.assertIn(
+            ':matches(TSInterfaceBody, TSTypeAliasDeclaration :matches(TSPropertySignature, TSIndexSignature, TSMethodSignature)) TSTypeLiteral',
+            config,
+        )
+        self.assertIn("'no-restricted-syntax': ['error', NO_NESTED_INLINE_OBJECT_TYPE]", config)
+
+
 if __name__ == '__main__':
     unittest.main()
