@@ -103,7 +103,7 @@ def install(root):
 
 def run(root, name, arguments, load):
     """Run one hook. `load` reads the product's studio.yaml, which only the policy hooks need."""
-    from . import commits, formatting
+    from . import commits, formatting, source_limits
     root = Path(root)
     if name == 'install':
         print('Installed hooks: ' + ', '.join(install(root)))
@@ -122,7 +122,13 @@ def run(root, name, arguments, load):
             commits.validate_message(message.strip() + '\n', policy)
             return 0
         if name == 'pre-push':
-            commits.verify_push(root, arguments[0], sys.stdin.read(1024 * 1024), policy)
+            updates = sys.stdin.read(1024 * 1024)
+            commits.verify_push(root, arguments[0], updates, policy)
+            try:
+                source_limits.verify_push(root, arguments[0], updates)
+            except ValueError as error:
+                print(f'Source limit blocked: {error}', file=sys.stderr)
+                return 1
             return 0
     except ValueError as error:
         print(f'Commit policy blocked: {error}', file=sys.stderr)
