@@ -54,6 +54,7 @@ jobs:
       emulator_runner: ${{ steps.plan.outputs.emulator_runner }}
       mac_runner: ${{ steps.plan.outputs.mac_runner }}
       candidate_runner: ${{ steps.plan.outputs.candidate_runner }}
+      candidate_spare_runner: ${{ steps.plan.outputs.candidate_spare_runner }}
       promote_runner: ${{ steps.plan.outputs.promote_runner }}
       installer_runner: ${{ steps.plan.outputs.installer_runner }}
     steps:
@@ -118,6 +119,7 @@ jobs:
         working-directory: product
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
+          STUDIO_TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
           GH_TOKEN: ${{ github.token }}
           # Main as it was before this push, which a pull request must have held for its pass to count.
           STUDIO_PUSH_BEFORE: ${{ github.event.before }}
@@ -153,7 +155,7 @@ jobs:
         # Git Bash on Windows, so every lane runs ./run and the engine steps the same way.
         shell: bash
     env:
-      STUDIO_SPARE_MAC: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && matrix.spare != '' }}
+      STUDIO_SPARE_MAC: ${{ contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && matrix.spare_mac }}
       GH_TOKEN: ${{ github.token }}
       NODE_AUTH_TOKEN: ${{ github.token }}
       # Gradle builds read GitHub Packages as GITHUB_ACTOR, which Actions sets, with GITHUB_TOKEN.
@@ -439,7 +441,7 @@ jobs:
       contains(fromJSON('["success","skipped"]'), needs.emulator.result) &&
       needs.plan.outputs.candidate == 'true' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'repository_dispatch')
-    runs-on: ${{ fromJSON(needs.plan.outputs.candidate_runner) }}
+    runs-on: ${{ fromJSON(contains(fromJSON('["2","4","6","8"]'), github.run_attempt) && needs.plan.outputs.candidate_spare_runner || needs.plan.outputs.candidate_runner) }}
     timeout-minutes: 90
     environment: staging
     permissions:

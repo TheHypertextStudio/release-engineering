@@ -164,6 +164,31 @@ class PlanTests(unittest.TestCase):
         private = {lane['component']: lane['spare'] for lane in plan(self.load(text), is_private=True)['lanes']}
         self.assertEqual(private, {'app': '', 'kit': '', 'tooling': spare, 'web': ''})
 
+    def test_trusted_public_apple_lanes_and_candidate_fall_back_to_studio_macos(self):
+        text = PRODUCT.split('  - id: android')[0] + ('  - id: app\n    kind: ios\n    path: .\n'
+                                                      '    project: App.xcodeproj\n    scheme: App\n'
+                                                      '  - id: kit\n    kind: swiftpm\n    path: Kit\n'
+                                                      '  - id: scripts\n    kind: scripts\n    path: scripts\n'
+                                                      '    platform: macos\n'
+                                                      '  - id: tooling\n    kind: scripts\n    path: tools\n'
+                                                      '    platform: macos\n    privileged: true\n'
+                                                      '  - id: web\n    kind: pnpm\n    path: web\nrelease: {}\n')
+        pins = toolchains.load()
+        pool = pins['runners']['macos']
+        spare = pins['spare_mac']['runner']
+        trusted_plan = plan(self.load(text), is_private=False, is_trusted=True)
+        by_id = {lane['component']: (lane['spare'], lane['spare_mac']) for lane in trusted_plan['lanes']}
+        self.assertEqual(by_id, {
+            'app': (pool, False),
+            'kit': (pool, False),
+            'scripts': (pool, False),
+            'tooling': (spare, True),
+            'web': ('', False),
+        })
+        self.assertEqual(trusted_plan['candidate_spare_runner'], pool)
+        untrusted_plan = plan(self.load(text), is_private=False, is_trusted=False)
+        self.assertEqual(untrusted_plan['candidate_spare_runner'], pins['xcode_runner'])
+
     def test_only_a_product_that_uses_google_cloud_signs_in_to_it(self):
         # A product whose credentials live in GitHub secrets never touches Google Cloud, so
         # a Google Cloud outage, billing stop or identity change cannot block its releases.

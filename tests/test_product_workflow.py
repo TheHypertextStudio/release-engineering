@@ -106,7 +106,7 @@ class ProductPipelineTests(unittest.TestCase):
             self.assertEqual(label, 'ubuntu-latest')
         # The plan names every machine from studio/toolchains.json, so the workflow names no image.
         planned = {'lane': f'${{{{ {SPARE_ATTEMPT} && matrix.spare || matrix.runner }}}}',
-                   'candidate': '${{ fromJSON(needs.plan.outputs.candidate_runner) }}',
+                   'candidate': f'${{{{ fromJSON({SPARE_ATTEMPT} && needs.plan.outputs.candidate_spare_runner || needs.plan.outputs.candidate_runner) }}}}',
                    'emulator': '${{ fromJSON(needs.plan.outputs.emulator_runner) }}',
                    'play_app': '${{ fromJSON(needs.plan.outputs.emulator_runner) }}',
                    'promote': '${{ fromJSON(needs.plan.outputs.promote_runner) }}',
@@ -119,7 +119,8 @@ class ProductPipelineTests(unittest.TestCase):
                    'tracks': '${{ fromJSON(needs.plan.outputs.linux_runner) }}'}
         for name, runs_on in planned.items():
             self.assertEqual(self.jobs[name]['runs-on'], runs_on, name)
-        for name in ('linux_runner', 'emulator_runner', 'mac_runner', 'candidate_runner', 'promote_runner', 'installer_runner'):
+        for name in ('linux_runner', 'emulator_runner', 'mac_runner', 'candidate_runner', 'candidate_spare_runner',
+                     'promote_runner', 'installer_runner'):
             self.assertEqual(self.jobs['plan']['outputs'][name], '${{ steps.plan.outputs.%s }}' % name)
 
     def test_the_jobs_before_a_plan_use_the_pinned_linux_pool(self):
@@ -131,6 +132,8 @@ class ProductPipelineTests(unittest.TestCase):
             self.assertIn("fromJSON('%s')" % pool, self.jobs[name]['runs-on'], name)
         plan = next(step for step in self.jobs['plan']['steps'] if 'studio.plan' in step.get('run', ''))
         self.assertEqual(plan['env']['STUDIO_PRIVATE'], '${{ github.event.repository.private }}')
+        self.assertEqual(plan['env']['STUDIO_TRUSTED'],
+                         "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}")
 
     def test_only_hosted_only_jobs_name_a_hosted_runner(self):
         # CodeQL runs only for public repositories; private Android emulators use self-hosted linux_x64 KVM.
@@ -172,7 +175,7 @@ class ProductPipelineTests(unittest.TestCase):
         # runner, so a kind that needs another architecture never edits this workflow.
         self.assertEqual(lane['runs-on'], f'${{{{ {SPARE_ATTEMPT} && matrix.spare || matrix.runner }}}}')
         # The machine and the Xcode that setup looks for must change on the same attempt.
-        self.assertEqual(lane['env']['STUDIO_SPARE_MAC'], f"${{{{ {SPARE_ATTEMPT} && matrix.spare != '' }}}}")
+        self.assertEqual(lane['env']['STUDIO_SPARE_MAC'], f'${{{{ {SPARE_ATTEMPT} && matrix.spare_mac }}}}')
         from studio import plan
         self.assertEqual({plan.LINUX, plan.WINDOWS, *plan.FLATPAK_ARCHITECTURES.values()},
                          {'ubuntu-latest', 'ubuntu-24.04-arm', 'windows-latest'})
