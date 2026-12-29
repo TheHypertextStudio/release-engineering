@@ -1,5 +1,5 @@
 # The shared detekt rules for every Studio Gradle product. ktlint owns formatting and style, so detekt
-# checks only what ktlint cannot: size limits and unused declarations. Every other rule is listed
+# checks only what ktlint cannot: size limits, unused declarations, and class member ordering. Every other rule is listed
 # and switched off, so a detekt upgrade cannot turn a new default on. Regenerate this file from
 # `detekt --generate-config` when studio/toolchains.json moves detekt.
 config:
@@ -759,7 +759,8 @@ style:
     active: false
     includeElvis: true
   ClassOrdering:
-    active: false
+    active: true
+    severity: warning
   CollapseAnnotationUseSiteTargets:
     active: false
   CollapsibleIfStatements:

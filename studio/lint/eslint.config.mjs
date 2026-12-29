@@ -7,8 +7,30 @@ import react from '@eslint-react/eslint-plugin';
 import next from '@next/eslint-plugin-next';
 import astro from 'eslint-plugin-astro';
 import jsxA11y from 'eslint-plugin-jsx-a11y-x';
+import perfectionist from 'eslint-plugin-perfectionist';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+
+/** Built-in `no-restricted-syntax` entry banning nested inline object types in interfaces and type aliases. */
+export const NO_NESTED_INLINE_OBJECT_TYPE = Object.freeze({
+  selector:
+    ':matches(TSInterfaceBody, TSTypeAliasDeclaration :matches(TSPropertySignature, TSIndexSignature, TSMethodSignature)) TSTypeLiteral',
+  message:
+    'Do not nest inline object types inside an interface or type alias. Extract a named interface or type declaration.',
+});
+
+/** `perfectionist/sort-modules` configuration enforcing top-down (inverted-pyramid) ordering with autofix. */
+export const INVERTED_PYRAMID_MODULE_ORDER = Object.freeze({
+  type: 'unsorted',
+  newlinesBetween: 'ignore',
+  sortArrowFunctions: true,
+  useExperimentalDependencyDetection: true,
+  groups: [
+    ['declare-enum', 'declare-interface', 'declare-type', 'declare-class', 'declare-function'],
+    ['export-enum', 'export-interface', 'export-type', 'export-class', 'export-function'],
+    ['enum', 'interface', 'type', 'class', 'function'],
+  ],
+});
 
 const SCRIPTS = '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
 // TypeScript reports undefined names itself, so these globs matter for JavaScript files.
@@ -27,12 +49,45 @@ const UNUSED = {
   destructuredArrayIgnorePattern: '^_',
   ignoreRestSiblings: true,
 };
-const NO_NESTED_INLINE_OBJECT_TYPE = {
-  selector:
-    ':matches(TSInterfaceBody, TSTypeAliasDeclaration :matches(TSPropertySignature, TSIndexSignature, TSMethodSignature)) TSTypeLiteral',
-  message:
-    'Do not nest inline object types inside an interface or type alias. Extract a named interface or type declaration.',
-};
+
+export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
+  return tseslint.config(
+    {
+      ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.wrangler/**', '**/coverage/**',
+        '**/.next/**', '**/.open-next/**', '**/.astro/**', '**/.turbo/**', '**/*.gen.*'],
+    },
+    js.configs.recommended,
+    ...tseslint.configs.recommended,
+    {
+      plugins: { perfectionist },
+      languageOptions: {
+        globals: {
+          ...globals['shared-node-browser'],
+          // A Worker's whole source runs in the Workers runtime.
+          ...(kind === 'cloudflare-worker' ? globals.serviceworker : {}),
+        },
+      },
+      rules: {
+        'no-unused-vars': 'off',
+        '@typescript-eslint/no-unused-vars': ['error', UNUSED],
+        'no-restricted-syntax': ['error', NO_NESTED_INLINE_OBJECT_TYPE],
+        'perfectionist/sort-modules': ['error', INVERTED_PYRAMID_MODULE_ORDER],
+      },
+    },
+    // A bare directory glob would make ESLint parse every file under it, such as a
+    // shell script in tests/, so each runtime glob only narrows SCRIPTS.
+    { files: NODE.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.node } },
+    { files: BROWSER.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.browser } },
+    { files: WORKERS.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.serviceworker } },
+    {
+      files: PLAYWRIGHT.map((glob) => [glob, SCRIPTS]),
+      languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    },
+    ...frameworkConfigs(new Set(frameworks)),
+  );
+}
+
+export default studio();
 
 function frameworkConfigs(frameworks) {
   const configs = [];
@@ -62,40 +117,3 @@ function frameworkConfigs(frameworks) {
   }
   return configs;
 }
-
-export function studio({ kind = 'pnpm', frameworks = [] } = {}) {
-  return tseslint.config(
-    {
-      ignores: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.wrangler/**', '**/coverage/**',
-        '**/.next/**', '**/.open-next/**', '**/.astro/**', '**/.turbo/**', '**/*.gen.*'],
-    },
-    js.configs.recommended,
-    ...tseslint.configs.recommended,
-    {
-      languageOptions: {
-        globals: {
-          ...globals['shared-node-browser'],
-          // A Worker's whole source runs in the Workers runtime.
-          ...(kind === 'cloudflare-worker' ? globals.serviceworker : {}),
-        },
-      },
-      rules: {
-        'no-unused-vars': 'off',
-        '@typescript-eslint/no-unused-vars': ['error', UNUSED],
-        'no-restricted-syntax': ['error', NO_NESTED_INLINE_OBJECT_TYPE],
-      },
-    },
-    // A bare directory glob would make ESLint parse every file under it, such as a
-    // shell script in tests/, so each runtime glob only narrows SCRIPTS.
-    { files: NODE.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.node } },
-    { files: BROWSER.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.browser } },
-    { files: WORKERS.map((glob) => [glob, SCRIPTS]), languageOptions: { globals: globals.serviceworker } },
-    {
-      files: PLAYWRIGHT.map((glob) => [glob, SCRIPTS]),
-      languageOptions: { globals: { ...globals.node, ...globals.browser } },
-    },
-    ...frameworkConfigs(new Set(frameworks)),
-  );
-}
-
-export default studio();
