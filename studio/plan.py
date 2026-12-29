@@ -94,10 +94,12 @@ def _lanes(item, root, machines, is_trusted=False):
         else:
             lane['runner'] = machines['mac']
         # GitHub drops jobs when its Apple silicon Macs run out. Trusted public-repo lanes fall
-        # back to the self-hosted studio-macos pool (the pinned Xcode); untrusted forks and
+        # back to the self-hosted studio-macos pool (the pinned Xcode), except macOS UI test
+        # lanes because those VMs run headless without an Aqua session. Untrusted forks and
         # privileged lanes stay on GitHub's Intel Macs, which carry an older Xcode.
         if lane['runner'] == pins['xcode_runner']:
-            if is_trusted and not item.get('privileged') and item['kind'] != 'homebrew-tap':
+            needs_macos_gui = item['kind'] == 'macos' and bool(item.get('ui_test_plan'))
+            if is_trusted and not item.get('privileged') and item['kind'] != 'homebrew-tap' and not needs_macos_gui:
                 lane['spare'] = pins['runners']['macos']
                 lane['spare_mac'] = False
             elif item['kind'] not in {'macos', 'ios'}:

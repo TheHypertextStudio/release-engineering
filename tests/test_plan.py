@@ -167,6 +167,13 @@ class PlanTests(unittest.TestCase):
     def test_trusted_public_apple_lanes_and_candidate_fall_back_to_studio_macos(self):
         text = PRODUCT.split('  - id: android')[0] + ('  - id: app\n    kind: ios\n    path: .\n'
                                                       '    project: App.xcodeproj\n    scheme: App\n'
+                                                      '  - id: mac\n    kind: macos\n    path: .\n'
+                                                      '    distribution: direct\n'
+                                                      '    project: Mac.xcodeproj\n    scheme: Mac\n'
+                                                      '  - id: mac_ui\n    kind: macos\n    path: .\n'
+                                                      '    distribution: direct\n'
+                                                      '    project: Mac.xcodeproj\n    scheme: Mac\n'
+                                                      '    ui_test_plan: MacUITests\n'
                                                       '  - id: kit\n    kind: swiftpm\n    path: Kit\n'
                                                       '  - id: scripts\n    kind: scripts\n    path: scripts\n'
                                                       '    platform: macos\n'
@@ -180,6 +187,8 @@ class PlanTests(unittest.TestCase):
         by_id = {lane['component']: (lane['spare'], lane['spare_mac']) for lane in trusted_plan['lanes']}
         self.assertEqual(by_id, {
             'app': (pool, False),
+            'mac': (pool, False),
+            'mac_ui': ('', False),
             'kit': (pool, False),
             'scripts': (pool, False),
             'tooling': (spare, True),
