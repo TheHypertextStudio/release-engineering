@@ -34,6 +34,16 @@ def private(value=None):
     return str(value).strip().lower() != 'false'
 
 
+def trusted(value=None):
+    """Whether this run executes trusted repository code allowed to use Studio pools.
+
+    Fail closed: only an explicit `true` counts as trusted, so fork pull requests and
+    unspecified callers never reach a self-hosted machine.
+    """
+    value = os.environ.get('STUDIO_TRUSTED', '') if value is None else value
+    return str(value).strip().lower() == 'true'
+
+
 def runners(is_private):
     """The runs-on value for each kind of machine a job needs.
 
@@ -63,7 +73,8 @@ def runners(is_private):
     }
 
 
-def _lanes(item, root, machines):
+def _lanes(item, root, machines, is_trusted=False):
+    pins = toolchains.load()
     lane = {'component': item['id'], 'kind': item['kind'],
             'apple': item['kind'] in toolchains.APPLE or item.get('platform') == 'macos',
             'java': item['kind'] == 'gradle' or toolchains.builds_with_gradle(item, root),
@@ -73,21 +84,28 @@ def _lanes(item, root, machines):
             'services': bool(item.get('services')),
             'runner': machines['linux'],
             'spare': '',
+            'spare_mac': False,
             'shard': ''}
     if lane['apple']:
         # A Studio guest runs as an account without sudo, so a component whose tests need root
         # keeps the hosted Xcode image.
         if item.get('privileged'):
-            lane['runner'] = toolchains.load()['xcode_runner']
+            lane['runner'] = pins['xcode_runner']
         else:
             lane['runner'] = machines['mac']
-        # GitHub drops jobs when its Apple silicon Macs run out. Its Intel Macs are separate
-        # capacity, but carry an older Xcode, which cannot open the apps' own projects.
-        if lane['runner'] == toolchains.load()['xcode_runner'] and item['kind'] not in {'macos', 'ios'}:
-            lane['spare'] = toolchains.load()['spare_mac']['runner']
+        # GitHub drops jobs when its Apple silicon Macs run out. Trusted public-repo lanes fall
+        # back to the self-hosted studio-macos pool (pinned Xcode 27.2); untrusted forks and
+        # privileged lanes stay on GitHub's Intel Macs, which carry an older Xcode.
+        if lane['runner'] == pins['xcode_runner']:
+            if is_trusted and not item.get('privileged') and item['kind'] != 'homebrew-tap':
+                lane['spare'] = pins['runners']['macos']
+                lane['spare_mac'] = False
+            elif item['kind'] not in {'macos', 'ios'}:
+                lane['spare'] = pins['spare_mac']['runner']
+                lane['spare_mac'] = True
     if item['kind'] == 'homebrew-tap':
         # Tap acceptance installs casks into /Applications, which only a hosted Mac may change.
-        lane['runner'] = toolchains.load()['xcode_runner']
+        lane['runner'] = pins['xcode_runner']
     if item['kind'] == 'dotnet':
         lane['runner'] = WINDOWS
     if item['kind'] == 'flatpak':
@@ -130,10 +148,12 @@ def _play_apps(config):
             and item.get('form_factor', 'phone') == 'phone' and item.get('emulator', {}).get('api_levels')]
 
 
-def plan(config, is_private=None):
+def plan(config, is_private=None, is_trusted=None):
+    pins = toolchains.load()
     components = config.components
     machines = runners(private() if is_private is None else is_private)
-    lanes = [lane for item in components for lane in _lanes(item, config.root, machines)]
+    run_trusted = trusted() if is_trusted is None else is_trusted
+    lanes = [lane for item in components for lane in _lanes(item, config.root, machines, run_trusted)]
     emulators = []
     for item in components:
         emulator = item.get('emulator', {})
@@ -141,6 +161,10 @@ def plan(config, is_private=None):
         emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device, 'profile': ''}
                       for device in emulator.get('managed_devices', []) for variant in emulator.get('variants') or ['debug']]
     app_store = any(packaged(item) and item['distribution'] == 'app-store' for item in components)
+    candidate_runner = machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux']
+    candidate_spare_runner = (pins['runners']['macos']
+                              if candidate_runner == pins['xcode_runner'] and run_trusted
+                              else candidate_runner)
     return {
         'lanes': lanes,
         'emulators': emulators,
@@ -160,13 +184,14 @@ def plan(config, is_private=None):
         'emulator_runner': machines['linux_x64'],
         'mac_runner': machines['mac'],
         # The candidate builds every packaged component on one machine, which is a Mac when any is Apple.
-        'candidate_runner': machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux'],
+        'candidate_runner': candidate_runner,
+        'candidate_spare_runner': candidate_spare_runner,
         # Promotion moves reviewed bytes. Only the App Store upload needs Apple's tools, so a direct
         # download never waits for a Mac.
         'promote_runner': machines['mac'] if app_store else machines['linux'],
         # The signed installer copies the app into /Applications, which a pool's job account
         # cannot write, so it stays on the hosted Xcode image.
-        'installer_runner': toolchains.load()['xcode_runner'],
+        'installer_runner': pins['xcode_runner'],
     }
 
 
