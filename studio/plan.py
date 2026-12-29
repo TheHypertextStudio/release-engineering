@@ -94,7 +94,7 @@ def _lanes(item, root, machines, is_trusted=False):
         else:
             lane['runner'] = machines['mac']
         # GitHub drops jobs when its Apple silicon Macs run out. Trusted public-repo lanes fall
-        # back to the self-hosted studio-macos pool (pinned Xcode 27.2); untrusted forks and
+        # back to the self-hosted studio-macos pool (the pinned Xcode); untrusted forks and
         # privileged lanes stay on GitHub's Intel Macs, which carry an older Xcode.
         if lane['runner'] == pins['xcode_runner']:
             if is_trusted and not item.get('privileged') and item['kind'] != 'homebrew-tap':
