@@ -199,6 +199,7 @@ def _node_tools_manifest(pins):
                              '@eslint-react/eslint-plugin': pins['eslint_react'],
                              'eslint-plugin-jsx-a11y-x': pins['eslint_jsx_a11y'],
                              '@next/eslint-plugin-next': pins['eslint_next'], 'eslint-plugin-astro': pins['eslint_astro'],
+                             'eslint-plugin-perfectionist': pins['eslint_perfectionist'],
                              'prettier': pins['prettier'], 'prettier-plugin-astro': pins['prettier_astro'],
                              'turbo': pins['turbo'], 'wrangler': pins['wrangler'], 'cf': pins['cf']}}
 

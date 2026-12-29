@@ -22,14 +22,15 @@ class DetektTests(unittest.TestCase):
         self.assertRegex(pin['sha256'], r'^[0-9a-f]{64}$')
         self.assertIn('detekt', toolchains.required_tools({'gradle'}))
 
-    def test_shared_rules_check_only_size_and_unused_declarations(self):
+    def test_shared_rules_check_size_unused_declarations_and_class_ordering(self):
         config = yaml.safe_load((LINT / 'detekt.yml').read_text())
         active = {f'{ruleset}.{rule}' for ruleset, rules in config.items()
                   if isinstance(rules, dict) and rules.get('active')
                   for rule, settings in rules.items() if isinstance(settings, dict) and settings.get('active')}
-        self.assertEqual(active, {'complexity.LargeClass', 'complexity.LongMethod', 'style.UnusedImport',
-                                  'style.UnusedParameter', 'style.UnusedPrivateClass', 'style.UnusedPrivateFunction',
-                                  'style.UnusedPrivateProperty'})
+        self.assertEqual(active, {'complexity.LargeClass', 'complexity.LongMethod', 'style.ClassOrdering',
+                                  'style.UnusedImport', 'style.UnusedParameter', 'style.UnusedPrivateClass',
+                                  'style.UnusedPrivateFunction', 'style.UnusedPrivateProperty'})
+        self.assertEqual(config['style']['ClassOrdering']['severity'], 'warning')
         self.assertEqual(config['complexity']['LongMethod']['allowedLines'], 60)
         self.assertEqual(config['complexity']['LargeClass']['allowedLines'], 600)
         self.assertTrue(config['config']['validation'])

@@ -45,6 +45,13 @@ class WebLintRuleTests(unittest.TestCase):
         )
         self.assertIn("'no-restricted-syntax': ['error', NO_NESTED_INLINE_OBJECT_TYPE]", config)
 
+    def test_eslint_enforces_inverted_pyramid_ordering_via_perfectionist(self):
+        config = resources.files('studio').joinpath('lint', 'eslint.config.mjs').read_text()
+        self.assertIn("import perfectionist from 'eslint-plugin-perfectionist';", config)
+        self.assertIn('INVERTED_PYRAMID_MODULE_ORDER', config)
+        self.assertIn("'perfectionist/sort-modules': ['error', INVERTED_PYRAMID_MODULE_ORDER]", config)
+        self.assertIn("eslint_perfectionist", toolchains.load())
+
 
 if __name__ == '__main__':
     unittest.main()
