@@ -194,8 +194,11 @@ class PlanTests(unittest.TestCase):
             'tooling': (spare, True),
             'web': ('', False),
         })
-        self.assertEqual(trusted_plan['candidate_spare_runner'], pool)
-        untrusted_plan = plan(self.load(text), is_private=False, is_trusted=False)
+        self.assertEqual(trusted_plan['candidate_spare_runner'], pins['xcode_runner'])
+        unprivileged = text.replace('    privileged: true\n', '')
+        unprivileged_plan = plan(self.load(unprivileged), is_private=False, is_trusted=True)
+        self.assertEqual(unprivileged_plan['candidate_spare_runner'], pool)
+        untrusted_plan = plan(self.load(unprivileged), is_private=False, is_trusted=False)
         self.assertEqual(untrusted_plan['candidate_spare_runner'], pins['xcode_runner'])
 
     def test_only_a_product_that_uses_google_cloud_signs_in_to_it(self):
