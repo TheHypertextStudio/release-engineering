@@ -278,3 +278,64 @@ class EntitlementExpansionTests(unittest.TestCase):
         self.assertEqual(resolved['keychain-access-groups'], ['T95VDD3A4W.studio.hypertext.curfew'])
         self.assertEqual(resolved['com.apple.security.application-groups'], ['group.studio.hypertext.apps.curfew'])
         self.assertFalse(resolved['com.apple.security.app-sandbox'])
+
+
+class CodeTargetsAndNotarizeTests(unittest.TestCase):
+    def test_code_targets_signs_saver_bundle_after_its_nested_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / 'App.app'
+            saver = app / 'Contents/Resources/Curfew.saver'
+            macho = saver / 'Contents/MacOS/Curfew'
+            nested_bundle = saver / 'Contents/Resources/CurfewKit.bundle'
+            nested_fw = saver / 'Contents/Frameworks/CurfewKit.framework'
+            macho.parent.mkdir(parents=True)
+            nested_bundle.mkdir(parents=True)
+            nested_fw.mkdir(parents=True)
+            macho.write_bytes(b'\xcf\xfa\xed\xfe' + b'saver')
+
+            targets = macos._code_targets(app)
+            self.assertIn(saver, targets)
+            saver_index = targets.index(saver)
+            self.assertLess(targets.index(macho), saver_index)
+            self.assertLess(targets.index(nested_bundle), saver_index)
+            self.assertLess(targets.index(nested_fw), saver_index)
+
+    def test_notarize_rejection_fetches_and_reports_notarytool_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, _ = fixture(root)
+            artifact = root / 'App.zip'
+            artifact.write_bytes(b'zip')
+            calls = []
+
+            def runner(command, cwd):
+                calls.append(command)
+                if command[:3] == ['xcrun', 'notarytool', 'submit']:
+                    return json.dumps({'status': 'Invalid', 'id': 'req-123'})
+                if command[:4] == ['xcrun', 'notarytool', 'log', 'req-123']:
+                    return json.dumps({'issues': [{'message': 'The signature of the binary is invalid.'}]})
+                raise AssertionError(f'Unexpected command: {command}')
+
+            with self.assertRaisesRegex(macos.MacOSError, r'status=Invalid, request=req-123.*signature of the binary is invalid'):
+                macos.notarize(config, artifact, runner=runner)
+            self.assertEqual([c[:4] for c in calls], [
+                ['xcrun', 'notarytool', 'submit', str(artifact)],
+                ['xcrun', 'notarytool', 'log', 'req-123'],
+            ])
+
+    def test_notarize_rejection_still_raises_when_log_fetch_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config, _ = fixture(root)
+            artifact = root / 'App.zip'
+            artifact.write_bytes(b'zip')
+
+            def runner(command, cwd):
+                if command[:3] == ['xcrun', 'notarytool', 'submit']:
+                    return json.dumps({'status': 'Invalid', 'id': 'req-456'})
+                if command[:4] == ['xcrun', 'notarytool', 'log', 'req-456']:
+                    raise RuntimeError('network down')
+                raise AssertionError(f'Unexpected command: {command}')
+
+            with self.assertRaisesRegex(macos.MacOSError, r'status=Invalid, request=req-456'):
+                macos.notarize(config, artifact, runner=runner)
