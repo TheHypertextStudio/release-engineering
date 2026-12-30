@@ -289,7 +289,7 @@ def _code_targets(app):
     for path in app.rglob('*'):
         if path.is_symlink():
             continue
-        if path.is_dir() and path.suffix in {'.app', '.xpc', '.framework', '.bundle', '.appex'}:
+        if path.is_dir() and path.suffix in {'.app', '.xpc', '.framework', '.bundle', '.appex', '.saver'}:
             targets.append(path)
         elif path.is_file():
             with path.open('rb') as source:
@@ -368,20 +368,32 @@ def notarize(config, path, *, runner):
         raise MacOSError('Apple notarization requires a ZIP, DMG or PKG file')
     policy = config['release']['macos']
     with tempfile.TemporaryDirectory(prefix='studio-notary-') as temporary:
-        command = ['xcrun', 'notarytool', 'submit', str(path), '--wait', '--output-format', 'json']
         if policy.get('notary_profile'):
-            command += ['--keychain-profile', policy['notary_profile']]
+            auth_args = ['--keychain-profile', policy['notary_profile']]
         else:
             key = Path(temporary) / 'AuthKey.p8'
             key.write_text(os.environ['APPLE_API_PRIVATE_KEY'])
             key.chmod(0o600)
-            command += ['--key', str(key), '--key-id', os.environ['APPLE_API_KEY_ID'], '--issuer', os.environ['APPLE_API_ISSUER']]
+            auth_args = ['--key', str(key), '--key-id', os.environ['APPLE_API_KEY_ID'], '--issuer', os.environ['APPLE_API_ISSUER']]
+        command = ['xcrun', 'notarytool', 'submit', str(path), '--wait', '--output-format', 'json', *auth_args]
         try:
             result = json.loads(runner(command, config.root))
         except json.JSONDecodeError as error:
             raise MacOSError('Apple notarization returned invalid status') from error
         if result.get('status') != 'Accepted':
-            raise MacOSError(f'Apple notarization did not accept artifact (request {result.get("id", "unknown")})')
+            submission_id = result.get('id')
+            detail = ''
+            if submission_id:
+                try:
+                    log_output = runner(['xcrun', 'notarytool', 'log', str(submission_id), *auth_args], config.root).strip()
+                    if log_output:
+                        detail = f': {log_output[:4000]}'
+                except Exception:
+                    pass
+            raise MacOSError(
+                f'Apple notarization did not accept artifact '
+                f'(status={result.get("status", "unknown")}, request={submission_id or "unknown"}){detail}'
+            )
     return result
 
 
