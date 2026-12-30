@@ -111,3 +111,32 @@ class CandidateTests(unittest.TestCase):
         for bad in ('1.0', '01.0.0', 'v1.0.0', '0.1.0-beta.1', '1.0.0 Alpha'):
             with self.subTest(version=bad), self.assertRaisesRegex(CandidateError, 'SemVer'):
                 write_candidate(self.root / f'bad-{bad.replace("/", "_")}.json', {**self.data, 'version': bad})
+
+    def test_direct_macos_promotion_requires_release_notes_before_deploying(self):
+        write_candidate(self.path, self.data)
+        candidate = load_candidate(self.path)
+        policy = {
+            'product': 'example',
+            'repository': 'studio/example',
+            'owner_repository': 'studio/example',
+            'components': [{'id': 'app', 'kind': 'macos', 'distribution': 'direct'}],
+            'release': {'required_checks': ['app'], 'required_evidence': []},
+        }
+        review = {'schema': 1, 'manifest_sha256': candidate.digest, 'reviewer': 'willie', 'checks': []}
+        with self.assertRaisesRegex(CandidateError, 'release-notes/1.0.1.md'):
+            validate_promotion(candidate, policy, review)
+        validate_promotion(candidate, {**policy, 'components': [{'id': 'app', 'kind': 'macos', 'distribution': 'direct', 'hold': True}]}, review)
+        notes = self.root / 'release-notes.md'
+        notes.write_text('# Example 1.0.1\n\n- Fixed an issue.\n')
+        with_notes = {
+            **self.data,
+            'artifacts': [
+                *self.data['artifacts'],
+                dict(component='_policy', channel='release-notes', path='release-notes.md',
+                     sha256=hashlib.sha256(notes.read_bytes()).hexdigest(), size=notes.stat().st_size),
+            ],
+        }
+        notes_path = self.root / 'candidate-with-notes.json'
+        write_candidate(notes_path, with_notes)
+        ready = load_candidate(notes_path)
+        validate_promotion(ready, policy, {**review, 'manifest_sha256': ready.digest})

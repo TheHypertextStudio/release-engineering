@@ -153,6 +153,16 @@ def validate_promotion(candidate, config, review):
     for check in review.get('checks', []):
         if not isinstance(check.get('url'), str) or not check['url'].startswith(('https://', 'http://')):
             raise CandidateError('Release evidence requires a reviewable URL')
+    if any(
+        item.get('kind') == 'macos' and item.get('distribution') == 'direct' and not item.get('hold')
+        for item in data.get('components', [])
+    ):
+        has_notes = any(
+            entry.get('channel') == 'release-notes' and Path(entry.get('path', '')).name == 'release-notes.md'
+            for entry in candidate.data.get('artifacts', [])
+        )
+        if not has_notes:
+            raise CandidateError(f'Promotion requires release-notes/{candidate.data["version"]}.md in the reviewed source')
 
 
 class PromotionJournal:
