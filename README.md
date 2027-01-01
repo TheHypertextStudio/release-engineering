@@ -1,6 +1,6 @@
 # Hypertext Studio release tools
 
-The shared build, test and release tooling for Hypertext Studio's projects.
+The shared build, test and release tooling for [Hypertext Studio](https://hypertext.studio)'s projects.
 
 A project describes itself in one file, `studio.yaml`. From that file, this tooling decides which checks to run, builds a release candidate from every change on `main`, and publishes a candidate after someone reviews it. It handles Mac, iPhone, Android, Linux and .NET apps, websites, Cloudflare Workers, Cloud Run services, and npm and Maven packages.
 
