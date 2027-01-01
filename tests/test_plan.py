@@ -111,6 +111,8 @@ class PlanTests(unittest.TestCase):
         self.assertFalse({'ARM64', 'X64'} & set(pools['linux']['labels']))
         self.assertIn('ARM64', pools['linux_arm64']['labels'])
         self.assertIn('X64', pools['linux_x64']['labels'])
+        # Any x64 machine started for this job would also fit the jobs above if it asked for Linux.
+        self.assertFalse(set(pools['linux']['labels']) <= set(pools['linux_x64']['labels']))
 
     def test_public_repositories_run_on_free_hosted_runners(self):
         result = plan(self.load(), is_private=False)
