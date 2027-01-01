@@ -13,6 +13,7 @@ from studio.conformance import check
 from studio.lifecycle import check_commands, native_command, run
 from studio import toolchains
 from studio.plan import plan
+from readme_fixture import README
 
 PRODUCT = '''schema: 1
 product: logdate-linux
@@ -201,6 +202,7 @@ class FlatpakConformanceTests(FlatpakProduct):
         from studio.conformance import template
         (self.root / '.github/workflows').mkdir(parents=True)
         (self.root / '.github/workflows/studio.yml').write_bytes(template('studio.yml'))
+        (self.root / 'README.md').write_text(README)
         (self.root / 'run').write_bytes(template('run'))
         (self.root / 'run').chmod(0o755)
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
