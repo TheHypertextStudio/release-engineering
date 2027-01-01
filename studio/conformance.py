@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tomllib
 
-from . import baseline_profiles, notes, toolchains, versioning
+from . import baseline_profiles, notes, readme_format, toolchains, versioning
 from .config import load_config
 
 CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
@@ -255,6 +255,7 @@ def check(config):
         inspected = '\n'.join(line for line in path.read_text(errors='replace').splitlines() if '--dry-run' not in line)
         if POLICY.search(inspected):
             raise ValueError(f'Product must use shared release policy: {name}')
+    readme_format.check(root)
     return {'status': 'passed'}
 
 

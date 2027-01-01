@@ -7,6 +7,7 @@ from pathlib import Path
 from studio import toolchains
 from studio.config import load_config
 from studio.conformance import FORBIDDEN, check, template
+from readme_fixture import README
 from test_config import MACOS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,7 @@ class ConformanceTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'templates/studio.yml', workflows / 'studio.yml')
         shutil.copyfile(ROOT / 'templates/run', self.root / 'run')
         (self.root / 'run').chmod(0o755)
+        (self.root / 'README.md').write_text(README)
 
     def config(self):
         return load_config(self.root / 'studio.yaml')
@@ -37,6 +39,36 @@ class ConformanceTests(unittest.TestCase):
         (self.root / 'release-notes/0.1.0.md').write_text('Licensing now runs on the production D1 database.\n')
         with self.assertRaisesRegex(ValueError, 'how the product is built'):
             check(self.config())
+
+    def assert_readme_fails(self, text, problem):
+        (self.root / 'README.md').write_text(text)
+        with self.assertRaisesRegex(ValueError, problem):
+            check(self.config())
+
+    def test_a_missing_readme_fails(self):
+        (self.root / 'README.md').unlink()
+        with self.assertRaisesRegex(ValueError, 'requires a README.md'):
+            check(self.config())
+
+    def test_a_readme_in_another_shape_fails_and_names_the_line(self):
+        self.assert_readme_fails(README.replace('## Status\n\nNobody uses it.\n\n', ''), 'Add a "Status" section')
+        self.assert_readme_fails(README.replace('## Code', '## Layout'), 'line 17: "Layout" is not a README section')
+        self.assert_readme_fails(README.replace('An example product.\n\n', ''), 'Say what this is in one sentence')
+        self.assert_readme_fails(README.replace('```sh', '```bash'), 'Mark shell commands as "sh"')
+        self.assert_readme_fails(README.replace('(docs/DEVELOPMENT.md) has', '(docs/other.md) has'), 'from "Build"')
+        status = '## Status\n\nNobody uses it.\n\n'
+        moved = README.replace(status, '').replace('## Documentation', status + '## Documentation')
+        self.assert_readme_fails(moved, '"Status" belongs before "Code"')
+
+    def test_a_readme_links_the_license_file_it_has(self):
+        (self.root / 'LICENSE').write_text('MIT')
+        self.assert_readme_fails(README, 'Link LICENSE')
+        (self.root / 'README.md').write_text(README.replace('Proprietary.', '[MIT](LICENSE)'))
+        self.assertEqual(check(self.config())['status'], 'passed')
+
+    def test_headings_inside_a_code_block_are_not_sections(self):
+        (self.root / 'README.md').write_text(README.replace('./run build', '## Build it\n./run build'))
+        self.assertEqual(check(self.config())['status'], 'passed')
 
     def test_templates_are_what_products_must_copy(self):
         self.assertEqual(template('studio.yml'), (ROOT / 'templates/studio.yml').read_bytes())
