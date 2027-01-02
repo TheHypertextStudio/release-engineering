@@ -548,7 +548,7 @@ def _web_manifests(config, selected):
     return sorted(((item, path) for path, item in found.items()), key=lambda pair: str(pair[1]))
 
 
-def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute, target=None):
+def run(config, action, *, component=None, env=None, apply=False, gate=True, runner=execute, target=None, exclude=()):
     if action == 'doctor':
         return doctor(config, runner)
     if action == 'provision':
@@ -564,14 +564,17 @@ def run(config, action, *, component=None, env=None, apply=False, gate=True, run
         development = config.data.get('development')
         if development is not None:
             selected_component = development['component']
-    selected = [item for item in config.components if selected_component is None or item['id'] == selected_component]
+    selected = [
+        item for item in config.components
+        if (selected_component is None or item['id'] == selected_component) and item['id'] not in exclude
+    ]
     if action == 'baseline-profile' and selected_component is None:
         selected = [item for item in selected if baseline_profiles.required(item)]
         if not selected:
             raise ConfigError('No component ships through Play, so none has a Baseline Profile')
     if action == 'baseline-profile' and runner is execute:
         runner = baseline_profiles.record
-    if not selected:
+    if selected_component is not None and not selected:
         raise ConfigError(f'Unknown component: {selected_component}')
     results = []
     rewritten = set()

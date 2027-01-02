@@ -1,8 +1,13 @@
+import os
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from studio.ci import delivered, verify_hosted, verify_run, promotion_order
+from studio.ci import create, delivered, verify_hosted, verify_run, promotion_order
 from studio.candidate import CandidateError
+from studio.config import Config
+from studio.lifecycle import run as lifecycle_run
 
 class CITests(unittest.TestCase):
     def setUp(self):
@@ -40,3 +45,59 @@ class CITests(unittest.TestCase):
     def test_a_held_component_builds_but_is_never_delivered(self):
         components=[{'id':'phone','kind':'gradle','distribution':'play','hold':True},{'id':'site','kind':'static-site','distribution':'workers'},{'id':'kit','kind':'swiftpm'}]
         self.assertEqual([c['id'] for c in delivered(components)], ['site'])
+
+    def test_candidate_skips_non_packaged_privileged_component_checks(self):
+        class StopAfterCheck(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = Config(root, {
+                'schema': 1,
+                'product': 'app',
+                'repository': 'Studio/app',
+                'components': [
+                    {'id': 'app', 'kind': 'macos', 'path': '.', 'distribution': 'direct'},
+                    {'id': 'tooling', 'kind': 'scripts', 'path': 'scripts', 'platform': 'macos', 'privileged': True},
+                    {'id': 'priv_web', 'kind': 'static-site', 'path': 'web', 'distribution': 'workers', 'privileged': True},
+                ],
+                'release': {},
+            })
+            seen = []
+
+            def fake_run(_config, action, **kwargs):
+                seen.append((action, kwargs))
+                raise StopAfterCheck()
+
+            env = {
+                'GITHUB_EVENT_NAME': 'push',
+                'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_REPOSITORY': 'Studio/app',
+                'GITHUB_SHA': 'a' * 40,
+            }
+            with patch.dict(os.environ, env, clear=False), \
+                 patch('studio.ci.api', return_value={'default_branch': 'main'}), \
+                 patch('studio.ci._engine_revision', return_value='b' * 40), \
+                 patch('studio.ci.execute', side_effect=['a' * 40, '']), \
+                 patch('studio.ci.run', side_effect=fake_run):
+                with self.assertRaises(StopAfterCheck):
+                    create(config, root / 'out', 'b' * 40)
+            self.assertEqual(seen, [('check', {'exclude': {'tooling'}})])
+
+    def test_lifecycle_run_excludes_components_without_failing_when_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'scripts').mkdir()
+            config = Config(root, {
+                'schema': 1,
+                'product': 'app',
+                'repository': 'Studio/app',
+                'components': [
+                    {'id': 'tooling', 'kind': 'scripts', 'path': 'scripts', 'platform': 'macos', 'privileged': True},
+                ],
+                'release': {},
+            })
+            commands = []
+            with patch('studio.lifecycle._component_commands', side_effect=lambda *args: commands.append(args[1]['id']) or []):
+                self.assertEqual(lifecycle_run(config, 'check', gate=False, exclude={'tooling'}), [])
+            self.assertEqual(commands, [])
