@@ -212,11 +212,11 @@ def plan(config, is_private=None, is_trusted=None):
                                       'device': device, 'profile': ''})
     app_store = any(packaged(item) and item['distribution'] == 'app-store' for item in components)
     candidate_runner = machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux']
-    # Candidate re-runs checks for every component, so a product with any privileged component
-    # must stay on a hosted image that grants passwordless sudo.
-    has_privileged = any(item.get('privileged') for item in components)
+    # Candidate skips checks for non-packaged privileged components (already verified in their
+    # hosted lane), so only a packaged privileged component must stay on hosted xcode-27.
+    has_privileged_packaged = any(item.get('privileged') and packaged(item) for item in components)
     candidate_spare_runner = (pins['runners']['macos']
-                              if candidate_runner == pins['xcode_runner'] and run_trusted and not has_privileged
+                              if candidate_runner == pins['xcode_runner'] and run_trusted and not has_privileged_packaged
                               else candidate_runner)
     return {
         'lanes': lanes,

@@ -246,7 +246,12 @@ def create(config, output, tooling_revision):
     execute(['git','diff','--exit-code','HEAD','--'],cwd=config.root,capture=True)
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    run(config, 'check')
+    # Non-packaged privileged components already ran in their dedicated hosted lane, so Candidate
+    # skips re-running them and can fail over to rootless studio-macos when GitHub drops xcode-27.
+    privileged_unpackaged = {
+        item['id'] for item in config.components if item.get('privileged') and not packaged(item)
+    }
+    run(config, 'check', exclude=privileged_unpackaged)
     version = version_from_git(config.root, config['release'].get('next_version'),previous=production_baseline(config['repository']))
     number = claim_build_number(config, source_sha, version=version)
     identifier = f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'

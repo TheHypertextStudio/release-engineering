@@ -196,7 +196,14 @@ class PlanTests(unittest.TestCase):
             'tooling': (spare, True),
             'web': ('', False),
         })
-        self.assertEqual(trusted_plan['candidate_spare_runner'], pins['xcode_runner'])
+        self.assertEqual(trusted_plan['candidate_spare_runner'], pool)
+        packaged_privileged = text.replace(
+            '    distribution: direct\n    project: Mac.xcodeproj\n',
+            '    distribution: direct\n    privileged: true\n    project: Mac.xcodeproj\n',
+            1,
+        )
+        packaged_privileged_plan = plan(self.load(packaged_privileged), is_private=False, is_trusted=True)
+        self.assertEqual(packaged_privileged_plan['candidate_spare_runner'], pins['xcode_runner'])
         unprivileged = text.replace('    privileged: true\n', '')
         unprivileged_plan = plan(self.load(unprivileged), is_private=False, is_trusted=True)
         self.assertEqual(unprivileged_plan['candidate_spare_runner'], pool)
