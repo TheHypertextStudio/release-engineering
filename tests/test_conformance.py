@@ -101,8 +101,19 @@ class ConformanceTests(unittest.TestCase):
         import io
         from contextlib import redirect_stderr
         workflow = self.root / '.github/workflows/studio.yml'
-        # The caller from before the merge queue trigger, which every product carried.
-        workflow.write_bytes(template('studio.yml').replace(b'  merge_group:\n', b''))
+        # The caller from before screenshots-record and journey dispatch inputs.
+        previous = (
+            template('studio.yml')
+            .replace(b'tracks, screenshots-record]', b'tracks]')
+            .replace(
+                b"      journey:\n"
+                b"        description: Optional single acceptance journey id (skips full acceptance record when set)\n"
+                b"        type: string\n"
+                b"        default: ''\n",
+                b'',
+            )
+        )
+        workflow.write_bytes(previous)
         output = io.StringIO()
         with redirect_stderr(output):
             check(self.config())

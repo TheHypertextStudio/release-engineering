@@ -33,6 +33,8 @@ jobs:
       passed_run: ${{ steps.plan.outputs.passed_run }}
       emulators: ${{ steps.plan.outputs.emulators }}
       daily_emulators: ${{ steps.plan.outputs.daily_emulators }}
+      daily_scenarios: ${{ steps.plan.outputs.daily_scenarios }}
+      screenshot_record_lanes: ${{ steps.plan.outputs.screenshot_record_lanes }}
       play_apps: ${{ steps.plan.outputs.play_apps }}
       candidate: ${{ steps.plan.outputs.candidate }}
       apple: ${{ steps.plan.outputs.apple }}
@@ -120,6 +122,7 @@ jobs:
         env:
           STUDIO_PRIVATE: ${{ github.event.repository.private }}
           STUDIO_TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          STUDIO_ACTION: ${{ github.event.inputs.action }}
           GH_TOKEN: ${{ github.token }}
           # Main as it was before this push, which a pull request must have held for its pass to count.
           STUDIO_PUSH_BEFORE: ${{ github.event.before }}
@@ -305,6 +308,7 @@ jobs:
       STUDIO_COMPONENT: ${{ matrix.component }}
       STUDIO_VARIANT: ${{ matrix.variant }}
       STUDIO_DEVICE: ${{ matrix.device }}
+      STUDIO_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -387,7 +391,10 @@ jobs:
           dmesg 2>/dev/null | grep -iE 'oom|killed process' | tail -n 10 || true
       - name: Run the suite on its Gradle Managed Device
         if: matrix.device != ''
-        run: ./run connected --component "$STUDIO_COMPONENT" --device "$STUDIO_DEVICE" --variant "$STUDIO_VARIANT"
+        run: |
+          args=(--component "$STUDIO_COMPONENT" --device "$STUDIO_DEVICE" --variant "$STUDIO_VARIANT")
+          if [ -n "$STUDIO_SHARD" ]; then args+=(--shard "$STUDIO_SHARD"); fi
+          ./run connected "${args[@]}"
       - name: Keep device test results and captures
         if: always()
         continue-on-error: true
@@ -944,6 +951,171 @@ jobs:
       - name: Dispatch reconciliation for Apple-pending promotions
         run: python -I -m studio.ci reconcile --root .
 
+  daily_scenario:
+    name: Daily scenario ${{ matrix.component }} (${{ matrix.id }})
+    needs: plan
+    if: github.event_name == 'schedule' && needs.plan.outputs.daily_scenarios != ''
+    runs-on: ${{ fromJSON(needs.plan.outputs.emulator_runner) }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.daily_scenarios) }}
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      STUDIO_COMPONENT: ${{ matrix.component }}
+      STUDIO_VARIANT: ${{ matrix.variant }}
+      STUDIO_DEVICE: ${{ matrix.device }}
+      STUDIO_TEST_CLASS: ${{ matrix.test_class }}
+      STUDIO_SERVICES: ${{ join(matrix.services, ',') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: ./engine/actions/setup-java
+        with:
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Start declared scenario services
+        if: env.STUDIO_SERVICES != ''
+        run: |
+          python -I - <<'PYTHON'
+          import os
+          from studio.lifecycle import _services, execute
+          services = [s for s in os.environ['STUDIO_SERVICES'].split(',') if s]
+          _services([{'services': services}], execute)
+          PYTHON
+      - name: Let the emulator use KVM
+        if: runner.environment == 'github-hosted'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: ./run setup --component "$STUDIO_COMPONENT"
+      - name: Run scenario on Gradle Managed Device
+        if: matrix.device != ''
+        timeout-minutes: ${{ matrix.timeout_minutes }}
+        run: |
+          args=(--component "$STUDIO_COMPONENT" --device "$STUDIO_DEVICE" --variant "$STUDIO_VARIANT")
+          if [ -n "$STUDIO_TEST_CLASS" ]; then args+=(--test-class "$STUDIO_TEST_CLASS"); fi
+          ./run connected "${args[@]}"
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        if: matrix.api_level != ''
+        with:
+          api-level: ${{ matrix.api_level }}
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          ram-size: 4096M
+          heap-size: 1024M
+          working-directory: product
+          script: |
+            if [ -n "$STUDIO_TEST_CLASS" ]; then ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT" --test-class "$STUDIO_TEST_CLASS"; else ./run connected --component "$STUDIO_COMPONENT" --variant "$STUDIO_VARIANT"; fi
+      - name: Stop declared scenario services
+        if: always() && env.STUDIO_SERVICES != ''
+        run: |
+          for svc in ${STUDIO_SERVICES//,/ }; do docker rm -f "studio-$svc" >/dev/null 2>&1 || true; done
+      - name: Keep scenario test results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: daily-scenario-${{ matrix.component }}-${{ matrix.id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            product/**/build/outputs/androidTest-results/**
+            product/**/build/outputs/managed_device_android_test_additional_output/**
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 1
+
+  screenshots_record:
+    name: Record screenshots ${{ matrix.component }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.action == 'screenshots-record' &&
+      needs.plan.outputs.screenshot_record_lanes != '' &&
+      needs.plan.outputs.screenshot_record_lanes != '[]'
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.screenshot_record_lanes) }}
+    defaults:
+      run:
+        working-directory: product
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      STUDIO_COMPONENT: ${{ matrix.component }}
+      STUDIO_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine for ./run
+        working-directory: .
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: ./engine/actions/setup-java
+        with:
+          java-version: ${{ needs.plan.outputs.java }}
+      - run: ./run setup --component "$STUDIO_COMPONENT"
+      - name: Record screenshot references on the comparison host
+        run: |
+          args=(--component "$STUDIO_COMPONENT" --record)
+          if [ -n "$STUDIO_SHARD" ]; then args+=(--shard "$STUDIO_SHARD"); fi
+          ./run screenshots "${args[@]}"
+      - name: Upload recorded screenshot references
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screenshot-references-${{ matrix.component }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: product/**/src/screenshotTest*/reference/**
+          if-no-files-found: ignore
+          compression-level: 9
+          retention-days: 1
+
   daily:
     name: Daily Android tests
     needs: [plan, emulator]
@@ -1128,7 +1300,7 @@ jobs:
 
   studio:
     name: studio
-    needs: [plan, lane, emulator, codeql, candidate, play_app, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
+    needs: [plan, lane, emulator, daily_scenario, screenshots_record, codeql, candidate, play_app, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
     if: always() && github.event.action != 'closed'
     # The plan's machine when it ran; otherwise the same choice the plan job made.
     runs-on: >-
