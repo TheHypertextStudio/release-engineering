@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -339,3 +340,67 @@ class CodeTargetsAndNotarizeTests(unittest.TestCase):
 
             with self.assertRaisesRegex(macos.MacOSError, r'status=Invalid, request=req-456'):
                 macos.notarize(config, artifact, runner=runner)
+
+    def test_xcodebuild_failure_reports_sanitized_diagnostic_lines(self):
+        secret_key = 'PRIVATE-KEY-MATERIAL-VALUE'
+        secret_pw = 'CERT-PASS-999'
+        env = {
+            **os.environ,
+            'APPLE_API_PRIVATE_KEY': secret_key,
+            'APPLE_CERTIFICATE_PASSWORD': secret_pw,
+            'GH_TOKEN': 'ghs_secret_token_value',
+        }
+        lines = [
+            'CompileSwift normal arm64 Foo.swift',
+            *[f'error: early issue {i}' for i in range(18)],
+            f'CodeSign failed with key {secret_key} and password {secret_pw}',
+            'No provisioning profile matches studio.hypertext.apps.curfew (ghs_secret_token_value)',
+            'fatal error: could not build module CurfewKit',
+            '** ARCHIVE FAILED **',
+            '** EXPORT FAILED **',
+        ]
+        completed = subprocess.CompletedProcess(
+            ['xcodebuild', 'archive'],
+            65,
+            stdout='\n'.join(lines[:10]),
+            stderr='\n'.join(lines[10:]),
+        )
+        with patch('studio.macos.subprocess.run', return_value=completed):
+            with self.assertRaises(macos.MacOSError) as ctx:
+                macos.execute(['xcodebuild', '-scheme', 'Curfew', 'archive'], Path('.'), env=env)
+        message = str(ctx.exception)
+        self.assertIn('Native tool failed: xcodebuild (exit 65)', message)
+        self.assertIn('No provisioning profile matches studio.hypertext.apps.curfew', message)
+        self.assertIn('fatal error: could not build module CurfewKit', message)
+        self.assertIn('** ARCHIVE FAILED **', message)
+        self.assertIn('** EXPORT FAILED **', message)
+        self.assertIn('[REDACTED]', message)
+        self.assertNotIn(secret_key, message)
+        self.assertNotIn(secret_pw, message)
+        self.assertNotIn('ghs_secret_token_value', message)
+        self.assertNotIn('CompileSwift normal arm64 Foo.swift', message)
+        self.assertNotIn('error: early issue 0', message)
+        detail = message.split('\n', 1)[1]
+        self.assertLessEqual(len(detail.splitlines()), 15)
+        self.assertLessEqual(len(detail), 2000)
+
+    def test_xcodebuild_failure_bounds_long_diagnostic_output(self):
+        long_lines = [f'error: {"x" * 300} #{i}' for i in range(10)]
+        completed = subprocess.CompletedProcess(
+            ['xcodebuild', 'archive'], 65, stdout='', stderr='\n'.join(long_lines)
+        )
+        with patch('studio.macos.subprocess.run', return_value=completed):
+            with self.assertRaises(macos.MacOSError) as ctx:
+                macos.execute(['xcodebuild', 'archive'], Path('.'), env={})
+        detail = str(ctx.exception).split('\n', 1)[1]
+        self.assertLessEqual(len(detail), 2000)
+        self.assertIn('#9', detail)
+
+    def test_non_xcodebuild_failure_suppresses_output(self):
+        completed = subprocess.CompletedProcess(
+            ['security', 'import'], 1, stdout='error: leaked stdout', stderr='error: leaked stderr'
+        )
+        with patch('studio.macos.subprocess.run', return_value=completed):
+            with self.assertRaises(macos.MacOSError) as ctx:
+                macos.execute(['security', 'import'], Path('.'))
+        self.assertEqual(str(ctx.exception), 'Native tool failed: security (exit 1)')
