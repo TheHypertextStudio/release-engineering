@@ -150,6 +150,46 @@ def _play_apps(config):
             and item.get('form_factor', 'phone') == 'phone' and item.get('emulator', {}).get('api_levels')]
 
 
+def _daily_scenarios(item):
+    """One daily scenario job per declared custom acceptance or restore scenario."""
+    emulator = item.get('emulator', {})
+    default_profile = emulator.get('profile', 'pixel_2')
+    default_variant = (emulator.get('variants') or ['debug'])[0]
+    default_device = (emulator.get('managed_devices') or [''])[0]
+    default_api = (emulator.get('api_levels') or [''])[0]
+    jobs = []
+    for scenario in emulator.get('daily_scenarios', []):
+        device = scenario.get('device') or ('' if scenario.get('api_level') else default_device)
+        api_level = scenario.get('api_level') or ('' if device else default_api)
+        jobs.append({
+            'component': item['id'],
+            'id': scenario['id'],
+            'services': list(scenario.get('services') or []),
+            'device': device,
+            'api_level': api_level,
+            'variant': scenario.get('variant') or default_variant,
+            'timeout_minutes': scenario.get('timeout_minutes', 75),
+            'test_class': scenario.get('test_class') or '',
+            'profile': '' if device else default_profile,
+        })
+    return jobs
+
+
+def _screenshot_record_lanes(config, machines):
+    """Screenshot recording lanes on the Linux comparison host for workflow_dispatch."""
+    lanes = []
+    for item in config.components:
+        if item['kind'] != 'gradle':
+            continue
+        shards = item.get('screenshot_shards', 0)
+        base = {'component': item['id'], 'runner': machines['linux'], 'shard': ''}
+        if shards:
+            lanes.extend({**base, 'shard': f'{number}/{shards}'} for number in range(1, shards + 1))
+        else:
+            lanes.append(base)
+    return lanes
+
+
 def plan(config, is_private=None, is_trusted=None):
     pins = toolchains.load()
     components = config.components
@@ -160,8 +200,16 @@ def plan(config, is_private=None, is_trusted=None):
     for item in components:
         emulator = item.get('emulator', {})
         emulators += _emulators(item, 'api_levels')
-        emulators += [{'component': item['id'], 'api_level': '', 'variant': variant, 'device': device, 'profile': ''}
-                      for device in emulator.get('managed_devices', []) for variant in emulator.get('variants') or ['debug']]
+        shards = emulator.get('shards')
+        for device in emulator.get('managed_devices', []):
+            for variant in emulator.get('variants') or ['debug']:
+                if shards:
+                    emulators += [{'component': item['id'], 'api_level': '', 'variant': variant,
+                                   'device': device, 'profile': '', 'shard': f'{index}/{shards}'}
+                                  for index in range(1, shards + 1)]
+                else:
+                    emulators.append({'component': item['id'], 'api_level': '', 'variant': variant,
+                                      'device': device, 'profile': ''})
     app_store = any(packaged(item) and item['distribution'] == 'app-store' for item in components)
     candidate_runner = machines['mac'] if any(lane['apple'] for lane in lanes) else machines['linux']
     # Candidate re-runs checks for every component, so a product with any privileged component
@@ -203,9 +251,16 @@ def plan(config, is_private=None, is_trusted=None):
 def outputs(config):
     result = plan(config)
     every_version = [job for item in config.components for job in _emulators(item, 'daily_api_levels')]
+    scenarios = [job for item in config.components for job in _daily_scenarios(item)]
     # Left out of every other run, so a product without daily versions gets the plan it always had.
-    if every_version and daily.due(config['repository']):
-        result['daily_emulators'] = every_version
+    if (every_version or scenarios) and daily.due(config['repository']):
+        if every_version:
+            result['daily_emulators'] = every_version
+        if scenarios:
+            result['daily_scenarios'] = scenarios
+    if os.environ.get('STUDIO_ACTION') == 'screenshots-record':
+        machines = runners(private())
+        result['screenshot_record_lanes'] = _screenshot_record_lanes(config, machines)
     result['lanes'], result['passed_run'] = passed.remaining(config['repository'], result['lanes'])
     if result['passed_run']:
         append_step_summary(f'Pull request run {result["passed_run"]} already passed the other lanes with exactly these files.')

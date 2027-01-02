@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-from . import baseline_profiles, screenshots, toolchains, workers
+from . import android_acceptance, baseline_profiles, screenshots, toolchains, workers
 from .config import IMAGE_PINS, XCODE, ConfigError, channels
 from .toolchains import eslint_config, lint_config, tool_path
 
@@ -120,7 +120,9 @@ def _connected(component, wrapper, target, root=None):
     if not emulator:
         raise ConfigError(f'{component.get("id", component["kind"])} declares no Android emulator suites')
     variant, device = target.get('variant'), target.get('device')
+    shard, test_class = target.get('shard'), target.get('test_class')
     build_only = bool(target.get('build_only'))
+    extra_args = [*android_acceptance.shard_properties(shard), *android_acceptance.class_properties(test_class)]
     if variant and variant not in emulator.get('variants', ['debug'] if device else []):
         raise ConfigError(f'{component.get("id")} declares no emulator variant {variant}')
     if device:
@@ -130,12 +132,12 @@ def _connected(component, wrapper, target, root=None):
             raise ConfigError(f'{component.get("id")} declares no managed device {device}')
         # Hosted runners have no GPU, so managed emulators render in software.
         return _gradle(f'{device}{(variant or "debug")[:1].upper()}{(variant or "debug")[1:]}AndroidTest',
-                       '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', wrapper=wrapper)
+                       '-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect', *extra_args, wrapper=wrapper)
     if variant:
         cap = f'{variant[:1].upper()}{variant[1:]}'
         if build_only:
             return _gradle(f'assemble{cap}', f'assemble{cap}AndroidTest', wrapper=wrapper)
-        return _gradle(f'connected{cap}AndroidTest', wrapper=wrapper)
+        return _gradle(f'connected{cap}AndroidTest', *extra_args, wrapper=wrapper)
     # Benchmark modules time and record a release build, and the benchmark library fails any timing on an
     # emulator. `./run baseline-profile` records them on its own device instead.
     modules = sorted({path.parent.name for path in Path(root).glob('benchmark/*/build.gradle*')}) if root else []
@@ -192,11 +194,14 @@ def native_command(component, action, wrapper='./gradlew', root=None, target=Non
                        '-Pandroid.experimental.testOptions.managedDevices.maxConcurrentDevices=1',
                        '-Pandroid.experimental.testOptions.managedDevices.deviceLockTimeoutMinutes=120', wrapper=wrapper)
     if action == 'screenshots':
-        if not component.get('screenshot_shards'):
+        target = target or {}
+        record = bool(target.get('record'))
+        if not component.get('screenshot_shards') and not record:
             raise ConfigError(f'{component.get("id", kind)} declares no screenshot_shards, so ./run check runs its screenshot tests')
-        return _gradle('studioScreenshots', '--continue', '--init-script', lint_config('verification.init.gradle'),
-                       *screenshots.properties(component, root if root is not None else os.getcwd(), (target or {}).get('shard')),
-                       wrapper=wrapper)
+        task = 'studioRecordScreenshots' if record else 'studioScreenshots'
+        shard_args = screenshots.properties(component, root if root is not None else os.getcwd(), target.get('shard')) if component.get('screenshot_shards') else []
+        return _gradle(task, '--continue', '--init-script', lint_config('verification.init.gradle'),
+                       *shard_args, wrapper=wrapper)
     if action == 'connected':
         return _connected(component, wrapper, target or {}, root)
     if action == 'build':
@@ -449,13 +454,7 @@ def _services(selected, runner):
 
 def _device_test_results(directory, since):
     """The test cases in each device test result written after `since`, or None for a file that stops short."""
-    for path in sorted(Path(directory).glob('**/build/outputs/androidTest-results/**/TEST-*.xml')):
-        if path.stat().st_mtime < since:
-            continue
-        try:
-            yield path, list(ET.parse(path).iter('testcase'))
-        except ET.ParseError:
-            yield path, None
+    yield from android_acceptance.device_test_results(directory, since)
 
 
 def report_device_tests(directory, since, lines=12):
@@ -508,6 +507,11 @@ def _component_commands(config, item, action, cwd, runner, target=None):
             time.sleep(SETUP_RETRY_SECONDS)
             failed = runner(command, directory)
         if action == 'connected' and not (target or {}).get('build_only'):
+            if failed and android_acceptance.zero_xml_crash(cwd, started):
+                print(f'studio: no device test XML was written for {item["id"]}; retrying once after emulator crash',
+                      file=sys.stderr, flush=True)
+                started = time.time() - 1
+                failed = runner(command, directory)
             report_device_tests(cwd, started)
         if failed:
             raise RuntimeError(f'{action} failed for component {item["id"]}')

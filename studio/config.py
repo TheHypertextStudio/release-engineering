@@ -181,10 +181,51 @@ def _names(value, label):
     return value
 
 
+def _daily_scenarios(identifier, emulator):
+    scenarios = emulator.get('daily_scenarios')
+    if scenarios is None:
+        return
+    if not isinstance(scenarios, list) or not scenarios:
+        raise ConfigError(f'{identifier}.emulator.daily_scenarios must be a non-empty list')
+    allowed = {'id', 'services', 'device', 'api_level', 'variant', 'timeout_minutes', 'test_class'}
+    seen = set()
+    managed = set(emulator.get('managed_devices') or ())
+    for entry in scenarios:
+        if not isinstance(entry, dict) or not set(entry) <= allowed:
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios entries may declare only {", ".join(sorted(allowed))}')
+        scenario_id = entry.get('id')
+        if not isinstance(scenario_id, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', scenario_id) or scenario_id in seen:
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios requires unique lower-kebab id values')
+        seen.add(scenario_id)
+        services = entry.get('services')
+        if services is not None and (not isinstance(services, list) or not set(services) <= SERVICES):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.services must name standard services: {", ".join(sorted(SERVICES))}')
+        device = entry.get('device')
+        if device is not None and (not isinstance(device, str) or device not in managed):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.device must name a declared managed device')
+        level = entry.get('api_level')
+        if level is not None and (type(level) is not int or not 21 <= level <= 99):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.api_level must be an integer Android API level')
+        variant = entry.get('variant')
+        if variant is not None and (not isinstance(variant, str) or not re.fullmatch(r'[a-z][A-Za-z0-9]*', variant)):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.variant must be a lower camel case Gradle name')
+        timeout = entry.get('timeout_minutes')
+        if timeout is not None and (type(timeout) is not int or not 1 <= timeout <= 120):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.timeout_minutes must be 1 to 120')
+        test_class = entry.get('test_class')
+        if test_class is not None and (not isinstance(test_class, str) or not re.fullmatch(
+            r'[A-Za-z_][\w.$]*(?:#[A-Za-z_][\w$]*)?(?:,[A-Za-z_][\w.$]*(?:#[A-Za-z_][\w$]*)?)*', test_class
+        )):
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id}.test_class must name valid test classes')
+        if device is None and level is None and not emulator.get('api_levels') and not managed:
+            raise ConfigError(f'{identifier}.emulator.daily_scenarios.{scenario_id} requires device or api_level')
+
+
 def _emulator(identifier, kind, emulator):
-    """Device suites: emulator API levels, Gradle Managed Devices or groups, and the variants both run."""
-    if kind != 'gradle' or not isinstance(emulator, dict) or not set(emulator) <= {'api_levels', 'daily_api_levels', 'variants', 'managed_devices', 'profile'}:
-        raise ConfigError(f'{identifier}.emulator may declare only api_levels, daily_api_levels, variants, managed_devices and profile')
+    """Device suites: emulator API levels, Gradle Managed Devices or groups, shards, and daily scenarios."""
+    allowed = {'api_levels', 'daily_api_levels', 'variants', 'managed_devices', 'profile', 'shards', 'daily_scenarios'}
+    if kind != 'gradle' or not isinstance(emulator, dict) or not set(emulator) <= allowed:
+        raise ConfigError(f'{identifier}.emulator may declare only api_levels, daily_api_levels, variants, managed_devices, profile, shards and daily_scenarios')
     profile = emulator.get('profile')
     # An AVD hardware profile name, such as pixel_6, from `avdmanager list device`.
     if profile is not None and (not isinstance(profile, str) or not re.fullmatch(r'[a-z0-9_]+', profile)):
@@ -200,6 +241,13 @@ def _emulator(identifier, kind, emulator):
         # Gradle task names start with these, so they keep Gradle's lower camel case.
         if names is not None and (not isinstance(names, list) or not names or any(not isinstance(name, str) or not re.fullmatch(r'[a-z][A-Za-z0-9]*', name) for name in names)):
             raise ConfigError(f'{identifier}.emulator.{key} must list lower camel case Gradle names')
+    shards = emulator.get('shards')
+    if shards is not None:
+        if type(shards) is not int or not 2 <= shards <= 10:
+            raise ConfigError(f'{identifier}.emulator.shards must be 2 to 10')
+        if not emulator.get('managed_devices'):
+            raise ConfigError(f'{identifier}.emulator.shards requires managed_devices')
+    _daily_scenarios(identifier, emulator)
 
 
 def _build_settings(identifier, kind, settings):

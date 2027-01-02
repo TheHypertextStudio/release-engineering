@@ -16,7 +16,7 @@ CANONICAL = {'run': 'run', '.github/workflows/studio.yml': 'studio.yml'}
 # The SHA-256 of the canonical bytes a template change replaced. A product keeps passing on them
 # until its next change recopies the file, so a new template never stops every product at once.
 # Hold one digest per template, and only when the engine still works with the replaced bytes.
-REPLACED = {'studio.yml': 'f9b592a22fbee6b95ee838b4ff6672f479617881c4e5cde41ba3f82e30e1cd18'}
+REPLACED = {'studio.yml': '58ec854cf5562ae5d2ec7233aff287b78b96db0c8456cc26c13af868c94ea206'}
 FORBIDDEN = [re.compile(pattern) for pattern in (
     r'\.nvmrc', r'\.node-version', r'\.tool-versions', r'\.java-version', r'\.xcode-version', r'\.python-version',
     r'\.swift-version', r'\.sdkmanrc',

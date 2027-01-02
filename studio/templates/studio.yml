@@ -17,8 +17,12 @@ on:
       action:
         description: What to run
         type: choice
-        options: [promote, withdraw, reconcile-one, health, diagnose, tracks]
+        options: [promote, withdraw, reconcile-one, health, diagnose, tracks, screenshots-record]
         default: promote
+      journey:
+        description: Optional single acceptance journey id (skips full acceptance record when set)
+        type: string
+        default: ''
       promote:
         description: Candidate id (run id and attempt, such as 123456789-1)
         type: string

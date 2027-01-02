@@ -10,6 +10,7 @@ def apart = properties.containsKey('studioScreenshotsApart')
 def included = properties['studioScreenshotInclude']?.tokenize(',')
 def excluded = properties['studioScreenshotExclude']?.tokenize(',') ?: []
 def isScreenshotTest = { it.name ==~ /validate[A-Za-z0-9]*DebugScreenshotTest/ }
+def isRecordScreenshotTest = { it.name ==~ /update[A-Za-z0-9]*DebugScreenshotTest/ }
 gradle.lifecycle.beforeProject { project ->
     def gates = ['apiCheck', 'checkLegacyAbi', 'koverVerify', 'jacocoTestCoverageVerification'] as Set
     project.tasks.matching { it.name == 'check' }.configureEach { check ->
@@ -18,13 +19,16 @@ gradle.lifecycle.beforeProject { project ->
     project.tasks.register('studioScreenshots') { screenshots ->
         screenshots.dependsOn(project.tasks.matching(isScreenshotTest))
     }
+    project.tasks.register('studioRecordScreenshots') { screenshots ->
+        screenshots.dependsOn(project.tasks.matching(isRecordScreenshotTest))
+    }
     if (included != null || excluded) {
         // Another project may hold every class this shard names, so a project without any of them
         // skips its tests. Where a named class should run, a filter that matches nothing fails.
         def here = included?.findAll { name ->
             !project.fileTree('src') { include("screenshotTest*/reference/${name.replace('.', '/')}/*.png") }.empty
         }
-        project.tasks.withType(Test).matching(isScreenshotTest).configureEach { test ->
+        project.tasks.withType(Test).matching { isScreenshotTest(it) || isRecordScreenshotTest(it) }.configureEach { test ->
             if (here != null && here.empty) {
                 test.enabled = false
             }
