@@ -134,8 +134,10 @@ jobs:
     name: ${{ matrix.component }} (${{ matrix.kind }}${{ matrix.arch && format(' {0}', matrix.arch) || '' }}${{ matrix.shard && format(' screenshots {0}', matrix.shard) || '' }})
     needs: plan
     # The plan leaves out a lane that a pull request already passed with exactly the same files.
+    # A dispatch stands in for the push to main that GitHub does not announce when land_fix merges.
     if: >-
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') &&
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' ||
+      github.event_name == 'repository_dispatch') &&
       needs.plan.outputs.lanes != '[]'
     # The plan names each lane's machine: a Studio pool for a private repository, a hosted
     # runner for a public one, and hosted Windows or x86_64 where no pool exists.
@@ -286,7 +288,7 @@ jobs:
     # repositories run on free GitHub-hosted ubuntu-latest on both.
     # A product that lists daily versions also runs those on the first schedule of each day.
     if: >-
-      ((github.event_name == 'push' ||
+      ((github.event_name == 'push' || github.event_name == 'repository_dispatch' ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.repository.private == false)) &&
       needs.plan.outputs.emulators != '[]') ||
       (github.event_name == 'schedule' && needs.plan.outputs.daily_emulators != '')
@@ -915,6 +917,14 @@ jobs:
         env:
           CLOUDFLARE_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
           CLOUDFLARE_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
+      - name: Send store crashes to the crash hub
+        # A failing probe above must not hide crashes.
+        if: ${{ !cancelled() }}
+        run: python -I -m studio.crashes collect --root .
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
   reconcile:
     name: App Store reconciliation
@@ -1298,6 +1308,65 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python -I -m studio --root . release tracks --check-text
 
+  fix_proof:
+    name: Proof of the fix
+    needs: plan
+    # A branch named for a crash or a bug asks for the automatic merge, so its new tests must fail
+    # on the code before the fix. This job runs the pull request's code and therefore holds no
+    # credential and no write access; land_fix decides with what it reports.
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.head_ref, '/crash-') || contains(github.head_ref, '/bugfix-'))
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      # A few test names and stack traces, so they need no artifact storage.
+      proof: ${{ steps.proof.outputs.proof }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          persist-credentials: false
+          # The merge commit and its first parent, which is main without the fix.
+          fetch-depth: 2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine for ./run
+        run: |
+          python -I -m pip install --disable-pip-version-check ./engine
+          python -I engine/scripts/build-release.py --output "$RUNNER_TEMP/studio.pyz"
+          echo "STUDIO_ENGINE=$RUNNER_TEMP/studio.pyz" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: needs.plan.outputs.node_lanes == 'true'
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+      - uses: ./engine/actions/setup-java
+        if: needs.plan.outputs.java_lanes == 'true'
+        with:
+          java-version: ${{ needs.plan.outputs.java }}
+      - name: Prepare dependencies
+        working-directory: product
+        run: ./run setup
+      - name: Run the new tests with and without the fix
+        id: proof
+        run: python -I -m studio.proof prove --root product
+
   studio:
     name: studio
     needs: [plan, lane, emulator, daily_scenario, screenshots_record, codeql, candidate, play_app, installer, promote, health, reconcile, daily, dropped, diagnose, tracks]
@@ -1381,3 +1450,34 @@ jobs:
           failed = [name for name, result in results.items() if result not in ("success", "skipped")]
           sys.exit(1 if failed or results["plan"] != "success" else 0)
           '
+
+  land_fix:
+    name: Merge a proven fix
+    needs: [plan, fix_proof, studio]
+    # It waits for every other check, and it never checks out or runs the pull request's code.
+    if: ${{ !cancelled() && needs.fix_proof.result == 'success' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner) }}
+    timeout-minutes: 10
+    permissions:
+      # Merging a pull request and asking for main's run both need write access to contents.
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TheHypertextStudio/release-engineering
+          ref: ${{ needs.plan.outputs.tooling_revision }}
+          path: engine
+          persist-credentials: false
+      - uses: ./engine/actions/setup-python
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - uses: ./engine/actions/setup-gh
+      - name: Install the engine
+        run: python -I -m pip install --disable-pip-version-check ./engine
+      - name: Merge the fix, or say why it stays open
+        run: python -I -m studio.proof land
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STUDIO_PROOF: ${{ needs.fix_proof.outputs.proof }}
+          STUDIO_CHECKS: ${{ needs.studio.result }}

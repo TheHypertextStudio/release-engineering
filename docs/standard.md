@@ -377,6 +377,8 @@ The health lane runs on a schedule for every product that declares a `health_url
 
 An app that declares `daily_api_levels` also tests those Android versions on its first scheduled run of each day, in UTC. The schedule asks for a run every six hours, but GitHub starts them hours late and skips some, so the plan counts that day's earlier runs instead of reading the clock. When the tests do not pass, the `daily` job opens one issue labelled `studio-daily-tests` in the product repository, and it closes the issue when a daily run passes. To repeat the tests, rerun that scheduled run on GitHub, which tests the commit it ran on.
 
+The same job sends store crashes to the crash hub in product-admin, for every component that Google Play or App Store Connect holds crashes for. `studio/crashes.py` turns each store's answer into one strict report: the exception's class name, the stack, and the version, system and device model. It never copies an exception message or a tester's comment, and the hub rejects a report with any other field. The job proves who it is with its own GitHub identity, so no product stores a credential or declares anything. Apple's API holds TestFlight crash logs only, so an App Store version reports through the app itself. What a report may hold, and what the hub does with it, is in product-standards, `docs/production-health.md`.
+
 A component whose production host sits behind Cloudflare Access declares `health_access: cloudflare-access` next to its `health_url`. The probe then sends the `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET` service token from the product's `production` environment secrets, and it reads that environment with `deployment: false`, so the schedule records no deployments. The probe never follows a redirect for such a component, because Access answers a rejected token with a redirect to a login page that returns 200. A redirect, or a missing token, fails the probe and opens the issue. A product whose `production` environment requires a reviewer cannot use `health_access`, because the scheduled probe would wait for approval. The health job enters one environment per run, `production` when any component declares `health_access` and `staging` otherwise, so a product that also ships a Play app keeps its `STUDIO_STAGING_*` variables at the repository level, where the production run can read them.
 
 GitHub cancels a job when no hosted runner takes it in time, which happens when the organization's shared hosted capacity is full. The `studio` job starts a `health` run when it sees a job reported as `cancelled` or `abandoned`, and the `dropped` job in that run restarts the ones GitHub dropped. The schedule runs the same job, so a request that is lost is caught within six hours. It reads GitHub's stated reason, so a run that somebody stopped or a newer push replaced stays stopped. It restarts only the run of a branch that started last, so a rebuild of an older commit counts until a newer push arrives. It does so only while a pull request is open, and at most twice after a person starts the run.
@@ -384,6 +386,22 @@ GitHub cancels a job when no hosted runner takes it in time, which happens when 
 GitHub's Apple silicon Macs run short most often. Its Intel Macs are separate capacity, so every even attempt of a hosted Mac lane, up to the eighth, runs on `spare_mac` from `studio/toolchains.json`, and the others run on `xcode_runner`. Two automatic restarts therefore try both, whichever attempt a person started. The spare image carries an older Xcode, 26.6. Only lanes with no Xcode project to open have a spare: Swift packages, and script or web components with `platform: macos`. `macos` and `ios` components, candidates and installers never leave the pinned Xcode. Swift package tests run one at a time there, because an Intel Mac encodes HEIC images in software and several tests encoding at once stall the whole run. Attempts count for the whole run, so a second attempt that somebody starts by hand uses the spare Mac too.
 
 Promotion accepts a candidate when every job passed in the attempt that built it. It also accepts one whose run finished in a later attempt, such as a rerun of a dropped installer job, when every job of the latest attempt passed and that attempt carried the candidate job over. A rerun that builds the candidate again makes a new candidate with its own id, and the older one stays refused.
+
+## Fixes that merge themselves
+
+A pull request from a branch named `<anything>/crash-<signature>` or `<anything>/bugfix-<name>` merges without a person when CI proves it. Any other branch is left alone.
+
+`fix_proof` runs the pull request's new and changed test files twice: with the fix, and again after putting every other changed file back to the code before it. It runs the pull request's code, so it has read access only and no secrets. `land_fix` starts after the `studio` check and never checks out the pull request. It merges when all of this is true:
+
+- A new test failed on the old code and passes with the fix. For a crash, the failure must be the reported exception, through the function or file that crashed.
+- The `studio` check passed.
+- The pull request removes no line from an existing test and changes no workflow, `studio.yaml`, dependency, build or test configuration, migration or agent instruction.
+
+Otherwise the pull request stays open, and for a crash the hub writes the reason in its Docket task. A freeze and an out-of-memory crash always wait for a person, because neither stops where its cause is.
+
+GitHub starts no run for a push made with a workflow's own token, so `land_fix` sends the `component-ready` dispatch, which now runs the same lanes as a push to `main` before it builds the candidate. A merge still reaches staging and testers only. Promotion keeps its own approval.
+
+The proof shows that the crash is gone. It can't show that the new behavior is the one people want, and a pull request's own test could be written to mislead it. On private repositories GitHub doesn't stop anyone with write access from merging past it, as the next section explains.
 
 ## Enforcement
 
@@ -398,7 +416,7 @@ Change it here, in one pull request, with tests. After this repository's own CI 
 ## Open questions
 
 - Android emulator tests need x86 KVM, which only GitHub-hosted Linux provides. A private product therefore runs them only on a push to `main`, so a device-only failure surfaces after merge rather than on the pull request.
-- The health lane reads Play vitals but not App Store or other crash reports.
+- The automatic merge can rerun JavaScript, TypeScript, Kotlin and Java unit tests. A Swift, Flatpak or device-only test cannot prove a fix yet, so those pull requests wait for a person.
 - A template change still needs one `./run conform --fix` commit in each product. A scheduled workflow here could open and merge that commit in every product that calls `product.yml@v1`, but GitHub lets no workflow token write another repository's workflow files. It needs a GitHub App with contents, pull requests and workflows write access on the product repositories, and the organization's installed Apps hold only read access.
 - SwiftPM cannot follow a moving tag, so a Swift package dependency on this repository still resolves to a commit in `Package.resolved`.
 - `docs/rollout.md` records each product's migration as it happens.
