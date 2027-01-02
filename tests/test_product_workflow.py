@@ -512,15 +512,35 @@ class ProductPipelineTests(unittest.TestCase):
             return eval(condition.replace('\n', ' ').strip(), {'__builtins__': {}})
 
         for private in (False, True):
-            # Without daily versions: every push, a public pull request, and never a schedule.
+            # Without daily versions: every push, the dispatch that stands in for one, a public pull
+            # request, and never a schedule.
             for event, expected in (('push', True), ('pull_request', not private), ('schedule', False),
-                                    ('workflow_dispatch', False), ('repository_dispatch', False)):
+                                    ('workflow_dispatch', False), ('repository_dispatch', True)):
                 with self.subTest(event=event, private=private):
                     self.assertEqual(runs('emulator', event, private=private), expected)
                     self.assertFalse(runs('emulator', event, private=private, emulators='[]'))
                     self.assertFalse(runs('daily', event, private=private))
             for job in ('emulator', 'daily'):
                 self.assertTrue(runs(job, 'schedule', private=private, daily='[2]'))
+
+    def test_a_fix_is_proven_without_credentials_and_merged_without_its_code(self):
+        prove, merge = self.jobs['fix_proof'], self.jobs['land_fix']
+        self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', prove['if'])
+        self.assertEqual(prove['permissions'], {'contents': 'read', 'packages': 'read'})
+        self.assertNotIn('environment', prove)
+        self.assertNotIn('secrets.', str(prove))
+        self.assertEqual(set(needs(merge)), {'plan', 'fix_proof', 'studio'})
+        self.assertEqual(merge['permissions'], {'contents': 'write', 'id-token': 'write'})
+        checkouts = [step['with'] for step in merge['steps'] if step.get('uses', '').startswith('actions/checkout')]
+        self.assertEqual([item['repository'] for item in checkouts], ['TheHypertextStudio/release-engineering'])
+        self.assertEqual(merge['steps'][-1]['env']['STUDIO_CHECKS'], '${{ needs.studio.result }}')
+        # Shell text never holds what the pull request's code printed.
+        self.assertNotIn('${{', merge['steps'][-1]['run'])
+
+    def test_store_crashes_are_sent_even_when_a_probe_fails(self):
+        step = next(step for step in self.jobs['health']['steps'] if 'studio.crashes' in step.get('run', ''))
+        self.assertIn('!cancelled()', step['if'])
+        self.assertEqual(set(step['env']), {'APPLE_API_PRIVATE_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'})
 
     def test_the_daily_tests_report_to_an_issue(self):
         report = self.jobs['daily']

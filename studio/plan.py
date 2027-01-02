@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import daily, passed, toolchains
 from .config import load_config, packaged
+from .crashes import collected
 from .health import judged_by_vitals
 from .lifecycle import uses_node
 from .summary import append_step_summary
@@ -229,7 +230,7 @@ def plan(config, is_private=None, is_trusted=None):
         'app_store': app_store,
         'direct': any(item.get('distribution') == 'direct' for item in components),
         'google_cloud': uses_google_cloud(config),
-        'health': any(item.get('health_url') or judged_by_vitals(item) for item in components),
+        'health': any(item.get('health_url') or judged_by_vitals(item) or collected(item) for item in components),
         'health_access': any(item.get('health_access') for item in components),
         'codeql': sorted({CODEQL[item['kind']] for item in components if item['kind'] in CODEQL}),
         # Each job's machine, as the JSON its runs-on reads with fromJSON.

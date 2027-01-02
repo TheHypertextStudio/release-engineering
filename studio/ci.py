@@ -254,6 +254,8 @@ def create(config, output, tooling_revision):
     run(config, 'check', exclude=privileged_unpackaged)
     version = version_from_git(config.root, config['release'].get('next_version'),previous=production_baseline(config['repository']))
     number = claim_build_number(config, source_sha, version=version)
+    # Every build command below inherits these, so a service can name its own build in a crash report.
+    os.environ.update(STUDIO_VERSION=version, STUDIO_BUILD=str(number))
     identifier = f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}'
     from . import bindings
     resolved,files=bindings.snapshot(config,output,source_sha,api)

@@ -76,6 +76,8 @@ class WorkerTests(unittest.TestCase):
         (self.root / 'web/worker/cloudflare.config.ts').unlink()
         (self.root / 'web/worker/wrangler.toml').write_text('name = "license"\n')
         (command, cwd), = workers.build_steps(self.root, self.license, 'production')
+        with patch.dict('os.environ', {'STUDIO_VERSION': '1.4.0', 'STUDIO_BUILD': '12'}):
+            self.assertEqual(workers._build_facts(), ['--define', 'STUDIO_VERSION:"1.4.0"', '--define', 'STUDIO_BUILD:"12"'])
         self.assertEqual(command, ['env', 'STUDIO_ENVIRONMENT=production', '/tools/wrangler', 'deploy', '--dry-run',
                                    '--config', 'wrangler.toml', '--outdir', '.studio/worker/production', '--env', 'production'])
         self.assertEqual(workers.output_directory(self.root, self.license, 'production'), self.root / 'web/worker/.studio/worker/production')

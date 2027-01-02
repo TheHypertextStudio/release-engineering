@@ -191,8 +191,17 @@ def build_steps(root, component, environment):
         # Only a component the engine deploys must declare the staging and production environments.
         selected = ['--env', environment] if component.get('distribution') else []
         steps.append(([*variables, tool_path('wrangler'), 'deploy', '--dry-run', '--config', config.name,
-                       '--outdir', (WRANGLER_OUTPUT / environment).as_posix(), *selected], config.parent))
+                       '--outdir', (WRANGLER_OUTPUT / environment).as_posix(), *selected, *_build_facts()], config.parent))
     return steps
+
+
+def _build_facts():
+    """Constants a Wrangler bundle can read, because its configuration cannot read the environment.
+
+    A component built from cloudflare.config.ts reads STUDIO_VERSION and STUDIO_BUILD there itself.
+    """
+    return [part for name in ('STUDIO_VERSION', 'STUDIO_BUILD') if os.environ.get(name)
+            for part in ('--define', f'{name}:{json.dumps(os.environ[name])}')]
 
 
 REGISTRY = 'registry.cloudflare.com'
