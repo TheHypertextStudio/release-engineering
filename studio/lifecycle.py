@@ -255,11 +255,12 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
         swift = toolchains.sources(root if root is not None else os.getcwd(), '.swift', generated)
         if swift:
             commands.append([tool_path('swiftlint'), 'lint', '--strict', '--config', lint_config('swiftlint.yml'), '--', *swift])
-        if kind == 'swiftpm':
+        if kind == 'swiftpm' or component.get('test_mode') == 'headless':
             # An Intel Mac encodes HEIC in software, and a few tests encoding at once block every
             # test thread for good, so the spare Mac runs one test at a time.
             serial = ['--no-parallel'] if toolchains.on_spare_mac() else []
-            return commands + [['swift', 'test', '--jobs', '2', *serial], ['swift', 'build', '-c', 'release', '--jobs', '2']]
+            build = ['swift', 'build', '-c', 'release', '--jobs', '2'] if kind == 'swiftpm' else native_command(component, 'build')
+            return commands + [['swift', 'test', '--jobs', '2', *serial], build]
         plan = ['-testPlan', str(component['test_plan'])] if component.get('test_plan') else []
         test = ['xcodebuild', 'test', *_xcode_target(component), *plan, '-destination', _destination(component, 'test'), '-jobs', '2',
                 '-resultBundlePath', 'build/test.xcresult', *build_settings(component, 'staging'), 'CODE_SIGNING_ALLOWED=NO']
@@ -291,6 +292,8 @@ def check_commands(component, root=None, generated=(), wrapper='./gradlew'):
             python_tests = [path for path in python if Path(path).name.startswith('test_') or path.endswith('_test.py')]
             if python_tests:
                 commands.append([sys.executable, '-m', 'unittest', *python_tests])
+            hyphenated_tests = [path for path in python if Path(path).name.startswith('test-') and path not in python_tests]
+            commands.extend([sys.executable, '-B', script] for script in hyphenated_tests)
         return commands + [['bash', script] for script in toolchains.sources(base, '.test.sh', generated)]
     if kind == 'dotnet':
         # dotnet format reads the .editorconfig beside the project and has no option to name a shared one.

@@ -87,7 +87,7 @@ def _validate_app(config, component, app, *, runner):
     if any(key.startswith('SU') and key in {'SUFeedURL','SUPublicEDKey','SUEnableInstallerLauncherService','SUEnableDownloaderService'} for key in info):
         raise StoreError('App Store app cannot contain Sparkle configuration')
     runner(['codesign','--verify','--deep','--strict',str(app)],config.root)
-    _, facts = _settings(config,component)
+    policy, facts = macos._settings(config,component)
     nested = facts.get('nested_entitlements',{})
     for target in [app, *[p for p in macos._code_targets(app) if p.suffix in {'.app','.xpc','.appex'}]]:
         actual = runner(['codesign','-d','--entitlements',':-',str(target)],config.root)
@@ -99,8 +99,11 @@ def _validate_app(config, component, app, *, runner):
         relative = str(target.relative_to(app))
         if target != app and relative not in nested:
             raise StoreError('Store nested helper lacks declared entitlements')
-        # Xcode can drop or rewrite a capability, so the signed values must equal the declared ones.
-        declared = macos.entitlements(config, facts['store_entitlements'] if target == app else nested[relative])
+        # Xcode expands team-prefix placeholders when signing, so compare against resolved values.
+        declared = macos.resolve_entitlements(
+            macos.entitlements(config, facts['store_entitlements'] if target == app else nested[relative]),
+            policy['team_id'],
+        )
         if any(values.get(key) != value for key, value in declared.items()):
             raise StoreError(f'Exported Store bundle does not carry its declared entitlements: {target.name}')
 
@@ -159,9 +162,13 @@ def upload(config, candidate, component, *, authorized_digest, runner=None, clie
     if existing is not None:
         if existing['attributes'].get('processingState') in {'VALID', 'PROCESSING'}:
             result = {'state': 'completed', 'uploaded': True, 'already_present': True, 'manifest_sha256': candidate.digest}
-            link = testflight_public_link(component, client=asc)
-            if link:
-                result['testflight_url'] = link
+            if component.get('testflight') and existing['attributes'].get('processingState') == 'VALID':
+                from . import testflight
+                result.update(testflight.configure(component, client=asc, build_id=existing.get('id')))
+            if 'testflight_url' not in result:
+                link = testflight_public_link(component, client=asc)
+                if link:
+                    result['testflight_url'] = link
             return result
         raise StoreError('Existing Apple build is invalid and cannot be replaced')
     _credentials()

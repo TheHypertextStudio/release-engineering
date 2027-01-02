@@ -54,10 +54,10 @@ RELEASE = {'required_checks', 'required_evidence', 'next_version', 'version', 'm
 COMPONENT = {'id', 'kind', 'path', 'platform', 'privileged', 'distribution', 'build', 'deploy', 'publish', 'migrations', 'health_url',
              'health_access', 'services',
              # Apple facts
-             'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'bundle_id', 'app_name', 'app_store_id',
+             'project', 'workspace', 'scheme', 'test_plan', 'ui_test_plan', 'test_mode', 'bundle_id', 'app_name', 'app_store_id',
              'min_system_version', 'store_configuration', 'build_settings', 'store_scheme', 'entitlements',
              'store_entitlements', 'nested_binaries', 'nested_entitlements', 'direct_provisioning_profiles',
-             'store_provisioning_profiles', 'macos', 'testflight_url',
+             'store_provisioning_profiles', 'macos', 'testflight_url', 'testflight',
              # Android facts
              'application_id', 'emulator', 'form_factor', 'google_services', 'release_variant', 'sideload_variant',
              'internal_testing_url', 'screenshot_shards',
@@ -250,6 +250,23 @@ def _emulator(identifier, kind, emulator):
     _daily_scenarios(identifier, emulator)
 
 
+def _testflight(identifier, distribution, testflight):
+    label = f'{identifier}.testflight'
+    if distribution != 'app-store' or not isinstance(testflight, dict) or not testflight:
+        raise ConfigError(f'{label} applies only to app-store components and must be a mapping')
+    allowed = {'group', 'description', 'feedback_email', 'marketing_url', 'privacy_policy_url',
+               'review_notes', 'what_to_test', 'public_link', 'locale'}
+    _closed(testflight, allowed, label)
+    for key in ('group', 'description', 'feedback_email', 'review_notes', 'what_to_test', 'locale'):
+        if key in testflight and (not isinstance(testflight[key], str) or not testflight[key].strip()):
+            raise ConfigError(f'{label}.{key} must be a non-empty string')
+    for key in ('marketing_url', 'privacy_policy_url'):
+        if key in testflight and (not isinstance(testflight[key], str) or not re.fullmatch(r'https://[^\s]+', testflight[key])):
+            raise ConfigError(f'{label}.{key} must be an https URL')
+    if 'public_link' in testflight and type(testflight['public_link']) is not bool:
+        raise ConfigError(f'{label}.public_link must be true or false')
+
+
 def _build_settings(identifier, kind, settings):
     """Per-environment Xcode build settings: public facts such as API origins, never credentials."""
     label = f'{identifier}.build_settings'
@@ -298,6 +315,10 @@ def _component(root, component):
                 _relative_path(root, component[key], key)
     if 'ui_test_plan' in component and kind not in XCODE:
         raise ConfigError(f'{identifier}.ui_test_plan applies only to Xcode app components')
+    if 'test_mode' in component and (kind not in XCODE or component['test_mode'] not in {'xcode', 'headless'}):
+        raise ConfigError(f'{identifier}.test_mode applies only to Xcode app components and must be xcode or headless')
+    if 'testflight' in component:
+        _testflight(identifier, distribution, component['testflight'])
     for key in ('test_plan', 'ui_test_plan', 'bundle_id', 'store_scheme', 'app_store_id', 'app_name'):
         if key in component and (not isinstance(component[key], (str, int)) or not str(component[key])):
             raise ConfigError(f'{identifier}.{key} must be a value')
