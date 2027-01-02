@@ -97,7 +97,7 @@ class ConformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'run'):
             check(self.config())
 
-    def test_the_caller_a_template_change_replaced_still_passes_with_a_notice(self):
+    def test_the_callers_a_template_change_replaced_still_pass_with_a_notice(self):
         import io
         from contextlib import redirect_stderr
         workflow = self.root / '.github/workflows/studio.yml'
@@ -113,11 +113,14 @@ class ConformanceTests(unittest.TestCase):
                 b'',
             )
         )
-        workflow.write_bytes(previous)
-        output = io.StringIO()
-        with redirect_stderr(output):
-            check(self.config())
-        self.assertIn('conform --fix', output.getvalue())
+        # The caller from before merge_group as well.
+        earlier = previous.replace(b'  merge_group:\n', b'')
+        for candidate in (previous, earlier):
+            workflow.write_bytes(candidate)
+            output = io.StringIO()
+            with redirect_stderr(output):
+                check(self.config())
+            self.assertIn('conform --fix', output.getvalue())
 
     def test_conform_fix_rewrites_drifted_missing_and_unexecutable_canonical_files(self):
         import io
