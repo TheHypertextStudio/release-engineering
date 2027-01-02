@@ -26,14 +26,55 @@ class MacOSError(ValueError):
     pass
 
 
+SECRET_ENV_NAMES = (
+    'APPLE_CERTIFICATE',
+    'APPLE_CERTIFICATE_PASSWORD',
+    'APPLE_API_PRIVATE_KEY',
+    'SPARKLE_PRIVATE_KEY',
+    'GH_TOKEN',
+    'GITHUB_TOKEN',
+    'NODE_AUTH_TOKEN',
+    'CLOUDFLARE_API_TOKEN',
+)
+XCODEBUILD_DIAGNOSTIC = re.compile(
+    r'(?:fatal error:|error:|\*\* ARCHIVE FAILED \*\*|\*\* EXPORT FAILED \*\*|CodeSign|provisioning profile)',
+    re.IGNORECASE,
+)
+
+
+def _xcodebuild_diagnostics(stdout, stderr, env=None):
+    combined = '\n'.join(part for part in (stdout, stderr) if part)
+    matched = [line.strip() for line in combined.splitlines() if XCODEBUILD_DIAGNOSTIC.search(line)]
+    if not matched:
+        return ''
+    detail = '\n'.join(matched[-15:])
+    sources = (os.environ, env) if env is not None else (os.environ,)
+    secrets = sorted(
+        {value for source in sources for name in SECRET_ENV_NAMES if (value := source.get(name))},
+        key=len,
+        reverse=True,
+    )
+    for secret in secrets:
+        detail = detail.replace(secret, '[REDACTED]')
+    if len(detail) > 2000:
+        detail = detail[-2000:]
+    return detail
+
+
 def execute(command, cwd, *, env=None, input=None):
     """Capture output because native tools may echo secret input on failure."""
+    name = Path(command[0]).name
     try:
         result = subprocess.run(command, cwd=cwd, env=env, input=input, capture_output=True, text=True, check=False)
     except OSError as error:
-        raise MacOSError(f'Cannot run native tool: {Path(command[0]).name}') from error
+        raise MacOSError(f'Cannot run native tool: {name}') from error
     if result.returncode:
-        raise MacOSError(f'Native tool failed: {Path(command[0]).name} (exit {result.returncode})')
+        message = f'Native tool failed: {name} (exit {result.returncode})'
+        if name == 'xcodebuild':
+            detail = _xcodebuild_diagnostics(result.stdout, result.stderr, env)
+            if detail:
+                message = f'{message}\n{detail}'
+        raise MacOSError(message)
     return result.stdout or result.stderr
 
 
